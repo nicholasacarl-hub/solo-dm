@@ -1653,6 +1653,9 @@ describe('levelUp: one entry for each counted family, Action Surge and Indomitab
     // Of a name none of them has, the first held with uses lends its recharge.
     expect(surges(up(fighterAt(16, [dawn, granted]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'dawn' }]]);
     expect(surges(up(fighterAt(16, [granted, dawn]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
+    // One whose uses never come back lends that too: no recharge is passed over.
+    const forGood: Feature = { ...granted, uses: { max: 1, used: 0, recharge: 'none' } };
+    expect(surges(up(fighterAt(16, [forGood]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'none' }]]);
     // The bare name restated: the DM's bare entry lends, whatever the counts.
     const plain: Feature = { ...granted, id: 'plain', name: 'Action Surge', uses: { max: 1, used: 0, recharge: 'short' } };
     expect(surges(up(fighterAt(16, [dawn, plain]), [open('Action Surge')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
@@ -1663,6 +1666,11 @@ describe('levelUp: one entry for each counted family, Action Surge and Indomitab
     const digits: Feature = { ...granted, id: 'digits', name: 'Action Surge (2 uses)', uses: { max: 2, used: 0, recharge: 'dawn' } };
     expect(surges(up(fighterAt(16, [digits, two]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
     expect(surges(up(fighterAt(16, [granted, digits]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
+    // The first held with uses in sheet order, whatever its name, count or recharge (the DM's bare entry counting two,
+    // on a Long Rest, before its dawn "(one use)"), and not the one the merge names the entry after (at Fighter 9 the
+    // DM's held "(two uses)", after its "(2 uses)").
+    expect(surges(up(fighterAt(16, [{ ...plain, uses: { max: 2, used: 0, recharge: 'long' } }, dawn]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'long' }]]);
+    expect(surges(up(fighterAt(8, [digits, two]), [once]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'dawn', ruled: true }]]);
     // Of two of the row's name with uses, the first; beside an earlier one without uses (an older save's), the later
     // one, where features_add restating the name rewrites the first, with a Long Rest.
     expect(surges(up(fighterAt(16, [dawn, { ...granted, id: 'second' }]), [once]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'dawn' }]]);
@@ -1686,12 +1694,23 @@ describe('levelUp: one entry for each counted family, Action Surge and Indomitab
     const indomitable: Feature = { ...entry('dmInd', 'Indomitable (one use)', 9, 1), sourceName: 'Granted in play' };
     const twice = up(fighterAt(12, [ownOne, indomitable]), [open('Indomitable (two uses)')]);
     expect(family(twice.character, 'Indomitable').map((f) => [f.name, f.uses])).toEqual([['Indomitable (two uses)', { max: 2, used: 0, recharge: 'long' }]]);
-    // Two rows of the family listed without a recharge: the name of the one whose uses the merge keeps (the newest, the
-    // kept entry having none) decides, in either order.
+    // Nor where the row's family holds none with uses: the class's Indomitable without uses (the DM's level_up at 9
+    // gave no uses_max), beside its Short Rest Action Surge, takes the default, a Long Rest.
+    const unread: Feature = { id: 'ownInd', name: 'Indomitable (one use)', source: 'class', sourceName: 'Fighter 9', description: INDOMITABLE };
+    const alone = up(fighterAt(12, [ownOne, unread]), [open('Indomitable (two uses)')]);
+    expect(family(alone.character, 'Indomitable').map((f) => [f.name, f.uses])).toEqual([['Indomitable (two uses)', { max: 2, used: 0, recharge: 'long' }]]);
+    // Two rows of the family listed without a recharge: the name of the one whose uses the merge keeps decides. That is
+    // the newest where the kept entry has none (the class's bare one), in either order.
     const thrice: NewFeature = { ...open('Action Surge (three uses)'), uses: { max: 3, used: 0 } };
     for (const rows of [[open('Action Surge (two uses)'), thrice], [thrice, open('Action Surge (two uses)')]]) {
       expect(surges(up(fighterAt(16, [bare, dawn, two]), rows)), rows[0].name).toEqual([['Action Surge (three uses)', { max: 3, used: 0, recharge: 'dawn', ruled: true }]]);
     }
+    // Where the class held none of its own, it is the first row listed, whatever the entry is named after (the newer):
+    // its name finds the DM's "(two uses)", which lends its Short Rest. A row given a recharge keeps it, beside a row
+    // of its family listed without one.
+    expect(surges(up(fighterAt(16, [dawn, two]), [open('Action Surge (two uses)'), thrice]))).toEqual([['Action Surge (three uses)', { max: 3, used: 0, recharge: 'short', ruled: true }]]);
+    const shortTwo: NewFeature = { ...open('Action Surge (two uses)'), uses: { max: 2, used: 0, recharge: 'short' } };
+    expect(surges(up(fighterAt(16, [dawn]), [shortTwo, open('Action Surge')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
     // Nothing held to fold into, or another class's counted entry, which no merge folds a new class's feature into
     // (srd:rule:multiclassing-class-features: "When you gain a new level in a class, you get its features for that
     // level"): the default, a Long Rest.

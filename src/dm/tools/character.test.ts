@@ -4741,6 +4741,15 @@ describe("level_up's new features by the class's own level, and a restated featu
     const none = setup({ builderData: SRD_BUILDER_DATA, character: hero(srdEntry('Fighter', 2), { features: [bare] }) });
     await none.run('update_character', { features_add: [{ name: 'Lantern Oath', source: 'class', description: 'Now with uses.', uses_max: 1 }] });
     expect(none.sheet().features.find((f) => f.id === 'oath')?.uses).toMatchObject({ max: 1, recharge: 'long' });
+    // Beside a namesake under another source (a boon's, at dawn): the class's entry is added with the default and,
+    // restated, keeps its own Long Rest, not the boon's (srd:rule:fighter-indomitable: "you can't use this feature
+    // again until you finish a Long Rest").
+    const boon: Feature = { id: 'boon', name: 'Indomitable (one use)', source: 'boon', sourceName: 'Granted in play', description: 'A blessing.', uses: { max: 1, used: 0, recharge: 'dawn' } };
+    const beside = setup({ builderData: SRD_BUILDER_DATA, character: hero(srdEntry('Fighter', 9), { features: [boon] }) });
+    for (const uses_max of [1, 2]) {
+      await beside.run('update_character', { features_add: [{ name: 'Indomitable (one use)', source: 'class', description: 'Reroll a failed save.', uses_max }] });
+    }
+    expect(beside.sheet().features.map((f) => [f.source, f.uses?.max, f.uses?.recharge])).toEqual([['boon', 1, 'dawn'], ['class', 2, 'long']]);
   });
 
   it("a level_up new_features row restating a held entry's uses without a recharge keeps the entry's, through the level's merge (srd:rule:fighter-action-surge: \"Starting at level 17, you can use it twice before a rest\")", async () => {
