@@ -4719,6 +4719,13 @@ describe("level_up's new features by the class's own level, and a restated featu
     const rogue = setup({ character: multiCaster([srdEntry('Wizard', 5)], []) });
     expect((await rogue.run('level_up', { class_name: 'rogue', new_features: [boon] })).isError).toBeUndefined();
     expect(rogue.sheet().features.find((f) => f.name === 'Lantern Oath')?.sourceName).toBe('Rogue 1');
+    // A class the SRD doesn't name (the DM's homebrew, added by a first level_up), then called in another case: the
+    // sheet's name too.
+    const warden = setup({ character: multiCaster([srdEntry('Wizard', 5)], []) });
+    expect((await warden.run('level_up', { class_name: 'Lantern Warden', hit_die: 8 })).isError).toBeUndefined();
+    expect((await warden.run('level_up', { class_name: 'lantern warden', new_features: [boon] })).isError).toBeUndefined();
+    expect(warden.sheet().classes.map((cl) => [cl.name, cl.level])).toEqual([['Wizard', 5], ['Lantern Warden', 2]]);
+    expect(warden.sheet().features.find((f) => f.name === 'Lantern Oath')?.sourceName).toBe('Lantern Warden 2');
     // One class: the class level is the character level, as before.
     const one = setup({ character: hero(srdEntry('Fighter', 2)) });
     await one.run('level_up', { class_name: 'Fighter', new_features: [boon] });
@@ -4783,6 +4790,13 @@ describe("level_up's new features by the class's own level, and a restated featu
     const older = setup({ builderData: SRD_BUILDER_DATA, character: hero(srdEntry('Fighter', 17), { features: [surge] }) });
     await older.run('update_character', { features_add: [{ name: 'Action Surge (two uses)', source: 'class', description: 'Twice before a rest.' }] });
     expect(older.sheet().features.map((f) => [f.id, f.name, f.uses?.max, f.uses?.recharge])).toEqual([['surge', 'Action Surge (two uses)', 2, 'short']]);
+    // An entry whose uses follow its class table, restated with the DM's number: the Monk's Focus Points keep their
+    // Short Rest (srd:rule:monk-s-focus: "it is unavailable until you finish a Short or Long Rest").
+    const values = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    const focus: Feature = { id: 'focus', name: "Monk's Focus", source: 'class', sourceName: 'Monk 2', description: 'Focus Points.', uses: { max: 2, used: 0, recharge: 'short', scale: { by: 'table', className: 'Monk', values } } };
+    const monk = setup({ character: hero(srdEntry('Monk', 2), { features: [focus] }) });
+    await monk.run('update_character', { features_add: [{ name: "Monk's Focus", source: 'class', description: 'Three Focus Points.', uses_max: 3 }] });
+    expect(monk.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['focus', 3, 'short']]);
   });
 
   it("a level_up new_features row restating a held entry's uses without a recharge keeps the entry's, through the level's merge (srd:rule:fighter-action-surge: \"Starting at level 17, you can use it twice before a rest\")", async () => {
