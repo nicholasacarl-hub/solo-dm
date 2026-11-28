@@ -4797,6 +4797,12 @@ describe("level_up's new features by the class's own level, and a restated featu
     const monk = setup({ character: hero(srdEntry('Monk', 2), { features: [focus] }) });
     await monk.run('update_character', { features_add: [{ name: "Monk's Focus", source: 'class', description: 'Three Focus Points.', uses_max: 3 }] });
     expect(monk.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['focus', 3, 'short']]);
+    // A feat whose use the DM recorded, restated with the DM's number (srd:feat:boon-of-fate: "you can't use it again
+    // until you roll Initiative or finish a Short or Long Rest"): its Short Rest too.
+    const fate: Feature = { id: 'fate', name: 'Boon of Fate', source: 'feat', sourceName: 'Granted in play', description: 'Improve Fate.', uses: { max: 1, used: 0, recharge: 'short' } };
+    const epic = setup({ character: hero(srdEntry('Wizard', 19), { features: [fate] }) });
+    await epic.run('update_character', { features_add: [{ name: 'Boon of Fate', source: 'feat', description: 'Twice before a rest.', uses_max: 2 }] });
+    expect(epic.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['fate', 2, 'short']]);
   });
 
   it("a level_up new_features row restating a held entry's uses without a recharge keeps the entry's, through the level's merge (srd:rule:fighter-action-surge: \"Starting at level 17, you can use it twice before a rest\")", async () => {
