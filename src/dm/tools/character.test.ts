@@ -4715,9 +4715,9 @@ describe("level_up's new features by the class's own level, and a restated featu
     const lower = setup({ character: multiCaster([srdEntry('Wizard', 5), srdEntry('Fighter', 1)], []) });
     await lower.run('level_up', { class_name: 'fighter', new_features: [boon] });
     expect(lower.sheet().features.find((f) => f.name === 'Lantern Oath')?.sourceName).toBe('Fighter 2');
-    // A first level in a new class: "Rogue 1", not "Rogue 6".
+    // A first level in a new class, whatever case the call uses: "Rogue 1", not "Rogue 6" or "rogue 1".
     const rogue = setup({ character: multiCaster([srdEntry('Wizard', 5)], []) });
-    expect((await rogue.run('level_up', { class_name: 'Rogue', new_features: [boon] })).isError).toBeUndefined();
+    expect((await rogue.run('level_up', { class_name: 'rogue', new_features: [boon] })).isError).toBeUndefined();
     expect(rogue.sheet().features.find((f) => f.name === 'Lantern Oath')?.sourceName).toBe('Rogue 1');
     // One class: the class level is the character level, as before.
     const one = setup({ character: hero(srdEntry('Fighter', 2)) });
@@ -4768,6 +4768,21 @@ describe("level_up's new features by the class's own level, and a restated featu
       ],
     });
     expect(others.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['wick', 4, 'none'], ['step', 3, 'turn'], ['luck', 4, 'short']]);
+    // A boon is on neither side of the feat line: a boon's call restates the species trait of its name, and a class
+    // feature's call the boon of its name. Each keeps its own recharge.
+    const crossed = setup({ character: hero(srdEntry('Wizard', 5), { features: [luck, step] }) });
+    await crossed.run('update_character', {
+      features_add: [
+        { name: 'Lantern Luck', source: 'boon', description: 'A blessing.', uses_max: 4 },
+        { name: 'Ember Step', source: 'class', description: 'Three steps.', uses_max: 3 },
+      ],
+    });
+    expect(crossed.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['luck', 4, 'short'], ['step', 3, 'turn']]);
+    // A counted name routed onto its family's entry, its count filled in without uses_max (an older save's Fighter 17
+    // still holding the class's "Action Surge (one use)"): the entry's Short Rest too.
+    const older = setup({ builderData: SRD_BUILDER_DATA, character: hero(srdEntry('Fighter', 17), { features: [surge] }) });
+    await older.run('update_character', { features_add: [{ name: 'Action Surge (two uses)', source: 'class', description: 'Twice before a rest.' }] });
+    expect(older.sheet().features.map((f) => [f.id, f.name, f.uses?.max, f.uses?.recharge])).toEqual([['surge', 'Action Surge (two uses)', 2, 'short']]);
   });
 
   it("a level_up new_features row restating a held entry's uses without a recharge keeps the entry's, through the level's merge (srd:rule:fighter-action-surge: \"Starting at level 17, you can use it twice before a rest\")", async () => {

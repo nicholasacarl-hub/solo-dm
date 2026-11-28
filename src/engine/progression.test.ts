@@ -1668,10 +1668,14 @@ describe('levelUp: one entry for each counted family, Action Surge and Indomitab
       const ofName: Feature = { ...two, uses: { max: 2, used: 0, recharge } };
       const first: Feature = { ...dawn, uses: { max: 1, used: 0, recharge: other } };
       expect(surges(up(fighterAt(16, [first, ofName]), [open('Action Surge (two uses)')])), recharge).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge }]]);
+      expect(surges(up(fighterAt(16, [behind, ahead]), [open('Action Surge (two uses)')])), recharge).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: other }]]);
     }
     // Spent uses lend all the same: the DM's entry, used in the fight just before Fighter 17, ahead of its dawn one.
     const spent: Feature = { ...granted, uses: { max: 1, used: 1, recharge: 'short' } };
     expect(surges(up(fighterAt(16, [spent, dawn]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 1, recharge: 'short' }]]);
+    // So do those of the row's name: the DM's "(two uses)", both spent, behind its dawn "(one use)".
+    const spentTwo: Feature = { ...two, uses: { max: 2, used: 2, recharge: 'short' } };
+    expect(surges(up(fighterAt(16, [dawn, spentTwo]), [open('Action Surge (two uses)')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 2, recharge: 'short' }]]);
     // The bare name restated: the DM's bare entry lends, whatever the counts.
     const plain: Feature = { ...granted, id: 'plain', name: 'Action Surge', uses: { max: 1, used: 0, recharge: 'short' } };
     expect(surges(up(fighterAt(16, [dawn, plain]), [open('Action Surge')]))).toEqual([['Action Surge (two uses)', { max: 2, used: 0, recharge: 'short' }]]);
