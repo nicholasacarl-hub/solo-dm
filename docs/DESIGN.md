@@ -1200,8 +1200,8 @@ inventory such a ref only marks the words: an SRD or homebrew item still shows i
 (a ref on the sheet, or a book passage in the transcript), exports also replace every text field and long string of
 a call the app refused, whatever the tool, as the refusal's preview quotes them, and a description or note in an
 earlier call that the sheet no longer holds under that name (removed, renamed, stacked or rewritten). A memory excerpt (`search_memory`) that starts inside a quoted book passage opens its wrapper again. A `level_up` extra naming a copied feature the sheet already has (a name the SRD doesn't print)
-adds no second copy, and the result says it was kept as it is; and a call the schema refuses quotes every
-text field (and any long string) by its length, never its words.
+adds no second copy (with the builder data loaded), and the result says it was kept as it is; and a call the schema
+refuses quotes every text field (and any long string) by its length, never its words.
 Exports and GitHub saves (`exportCampaignBundleWithReport`) replace copied descriptions — and the DM's
 `level_up` / `update_character` inputs that echo them — with a placeholder sentence (the stored campaign
 and transcript are never changed), then remove every wrapped passage; the download toast says what was

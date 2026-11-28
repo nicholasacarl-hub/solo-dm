@@ -100,12 +100,12 @@ vibe-coding session.
   entry's uses given without one take, when the level's merge keeps them for an entry folded with held entries of its
   class's counted family (Action Surge or Indomitable, under any of their names, or a feature of the class's named with
   a use count), the recharge of one of those with uses, else a Long Rest; one restating any other held feature (Second
-  Wind, a boon's or item's, another class's) and folded with none is added beside it with a Long Rest, unless a
-  feature of its name on the sheet carries a book's copied text under a name the SRD doesn't print (`level_up`
-  then adds no second copy, and the entry's uses change nothing). A `transform_character` stage's `features_add`
-  restating one of the transformation's own powers without `recharge` gives it a Long Rest, whatever it had.
-  A `recharge` given without `uses_max` changes nothing, unless `features_add` fills in a counted name's count
-  for it. A `recharge` a `level_up` entry gives stands only when the level's merge keeps that entry's uses; when
+  Wind, a boon's or item's, another class's) and folded with none is added beside it with a Long Rest, unless, with
+  the builder data loaded, a feature of its name on the sheet carries a book's copied text under a name the SRD doesn't
+  print (`level_up` then adds no second copy, and the entry's uses change nothing). A `transform_character` stage's
+  `features_add` restating one of the transformation's own powers without `recharge` gives it a Long Rest, whatever
+  it had. A `recharge` given without `uses_max` changes nothing, unless `features_add` fills in a counted name's
+  count for it. A `recharge` a `level_up` entry gives stands only when the level's merge keeps that entry's uses; when
   it keeps a held entry's (the class's own Action Surge with uses), that one's recharge stays (`features_add`
   changes it). On the DM's `level_up` path a boon beside the class's entry of its name is "Granted in
   play" as the class's is, so `get_character_sheet` lists the two alike but for their words, and a use by the name, or

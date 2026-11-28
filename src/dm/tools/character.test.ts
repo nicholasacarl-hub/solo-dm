@@ -4750,6 +4750,24 @@ describe("level_up's new features by the class's own level, and a restated featu
       await beside.run('update_character', { features_add: [{ name: 'Indomitable (one use)', source: 'class', description: 'Reroll a failed save.', uses_max }] });
     }
     expect(beside.sheet().features.map((f) => [f.source, f.uses?.max, f.uses?.recharge])).toEqual([['boon', 1, 'dawn'], ['class', 2, 'long']]);
+    // The boon's own call restates the boon: it keeps its dawn, and the class's entry its own Long Rest.
+    await beside.run('update_character', { features_add: [{ name: 'Indomitable (one use)', source: 'boon', description: 'A stronger blessing.', uses_max: 2 }] });
+    expect(beside.sheet().features.map((f) => [f.source, f.uses?.max, f.uses?.recharge])).toEqual([['boon', 2, 'dawn'], ['class', 2, 'long']]);
+    // Whatever the entry's source, recharge, ruling or scale: an item's charges that never come back, a boon the DM
+    // ruled that recharges each turn, and a species trait counted by the Proficiency Bonus that the call names as a
+    // class feature (featureToRewrite takes it, the only entry of its name).
+    const wick: Feature = { id: 'wick', name: 'Wick Lantern', source: 'item', sourceName: 'Granted in play', description: 'Three charges.', uses: { max: 3, used: 0, recharge: 'none' } };
+    const step: Feature = { id: 'step', name: 'Ember Step', source: 'boon', sourceName: 'Granted in play', description: 'A step.', uses: { max: 2, used: 0, recharge: 'turn', ruled: true } };
+    const luck: Feature = { id: 'luck', name: 'Lantern Luck', source: 'species', sourceName: 'Mothkin', description: 'Reroll a die.', uses: { max: 3, used: 0, recharge: 'short', scale: { by: 'proficiency-bonus' } } };
+    const others = setup({ character: hero(srdEntry('Wizard', 5), { features: [wick, step, luck] }) });
+    await others.run('update_character', {
+      features_add: [
+        { name: 'Wick Lantern', source: 'item', description: 'Four charges.', uses_max: 4 },
+        { name: 'Ember Step', source: 'boon', description: 'Three steps.', uses_max: 3 },
+        { name: 'Lantern Luck', source: 'class', description: 'One more.', uses_max: 4 },
+      ],
+    });
+    expect(others.sheet().features.map((f) => [f.id, f.uses?.max, f.uses?.recharge])).toEqual([['wick', 4, 'none'], ['step', 3, 'turn'], ['luck', 4, 'short']]);
   });
 
   it("a level_up new_features row restating a held entry's uses without a recharge keeps the entry's, through the level's merge (srd:rule:fighter-action-surge: \"Starting at level 17, you can use it twice before a rest\")", async () => {
@@ -4757,7 +4775,8 @@ describe("level_up's new features by the class's own level, and a restated featu
     const granted: Feature = { id: 'surge', name: 'Action Surge (one use)', source: 'class', sourceName: 'Granted in play', description: 'One more action.', uses: { max: 1, used: 0, recharge: 'short' } };
     const champion = { subclass: 'Champion', subclassId: 'srd:subclass:champion' };
     const heroes = [hero(srdEntry('Fighter', 16, champion), { features: [granted] }), { ...multiCaster([srdEntry('Wizard', 3), srdEntry('Fighter', 16, champion)], []), features: [granted] }];
-    // The row's name, or the SRD rule entry's own bare "Action Surge": the level's merge folds either into the DM's entry.
+    // The row's name, or the SRD rule entry's own bare "Action Surge": the level's merge folds either into the DM's
+    // entry.
     const runs = [...heroes.map((character) => ({ character, name: 'Action Surge (two uses)' })), { character: heroes[0], name: 'Action Surge' }];
     for (const { character, name } of runs) {
       const h = setup({ builderData: SRD_BUILDER_DATA, campaignSettings: { playerRollMode: 'auto' }, character });
@@ -4775,8 +4794,8 @@ describe("level_up's new features by the class's own level, and a restated featu
     const one = setup({ character: hero(srdEntry('Fighter', 2)) });
     await one.run('level_up', { class_name: 'Fighter', new_features: [{ name: 'Lantern Oath', description: 'A boon.', uses_max: 1 }] });
     expect(one.sheet().features.find((f) => f.name === 'Lantern Oath')?.uses?.recharge).toBe('long');
-    // No merge folds it into a namesake: beside an item's charges that never come back, or the class's own Second Wind, the
-    // new entry takes the default too, never that entry's recharge.
+    // No merge folds it into a namesake: beside an item's charges that never come back, or the class's own Second Wind,
+    // the new entry takes the default too, never that entry's recharge.
     const charm: Feature = { id: 'charm', name: 'Lantern Oath', source: 'item', sourceName: 'Wick Lantern', description: 'Three charges.', uses: { max: 3, used: 0, recharge: 'none' } };
     const wind: Feature = { id: 'wind', name: 'Second Wind', source: 'class', sourceName: 'Fighter 1', description: 'Regain Hit Points.', uses: { max: 2, used: 0, recharge: 'short' } };
     const beside = setup({ character: hero(srdEntry('Fighter', 3), { features: [charm, wind] }) });
@@ -4797,8 +4816,9 @@ describe("level_up's new features by the class's own level, and a restated featu
 
   it('only the entry the level\'s merge folds the row into lends its recharge: never another class\'s, and an older-edition Fighter\'s too (srd:rule:multiclassing-class-features: "When you gain a new level in a class, you get its features for that level.")', async () => {
     const row = (name: string, uses_max: number) => ({ name, description: 'From the class.', uses_max });
-    // Another class's counted entry: the Cleric's Channel Divinity, or a Wizard's homebrew whose charges never come back.
-    // The new class's row is its own entry beside it, with the default, a Long Rest; the other class's entry is untouched.
+    // Another class's counted entry: the Cleric's Channel Divinity, or a Wizard's homebrew whose charges never come
+    // back. The new class's row is its own entry beside it, with the default, a Long Rest; the other class's entry is
+    // untouched.
     const divinity: Feature = { id: 'cd', name: 'Channel Divinity (3 uses)', source: 'class', sourceName: 'Cleric 6', description: 'Divine power.', uses: { max: 3, used: 0, recharge: 'short' } };
     for (const name of ['Channel Divinity', 'Channel Divinity (2 uses)']) {
       const h = setup({ character: { ...multiCaster([srdEntry('Cleric', 6), srdEntry('Paladin', 2)], []), features: [divinity] } });
@@ -4815,9 +4835,9 @@ describe("level_up's new features by the class's own level, and a restated featu
       ['Lantern Oath (2 uses)', 'Wizard 4', 'none'],
       ['Lantern Oath', 'Sorcerer 3', 'long'],
     ]);
-    // An older-edition book's Fighter, with no data or the SRD's only, or a Wizard the DM granted it: the row's own count
-    // folds the DM's Short Rest entry into it, which keeps its recharge (srd:rule:fighter-action-surge: "Once you use this
-    // feature, you can't do so again until you finish a Short or Long Rest.").
+    // An older-edition book's Fighter, with no data or the SRD's only, or a Wizard the DM granted it: the row's own
+    // count folds the DM's Short Rest entry into it, which keeps its recharge (srd:rule:fighter-action-surge: "Once you
+    // use this feature, you can't do so again until you finish a Short or Long Rest.").
     const granted: Feature = { id: 'surge', name: 'Action Surge (one use)', source: 'class', sourceName: 'Granted in play', description: 'One more action.', uses: { max: 1, used: 0, recharge: 'short' } };
     const ref: ImportedRef = { sourceId: 'lamp', sourceTitle: 'The Lamp Folio', entryId: 'lib:lamp:class:fighter', kind: 'class', entryName: 'Fighter', textHash: '', textCopied: false, format: '2014' };
     const older: ClassLevel = { classId: 'lib:lamp:class:fighter', name: 'Fighter', level: 16, hitDie: 10, casterType: 'none', ref };
@@ -4847,8 +4867,8 @@ describe("level_up's new features by the class's own level, and a restated featu
   });
 
   it("of a family's class entries the sheet held with uses, the one the level_up row restates by name lends its recharge, in either order; a boon's entry of the name stays beside and lends none (srd:rule:multiclassing-class-features: \"When you gain a new level in a class, you get its features for that level.\")", async () => {
-    // A Wizard's homebrew the DM recorded twice with features_add, at dawn and then on a Short Rest: no class counts it,
-    // so the two stay side by side until a level's row of the class names it with a count.
+    // A Wizard's homebrew the DM recorded twice with features_add, at dawn and then on a Short Rest: no class counts
+    // it, so the two stay side by side until a level's row of the class names it with a count.
     const oath = {
       one: { name: 'Lantern Oath (one use)', source: 'class', description: 'Once before dawn.', uses_max: 1, recharge: 'dawn' },
       two: { name: 'Lantern Oath (two uses)', source: 'class', description: 'Twice before a rest.', uses_max: 2, recharge: 'short' },
