@@ -67,6 +67,9 @@ describe('roll request helpers', () => {
     // A book's numbers for damage only: the attack roll's total holds none of them, so its breakdown names none.
     const toDamage = { ...base, inventory: [...base.inventory, { id: 'dmg', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true, bonuses: { damage: 1 } }] };
     expect(formatParts(modifierParts(toDamage, req({ rollType: 'attack', attackName: 'Dagger' }), 4))).toBe('Dagger +2 · Proficiency +2');
+    // Attuned and not put away (the sheet's Attune leaves Equip off), it's wielded too: counted, so named.
+    const attuned = { ...base, inventory: [...base.inventory, { id: 'att', name: '+1 Dagger', quantity: 1, category: 'magic-item' as const, magic: true, attuned: true }] };
+    expect(formatParts(modifierParts(attuned, req({ rollType: 'attack', attackName: 'Dagger' }), 5))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +1');
   });
 
   it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name or is held in it", () => {
