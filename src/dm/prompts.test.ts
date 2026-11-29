@@ -122,8 +122,8 @@ describe('buildSystemPrompt', () => {
     const rolls = section(DM_INSTRUCTIONS, '## Rolls and rulings');
     const bonuses = rolls.split('\n').find((line) => line.startsWith('- Bonuses:')) ?? '';
     for (const phrase of [
-      // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon."
-      // srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held." The app counts it while equipped.
+      // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic
+      // weapon." srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held." Counted while equipped.
       `the app counts only what the sheet names: ability and proficiency on attacks, ${MAGIC_WEAPON_RULE} while it is equipped or attuned (equip the one the hero wields with update_character inventory_update equipped: true, in the inventory_add call or later; the app reads the +N from a book's numbers or from the name as the SRD writes it, "+1 Longsword", not "Weapon, +1, +2, or +3"; the attack line and the roll result name it), the AC formula's parts, what the Saving throws line lists, the Skills line's totals (Thaumaturge and Magician included), the Defenses line and the Advantage sources above`,
       // srd:magic-item:ammunition-1-2-or-3: "Once it hits a target, the ammunition is no longer magical."
       "a magic weapon's +N with no sheet attack of its weapon, or in its own text, as Sun Blade's +2; magic ammunition's",
@@ -220,9 +220,9 @@ describe('buildSystemPrompt', () => {
     // srd:rule:weapons-properties-light: "you don't add your ability modifier to the extra attack's damage unless that
     // modifier is negative": a magic weapon's +N isn't one.
     expect(rolls).toContain('so give it in `expression` without one but with that weapon\'s own +N ("1d4", "1d4+1" for a +1 Dagger, or "1d4+2d6" with Sneak Attack)');
-    // srd:rule:weapons-mastery-properties: Graze "can be increased only by increasing the ability modifier"; Topple's DC
-    // is "8 plus the ability modifier used to make the attack roll and your Proficiency Bonus". srd:spell:true-strike
-    // attacks with "the weapon used in the spell's casting", rolled as a spell attack.
+    // srd:rule:weapons-mastery-properties: Graze "can be increased only by increasing the ability modifier";
+    // Topple's DC is "8 plus the ability modifier used to make the attack roll and your Proficiency Bonus".
+    // srd:spell:true-strike attacks with "the weapon used in the spell's casting", rolled as a spell attack.
     expect(rolls).toContain("Graze's damage and Topple's DC use the ability modifier alone, never a magic weapon's +N; True Strike rolls as a spell attack, so add its weapon's +N yourself.");
     expect(rolls).toContain("the app applies the Defenses line's resistances, immunities and vulnerabilities and says so, so pass the damage before them; halve for any other resistance, such as Rage, yourself");
     expect(rolls).toContain("a Light weapon's extra attack adds no ability modifier unless it's negative or the hero has Two-Weapon Fighting");

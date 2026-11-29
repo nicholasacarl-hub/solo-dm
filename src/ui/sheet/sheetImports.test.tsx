@@ -311,8 +311,10 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     expect(within(row()).getByText('+1 to attack and damage rolls — counted on your Dagger attack')).toBeInTheDocument();
     expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('Player equipped +1 Dagger (Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing)');
     await user.click(screen.getByRole('tab', { name: /Combat/ }));
-    expect(screen.getByRole('button', { name: 'Roll Dagger attack, +5 to hit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Roll Dagger damage, 1d4+3' })).toBeInTheDocument();
+    // An unprompted roll names the weapon its total counts, so the DM (whose session-start sheet may say +4) knows.
+    await user.click(screen.getByRole('button', { name: 'Roll Dagger attack, +5 to hit' }));
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toMatch(/^The player rolled Dagger attack \(with \+1 Dagger\) on their own: \d+ /);
   });
 });
 

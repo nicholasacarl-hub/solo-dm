@@ -577,8 +577,9 @@ describe('setting changes reach the DM mid-session as one-line notes', () => {
 
 
 describe("the one-time magic weapons note, for a session whose frozen prompt predates the app counting their +N", () => {
-  // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon." A
-  // session started before the app counted it has a Bonuses rule that leaves the +N to the DM and attack lines without it.
+  // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon."
+  // A session started before the app counted it has a Bonuses rule that leaves the +N to the DM, and attack lines
+  // without it.
   const magicNotes = (h: ReturnType<typeof setupHarness>) =>
     h.s().transcript.filter((m) => m.param.role === 'system').flatMap(notesOf).filter(isMagicWeaponsNote);
   const armed = () => {
