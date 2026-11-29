@@ -17,7 +17,7 @@ import {
 import type { BattleMapsMode, MapEffect } from '@/types';
 import type { HomebrewEntry, Quest, TransformationsMode } from '@/types';
 import type { IllustrationMode } from './modes';
-import { buildSystemPrompt, DM_INSTRUCTIONS, type PromptInput } from './prompts';
+import { buildSystemPrompt, DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, type PromptInput } from './prompts';
 
 function homebrew(name: string, status: 'active' | 'retired', campaignId: string | null = 'camp-1'): HomebrewEntry {
   return {
@@ -122,7 +122,13 @@ describe('buildSystemPrompt', () => {
     const rolls = section(DM_INSTRUCTIONS, '## Rolls and rulings');
     const bonuses = rolls.split('\n').find((line) => line.startsWith('- Bonuses:')) ?? '';
     for (const phrase of [
-      'the app counts only what the sheet names: ability and proficiency on attacks, the AC formula\'s parts, what the Saving throws line lists, the Skills line\'s totals (Thaumaturge and Magician included), the Defenses line and the Advantage sources above',
+      // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon."
+      // srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held." The app counts it while equipped.
+      `the app counts only what the sheet names: ability and proficiency on attacks, ${MAGIC_WEAPON_RULE} while it is equipped or attuned (equip the one the hero wields with update_character inventory_update equipped: true, in the inventory_add call or later; the app reads the +N from a book's numbers or from the name as the SRD writes it, "+1 Longsword", not "Weapon, +1, +2, or +3"; the attack line and the roll result name it), the AC formula's parts, what the Saving throws line lists, the Skills line's totals (Thaumaturge and Magician included), the Defenses line and the Advantage sources above`,
+      // srd:magic-item:ammunition-1-2-or-3: "Once it hits a target, the ammunition is no longer magical."
+      "a magic weapon's +N with no sheet attack of its weapon, or in its own text, as Sun Blade's +2; magic ammunition's",
+      // srd:rule:weapons-properties-light: the extra attack "must be made with a different Light weapon".
+      "a magic weapon's +N on an attack made with another weapon of its kind, as the plain Dagger of a pair: the result gives the total without it",
       'cover (Half +2, Three-Quarters +5 to AC and Dexterity saves), a fighting style (Archery), a spell (Bless, Shield)',
       'an attack or damage bonus, tagged "not counted by the app"',
       "one from an SRD or homebrew item's text",
@@ -141,6 +147,9 @@ describe('buildSystemPrompt', () => {
     ]) {
       expect(bonuses, phrase).toContain(phrase);
     }
+    // Kept verbatim: a session whose frozen prompt lacks it gets the one-time magic weapons note (session.ts).
+    expect(bonuses).toContain(MAGIC_WEAPON_RULE);
+    expect(DM_INSTRUCTIONS).not.toContain('a +1 weapon');
     expect(DM_INSTRUCTIONS).not.toContain('- Magic items:');
     expect(bonuses).not.toContain('set armor_class for a lasting change (Mage Armor)');
     expect(bonuses).not.toContain('the app applies and ends them');
@@ -207,10 +216,17 @@ describe('buildSystemPrompt', () => {
   it('gives damage, spells, rulings, charges and missed calls their verified paths', () => {
     const rolls = section(DM_INSTRUCTIONS, '## Rolls and rulings');
     // A damage roll's expression replaces the sheet attack's dice (the dice dialog uses it first).
-    expect(rolls).toContain('for extra damage on a sheet attack — Sneak Attack, Divine Smite, a +1 weapon — the whole damage, the sheet\'s dice and modifier plus the extra, "1d6+3+2d6"');
+    expect(rolls).toContain('for extra damage on a sheet attack — Sneak Attack, Divine Smite — the whole damage, the sheet\'s dice and modifier (with the magic weapon\'s +N its attack line names) plus the extra, "1d6+3+2d6"');
+    // srd:rule:weapons-properties-light: "you don't add your ability modifier to the extra attack's damage unless that
+    // modifier is negative": a magic weapon's +N isn't one.
+    expect(rolls).toContain('so give it in `expression` without one but with that weapon\'s own +N ("1d4", "1d4+1" for a +1 Dagger, or "1d4+2d6" with Sneak Attack)');
+    // srd:rule:weapons-mastery-properties: Graze "can be increased only by increasing the ability modifier"; Topple's DC
+    // is "8 plus the ability modifier used to make the attack roll and your Proficiency Bonus". srd:spell:true-strike
+    // attacks with "the weapon used in the spell's casting", rolled as a spell attack.
+    expect(rolls).toContain("Graze's damage and Topple's DC use the ability modifier alone, never a magic weapon's +N; True Strike rolls as a spell attack, so add its weapon's +N yourself.");
     expect(rolls).toContain("the app applies the Defenses line's resistances, immunities and vulnerabilities and says so, so pass the damage before them; halve for any other resistance, such as Rage, yourself");
     expect(rolls).toContain("a Light weapon's extra attack adds no ability modifier unless it's negative or the hero has Two-Weapon Fighting");
-    expect(rolls).toContain('(the app adds ability and proficiency: raise the dc by the Proficiency Bonus if the hero isn\'t proficient with it');
+    expect(rolls).toContain("(the app adds ability and proficiency, never a magic weapon's +N: raise the dc by the Proficiency Bonus if the hero isn't proficient with it, lower it by a magic weapon's +N, and give its damage, modifier and +N included, in `expression`)");
     expect(rolls).toContain('a hit of two damage types is still one call: apply the Defenses line to each part yourself, pass the total without damage_type, and say what you halved');
     expect(rolls).toContain('unless the sheet gives a free casting they use (Magic Initiate, a lineage spell, Favored Enemy');
     expect(rolls).toContain("they cast it as a Ritual, or it comes from a scroll or an item's charges");

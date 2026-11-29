@@ -60,6 +60,7 @@ import {
   isAlertFeat,
   isToughFeat,
   saveSourcesChangeText,
+  weaponBonusChangeText,
   gainXp,
   levelUp,
   matchStandardCondition,
@@ -1391,6 +1392,8 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   lines.push(...keptStableLines(input.conditions_add, change.character));
   const saves = saveSourcesChangeText(before, change.character);
   if (saves) lines.push(`${saves}.`);
+  const weapons = weaponBonusChangeText(before, change.character);
+  if (weapons) lines.push(`${weapons}.`);
   const campaign = ctx.deps.store().campaign;
   if (input.xp_gain !== undefined && campaign && !campaign.settings.milestoneLeveling && xpToNextLevel(change.character) === 0) {
     lines.push('The hero has enough XP to level up: call level_up at a fitting moment.');

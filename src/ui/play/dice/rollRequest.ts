@@ -11,6 +11,7 @@ import {
   exhaustionPenalty,
   parseDice,
   proficiencyBonus,
+  weaponMagicBonus,
   type DiceTerm,
 } from '@/engine';
 import { SKILL_ABILITY, type Ability, type Character, type D20TestResult, type PlayerRollRequest } from '@/types';
@@ -145,6 +146,8 @@ function sheetParts(c: Character, req: PlayerRollRequest): ModifierPart[] {
       if (!attack) break;
       parts.push({ label: attack.name, value: attackAbilityModifier(c, attack), always: true });
       parts.push({ label: 'Proficiency', value: attack.proficient ? pb : 0 });
+      // A wielded magic weapon of the attack's kind (the engine counts it in the modifier).
+      parts.push({ label: 'Magic weapon', value: weaponMagicBonus(c, attack)?.attack ?? 0 });
       parts.push({ label: 'Bonus', value: attack.attackBonusExtra ?? 0 });
       break;
     }

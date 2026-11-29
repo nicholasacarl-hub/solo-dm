@@ -114,8 +114,8 @@ export type Rarity = 'common' | 'uncommon' | 'rare' | 'very rare' | 'legendary' 
 export interface ItemBonuses {
   ac?: number;                        // 1–5
   savingThrows?: number;              // 1–5
-  attack?: number;                    // shown on the item, not applied to attacks (deferred)
-  damage?: number;                    // shown on the item, not applied (deferred)
+  attack?: number;                    // a weapon's: counted on the sheet attack of its weapon while wielded
+  damage?: number;                    // (engine weaponMagicBonus); otherwise shown on the item for the DM
   acOnlyWhen?: 'no-armor' | 'no-armor-no-shield';
 }
 export interface MagicItemData {

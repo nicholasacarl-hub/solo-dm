@@ -8,6 +8,7 @@
 import {
   applyAttackRollRules,
   attackDamageExpression,
+  attackForWeaponName,
   combineAdvantage,
   exhaustionPenalty,
   findAttack,
@@ -22,6 +23,8 @@ import {
   rollRequestModifier,
   rollSituation,
   unarmedDamageExpression,
+  weaponMagicBonus,
+  formatModifier,
   type RollSituation,
 } from '@/engine';
 import type { AdvantageState, Character, D20TestResult, KnownSpell, PlayerRollRequest } from '@/types';
@@ -104,6 +107,12 @@ function sheetAttacks(c: Character): string {
   return c.attacks.map((a) => a.name).join(', ') || 'none';
 }
 
+/** A magic weapon named for a sheet attack ("+1 Longsword" for the Longsword attack): the call to make instead. */
+function weaponNameHint(c: Character, name: string): string {
+  const attack = attackForWeaponName(c, name);
+  return attack ? ` "${name}" names the hero's ${attack.name} attack: call again with attack_name "${attack.name}"; the result says whether a magic weapon's +N is in the total.` : '';
+}
+
 /** A spell the hero knows, by (case- and punctuation-insensitive) name. */
 function findKnownSpell(c: Character, name: string): KnownSpell | undefined {
   const spells = c.spellcasting?.spells ?? [];
@@ -141,7 +150,7 @@ function prepareRequest(c: Character, req: PlayerRollRequest): PlayerRollRequest
       if (spell) return { ...req, attackName: spell.name };
       if (req.ability || isUnarmedStrikeName(name)) return { ...req, attackName: name };
       throw new ToolInputError(
-        `"${name}" is not an attack on the hero's sheet (attacks: ${sheetAttacks(c)}) or a spell they know. For another weapon, call again with \`ability\` ("str", or "dex" for a ranged or finesse weapon); for a spell attack, use the spell's name.`,
+        `"${name}" is not an attack on the hero's sheet (attacks: ${sheetAttacks(c)}) or a spell they know.${weaponNameHint(c, name)} For another weapon, call again with \`ability\` ("str", or "dex" for a ranged or finesse weapon); for a spell attack, use the spell's name.`,
       );
     }
     case 'damage': {
@@ -155,7 +164,7 @@ function prepareRequest(c: Character, req: PlayerRollRequest): PlayerRollRequest
         // An unarmed strike by another name ("Kick"): its damage, not a d20 (the critical flag doubles the dice at roll time).
         if (isUnarmedStrikeName(req.attackName)) return { ...req, expression: unarmedDamageExpression(c) };
         throw new ToolInputError(
-          `"${req.attackName}" is not an attack on the hero's sheet (attacks: ${sheetAttacks(c)}). For a spell or another weapon, give its damage dice in \`expression\` (e.g. "2d6" for one Scorching Ray, "1d8+2" for a longbow).`,
+          `"${req.attackName}" is not an attack on the hero's sheet (attacks: ${sheetAttacks(c)}).${weaponNameHint(c, req.attackName)} For a spell or another weapon, give its damage dice in \`expression\` (e.g. "2d6" for one Scorching Ray, "1d8+2" for a longbow).`,
         );
       }
       // The critical flag doubles the dice once, at roll time.
@@ -248,6 +257,22 @@ function forLog(result: D20TestResult, revealDc: boolean): D20TestResult {
 }
 
 /**
+ * "The total includes +1 from +1 Longsword (14 without it).": the magic weapon's +N a sheet attack's roll counted
+ * (weaponMagicBonus), which only the attack line otherwise names, with the total without it for an attack made with
+ * another weapon of its kind. Not for a damage `expression` the DM gave (rolled as given) or an attack off the sheet.
+ */
+function magicWeaponNote(c: Character, input: PlayerRollRequest, request: PlayerRollRequest, total: number): string | null {
+  const isAttack = request.rollType === 'attack';
+  if (!isAttack && (request.rollType !== 'damage' || input.expression)) return null;
+  const attack = request.attackName ? findAttack(c, request.attackName) : undefined;
+  const magic = attack ? weaponMagicBonus(c, attack) : null;
+  const bonus = isAttack ? magic?.attack : magic?.damage;
+  if (!magic || !bonus) return null;
+  const without = isAttack ? total - bonus : Math.max(0, total - bonus);
+  return `The ${isAttack ? 'total' : 'damage'} includes ${formatModifier(bonus)} from ${magic.item.name} (${without} without it).`;
+}
+
+/**
  * Roll for the hero per the campaign's roll mode, log the roll card, and return the result.
  * Applies the sheet first (conditions, armor, Luck, critical range — engine rollSituation).
  */
@@ -302,6 +327,8 @@ export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollReque
   // Exhaustion is in the modifier of every D20 Test (death saves included), and nothing else in the result names it.
   const exhaustion = d20 ? exhaustionPenalty(character) : 0;
   if (exhaustion) notes.push(`The total includes Exhaustion ${-exhaustion / 2} (−${-exhaustion} to D20 Tests).`);
+  const magic = magicWeaponNote(character, input, request, result.total);
+  if (magic) notes.push(magic);
 
   result = withVerdict(request.rollType, result, request.dc);
   if (request.rollType === 'attack') result = applyAttackRollRules(result, { critRange: situation.critRange });

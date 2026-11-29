@@ -59,6 +59,28 @@ describe('sheet gear changes keep AC in step', () => {
   });
 });
 
+describe("sheet gear changes tell the DM when an attack starts or stops counting a magic weapon's +N", () => {
+  // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon."
+  // srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held." The app counts it while equipped.
+  const withPlus = () => {
+    const c = sampleCharacter();
+    return { ...c, inventory: [...c.inventory, { id: 'plus', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true }] };
+  };
+
+  it('equipping it, putting it away and removing it each say so, with the attack\'s numbers now', () => {
+    const on = itemEquipChange(withPlus(), 'plus', true, null);
+    expect(on.notice).toBe('Player equipped +1 Dagger (Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing)');
+    expect(itemEquipChange(on.character, 'plus', false, null).notice).toBe(
+      'Player unequipped +1 Dagger (Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing)',
+    );
+    expect(removeItemChange(on.character, 'plus').notice).toBe(
+      'Player removed +1 Dagger from their inventory (Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing)',
+    );
+    // Carried, not wielded: removing it changes no attack.
+    expect(removeItemChange(withPlus(), 'plus').notice).toBe('Player removed +1 Dagger from their inventory');
+  });
+});
+
 describe('sheet gear changes name the Speed they change, beside the AC', () => {
   const shield: InventoryItem = { id: 'shield', name: 'Shield', quantity: 1, category: 'shield' };
   const plate: InventoryItem = { id: 'plate', name: 'Plate Armor', quantity: 1, category: 'armor' };

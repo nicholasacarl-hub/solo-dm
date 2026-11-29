@@ -21,6 +21,7 @@ import {
   matchStandardCondition,
   removeSpellById,
   saveSourcesChangeText,
+  weaponBonusChangeText,
   syncArmorClass,
   conditionName,
   ordinal,
@@ -590,14 +591,17 @@ function withAc(
   also: (synced: Character) => string | null = () => null,
 ): { character: Character; acNote: string; warning?: string } {
   const { character, events } = syncArmorClass(before, after, catalog ?? []);
-  // And what every save includes (a Cloak of Protection, an item's bonus the app read), when that changed too; and the
-  // Speed, when the gear changed it (a Shield or armor stopping Unarmored Movement, heavy armor below its Strength).
+  // And what every save includes (a Cloak of Protection, an item's bonus the app read), when that changed too; the
+  // Speed, when the gear changed it (a Shield or armor stopping Unarmored Movement, heavy armor below its Strength); and
+  // the magic weapon an attack counts, when that changed (its +N wielded, attuned or put away).
   const saves = saveSourcesChangeText(before, character);
+  const weapons = weaponBonusChangeText(before, character);
   const [was, now] = [effectiveSpeed(before), effectiveSpeed(character)];
   const notes = [
     character.armorClass === before.armorClass ? '' : `AC ${before.armorClass} → ${character.armorClass}`,
     was === now ? '' : `Speed ${was} → ${now} ft`,
     saves ? saves.replace(/^S/, 's') : '',
+    weapons ?? '',
   ].filter(Boolean);
   const warning = firstWarning(events);
   // The DM, whose call it is, reads the engine's words on the notice's one line (notices are parsed back line by line;

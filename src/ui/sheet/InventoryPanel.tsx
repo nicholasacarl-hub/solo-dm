@@ -7,6 +7,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Coins, Minus, Plus, Shield, Sparkles, Trash2 } from 'lucide-react';
 import { useBuilderData, useRulesIndex } from '@/data';
+import { weaponBonusState } from '@/engine';
 import { describeBonuses } from '@/data/options/describe';
 import { linkInventoryItem } from '@/data/options/inventory';
 import { newId } from '@/lib/id';
@@ -51,14 +52,30 @@ function attunementLine(item: InventoryItem): string | null {
   return `Requires attunement${item.attunementBy ? ` (by ${item.attunementBy})` : ''}`;
 }
 
-/** The bonuses on the item, with a reminder for the ones the app doesn't add (attack and damage). */
-function bonusLines(item: InventoryItem): string[] {
-  const bonuses = item.bonuses;
-  if (!bonuses) return [];
-  const applied = describeBonuses({ ...bonuses, attack: undefined, damage: undefined });
-  // The app doesn't add these to the hero's rolls; the DM does (its "Bonuses" rule), so the player mustn't add them too.
-  const rolls = describeBonuses({ attack: bonuses.attack, damage: bonuses.damage }).map((t) => `${t} — your DM adds it`);
-  return [...applied, ...rolls];
+/**
+ * Where a magic weapon's attack and damage +N stands (weaponBonusState): counted on the hero's attack of its weapon
+ * (now, once equipped or attuned, or another one is), or the DM's to add (a book's numbers for a weapon the sheet has
+ * no attack for), so the player never adds it twice. Null for an item without one.
+ */
+function weaponLine(c: Character, item: InventoryItem): string | null {
+  const s = weaponBonusState(c, item);
+  const own = item.bonuses;
+  const rolls = (attack?: number, damage?: number) => describeBonuses({ attack: attack || undefined, damage: damage || undefined }).join(', ');
+  if (!s) return own?.attack || own?.damage ? `${rolls(own.attack, own.damage)} — your DM adds it` : null;
+  const text = rolls(s.bonus.attack, s.bonus.damage);
+  if (s.state === 'no-attack') return `${text} — your DM adds it`;
+  const attack = `your ${s.attack.name} attack`;
+  if (s.state === 'counted') return `${text} — counted on ${attack}`;
+  if (s.state === 'not-wielded') return `${text} — counted on ${attack} once equipped`;
+  if (s.state === 'needs-attunement') return `${text} — counted on ${attack} once attuned${item.equipped === false ? ' and equipped' : ''}`;
+  return `${text} — ${attack} counts ${s.by.item.name}`;
+}
+
+/** The bonuses on the item: those the app applies, and where a magic weapon's attack and damage +N stands. */
+function bonusLines(c: Character, item: InventoryItem): string[] {
+  const applied = item.bonuses ? describeBonuses({ ...item.bonuses, attack: undefined, damage: undefined }) : [];
+  const weapon = weaponLine(c, item);
+  return weapon ? [...applied, weapon] : applied;
 }
 
 /**
@@ -92,14 +109,14 @@ const EQUIPPABLE: ItemCategory[] = ['weapon', 'armor', 'shield', 'magic-item'];
  * The item's text: what the player or DM wrote, and (book items, index-only magic items) the entry's text, live.
  * Words written over a pulled placeholder show as written, even where a stale `ref.redacted` is still stored.
  */
-function ItemDetails({ item }: { item: InventoryItem }) {
+function ItemDetails({ c, item }: { c: Character; item: InventoryItem }) {
   const index = useRulesIndex();
   const entry = itemEntry(item, index);
   const own = item.description && !isImportedPlaceholder(item.description) ? item.description : '';
   // A book's item (or a custom one in a book's words) whose entry the index doesn't have: say where its text is
   // (switched off, or not on this device). Not for an SRD item whose description merely quotes a book.
   const bookRef = item.ref && !entry && index && (!item.compendiumId || item.compendiumId === item.ref.entryId) ? item.ref : null;
-  const lines = [attunementLine(item), ...bonusLines(item)].filter((l): l is string => Boolean(l));
+  const lines = [attunementLine(item), ...bonusLines(c, item)].filter((l): l is string => Boolean(l));
   if (!own && !entry && !bookRef && !lines.length) return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted">
@@ -116,15 +133,16 @@ function ItemDetails({ item }: { item: InventoryItem }) {
   );
 }
 
-function ItemRow({ item, editable, onEdit, catalog }: { item: InventoryItem; editable: boolean; onEdit: Edit; catalog: EquipmentOption[] | null }) {
+function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: InventoryItem; editable: boolean; onEdit: Edit; catalog: EquipmentOption[] | null }) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!confirming) return;
     const id = window.setTimeout(() => setConfirming(false), 3000);
     return () => window.clearTimeout(id);
   }, [confirming]);
-  // Items with armor numbers or bonuses of their own (a book's magic cloak) can be worn whatever their category.
-  const equippable = EQUIPPABLE.includes(item.category ?? 'gear') || item.equipped || Boolean(item.armor || item.bonuses);
+  // Items with armor numbers or bonuses of their own (a book's magic cloak) can be worn whatever their category, and a
+  // weapon with a +N the app reads (a "+1 Longsword" added as Gear) wielded.
+  const equippable = EQUIPPABLE.includes(item.category ?? 'gear') || item.equipped || Boolean(item.armor || item.bonuses) || weaponBonusState(c, item) !== null;
   const canAttune = attunable(item);
   const weight = item.weight ? `${+(item.weight * item.quantity).toFixed(2)} lb.` : null;
   return (
@@ -208,7 +226,7 @@ function ItemRow({ item, editable, onEdit, catalog }: { item: InventoryItem; edi
           </button>
         )}
       </div>
-      <ItemDetails item={item} />
+      <ItemDetails c={c} item={item} />
     </li>
   );
 }
@@ -354,7 +372,7 @@ export function InventoryPanel({ character: c, editable, onEdit }: { character: 
         ) : (
           <ul className="flex flex-col divide-y divide-border/60">
             {c.inventory.map((item) => (
-              <ItemRow key={item.id} item={item} editable={editable} onEdit={onEdit} catalog={catalog} />
+              <ItemRow key={item.id} c={c} item={item} editable={editable} onEdit={onEdit} catalog={catalog} />
             ))}
           </ul>
         )}

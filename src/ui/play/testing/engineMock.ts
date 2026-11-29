@@ -177,6 +177,9 @@ export function attackAbilityModifier(c: Character, attack: Attack): number {
   return mod(c.abilityScores[attack.ability]);
 }
 
+/** The real rule (src/engine/magicWeapons.ts): the roll dialog names a counted magic weapon's +N. */
+export { weaponMagicBonus } from '@/engine/magicWeapons';
+
 export function attackDamageExpression(c: Character, attack: Attack): string {
   const bonus = attack.addAbilityToDamage === false ? 0 : attackAbilityModifier(c, attack);
   return bonus ? `${attack.damage}${bonus > 0 ? '+' : ''}${bonus}` : attack.damage;

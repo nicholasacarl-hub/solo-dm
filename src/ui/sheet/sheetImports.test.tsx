@@ -298,6 +298,24 @@ describe('items from the player’s books (SRD 5.2.1 Attunement)', () => {
   });
 });
 
+describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"You have a bonus to attack rolls and damage rolls made with this magic weapon.\")", () => {
+  it('says where the +N stands, lets a "+1 Dagger" added as Gear be wielded, and counts it on the Dagger attack once equipped', async () => {
+    const user = userEvent.setup();
+    start({ inventory: [...sampleCharacter().inventory, item({ name: '+1 Dagger', category: 'gear' })] });
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Inventory/ }));
+    const row = () => screen.getByText('+1 Dagger').closest('li') as HTMLElement;
+    // srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held." The app counts it while equipped.
+    expect(within(row()).getByText('+1 to attack and damage rolls — counted on your Dagger attack once equipped')).toBeInTheDocument();
+    await user.click(within(row()).getByRole('button', { name: 'Equip +1 Dagger' }));
+    expect(within(row()).getByText('+1 to attack and damage rolls — counted on your Dagger attack')).toBeInTheDocument();
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('Player equipped +1 Dagger (Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing)');
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    expect(screen.getByRole('button', { name: 'Roll Dagger attack, +5 to hit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Roll Dagger damage, 1d4+3' })).toBeInTheDocument();
+  });
+});
+
 describe('spells from the player’s books', () => {
   it('says a spell’s book isn’t on this device when its text can’t be found', async () => {
     const user = userEvent.setup();

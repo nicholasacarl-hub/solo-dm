@@ -92,11 +92,12 @@ function stem(word: string): string {
   return word;
 }
 
-function nameWords(text: string): string[] {
+/** A name's words, case-, punctuation- and plural-insensitive: "+1 Daggers" → ["1", "dagger"]. */
+export function nameWords(text: string): string[] {
   return nameKey(text).split('-').filter(Boolean).map(stem);
 }
 
-function sameWords(a: string[], b: string[]): boolean {
+export function sameWords(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((w, i) => w === b[i]);
 }
 

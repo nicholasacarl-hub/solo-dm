@@ -15,14 +15,14 @@ import { APIConnectionError } from '@anthropic-ai/sdk';
 import { isToldAndAnswered } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import { heroMoveBlock, pendingPlayerStop } from '@/state/heroMove';
-import { sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
 import type { BattleMap, CombatState, DmLogEntry, PlayerLogEntry, TranscriptMessage, TurnMove } from '@/types';
 import { MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES } from './agent';
 import { resetDmDeps } from './deps';
-import { DM_INSTRUCTIONS } from './prompts';
+import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE } from './prompts';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { canRegenerate } from './index';
-import { LATE_MOVES_NOTE, parseNotices, WRAP_UP_REQUEST } from './session';
+import { isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, parseNotices, WRAP_UP_REQUEST } from './session';
 import { systemNotes } from './transcript';
 import { fakeDice } from './testing/fakeEngine';
 import { autoRespond } from './testing/fakeStore';
@@ -575,6 +575,60 @@ describe('setting changes reach the DM mid-session as one-line notes', () => {
   });
 });
 
+
+describe("the one-time magic weapons note, for a session whose frozen prompt predates the app counting their +N", () => {
+  // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon." A
+  // session started before the app counted it has a Bonuses rule that leaves the +N to the DM and attack lines without it.
+  const magicNotes = (h: ReturnType<typeof setupHarness>) =>
+    h.s().transcript.filter((m) => m.param.role === 'system').flatMap(notesOf).filter(isMagicWeaponsNote);
+  const armed = () => {
+    const c = sampleCharacter();
+    return { ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] };
+  };
+
+  it('tells a session in progress once, with the attack lines as they are now, keeping the transcript append-only', async () => {
+    const h = setupHarness({ withSession: true, character: armed(), steps: [end('The blade gleams.'), end('Onward.')] });
+    await h.controller.sendPlayerMessage('I draw the dagger.');
+    await h.controller.sendPlayerMessage('I strike.');
+    const notes = magicNotes(h);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain(`${MAGIC_WEAPONS_NOTE} the app now adds a magic weapon's +N to the attack and damage rolls`);
+    expect(notes[0]).toContain('Now: Dagger (each includes +1 from +1 Dagger).');
+    expect(notes[0]).toContain("Don't fold that +N into the dc");
+    expectAppendOnly(h.client.requests);
+  });
+
+  it('tells nothing to a session started with the rule in its prompt, or when no sheet attack counts a +N', async () => {
+    const fresh = setupHarness({ character: armed(), steps: [end('The docks.'), end('Onward.')] });
+    await fresh.controller.beginOrResume();
+    expect(fresh.s().activeSession?.systemPrompt).toContain(MAGIC_WEAPON_RULE);
+    await fresh.controller.sendPlayerMessage('I strike.');
+    expect(magicNotes(fresh)).toEqual([]);
+    const unarmed = setupHarness({ withSession: true, steps: [end('Fine.')] });
+    await unarmed.controller.sendPlayerMessage('Hello.');
+    expect(magicNotes(unarmed)).toEqual([]);
+  });
+
+  it('gives it again with the turn that replaces a set-aside one, once', async () => {
+    const h = setupHarness({
+      withSession: true,
+      character: armed(),
+      steps: [makeMessage([], 'refusal', { stopDetails: refusal }), end('A better idea.')],
+    });
+    await h.controller.sendPlayerMessage('Something refused.');
+    await h.controller.sendPlayerMessage('Something else.');
+    expect(magicNotes(h)).toHaveLength(1);
+    expect(h.s().pendingDmNotices).toEqual([]);
+  });
+
+  it('is given only when the prompt lacks the rule, an attack counts a +N, and no earlier note gave it', () => {
+    const lines = ['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)'];
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], lines)).toContain(`Now: ${lines[0]}.`);
+    expect(magicWeaponsNote(`Bonuses: ${MAGIC_WEAPON_RULE} while it is equipped`, [], lines)).toBeNull();
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], [])).toBeNull();
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [`${MAGIC_WEAPONS_NOTE} earlier`], lines)).toBeNull();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // The battle map: what the DM was told of the player's moves (D48), the bubble's note (D51), the request cap (D52)

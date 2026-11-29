@@ -2,7 +2,8 @@
  * Text renderings of game state for the DM (system prompt snapshot, tool results, per-turn status).
  * Keep them compact and deterministic (stable ordering) — they feed the prompt cache.
  */
-import { ABILITIES, SKILLS, SKILL_NAMES, type Character, type Feature, type InventoryItem, type KnownSpell, type SpellSlotLevel } from '@/types';
+import { ABILITIES, SKILLS, SKILL_NAMES, type Attack, type Character, type Feature, type InventoryItem, type KnownSpell, type SpellSlotLevel } from '@/types';
+import { nameKey } from '@/lib/id';
 import { closeCutWrapper, copiedTextMissing, wrapImported } from '@/lib/importedContent';
 import { codePoints, safeEnd } from '@/lib/text';
 import { formatCurrency, hpMaxAdjustmentLabel, hpMaxAdjustments, totalGp } from './character';
@@ -30,8 +31,9 @@ import {
   type SpeedDetails,
 } from './rules';
 import { ordinal } from './spellcasting';
+import { weaponBonusState, weaponMagicBonus, type WeaponMagicBonus } from './magicWeapons';
 import { activeTransformations } from './transform';
-import { formatInt, toInt } from './util';
+import { formatInt } from './util';
 
 const SLOT_LEVELS: readonly SpellSlotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
@@ -297,10 +299,54 @@ function attackLines(c: Character): string[] {
     ]
       .filter((x): x is string => !!x && x.trim() !== '')
       .map((x) => x.trim());
-    const damage = `${attackDamageExpression(c, a)} ${a.damageType}`.trim();
-    return `- **${a.name}** ${formatModifier(attackBonus(c, a))} to hit, ${damage}${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
+    return `- **${a.name}** ${attackNumbers(c, a)}${extras.length ? ` · ${extras.join(' · ')}` : ''}`;
   });
   return ['### Attacks', ...lines];
+}
+
+/** "+1 from +1 Longsword", or "+2 to hit and +1 to damage from Ember Blade": what a magic weapon adds to an attack. */
+function magicBonusPhrase(m: WeaponMagicBonus): string {
+  if (m.attack === m.damage) return `${formatModifier(m.attack)} from ${m.item.name}`;
+  const parts = [m.attack ? `${formatModifier(m.attack)} to hit` : '', m.damage ? `${formatModifier(m.damage)} to damage` : ''];
+  return `${parts.filter(Boolean).join(' and ')} from ${m.item.name}`;
+}
+
+/**
+ * "+6 to hit, 1d8+4 slashing (each includes +1 from +1 Longsword)": an attack's numbers, naming the magic weapon whose
+ * +N they count (weaponMagicBonus), so the DM can set it aside for an attack made with another weapon of its kind.
+ */
+function attackNumbers(c: Character, a: Attack): string {
+  const damage = `${attackDamageExpression(c, a)} ${a.damageType}`.trim();
+  const magic = weaponMagicBonus(c, a);
+  const includes = magic ? ` (${magic.attack === magic.damage ? 'each includes' : 'includes'} ${magicBonusPhrase(magic)})` : '';
+  return `${formatModifier(attackBonus(c, a))} to hit, ${damage}${includes}`;
+}
+
+/**
+ * "Longsword +6 to hit, 1d8+4 slashing (each includes +1 from +1 Longsword)": each sheet attack that counts a magic
+ * weapon's +N, for a DM whose session-start sheet predates the app counting them.
+ */
+export function magicWeaponAttackLines(c: Character): string[] {
+  return c.attacks.filter((a) => weaponMagicBonus(c, a)).map((a) => `${a.name} ${attackNumbers(c, a)}`);
+}
+
+/**
+ * "Longsword attacks now include +1 from +1 Longsword: +6 to hit, 1d8+4 slashing": the magic weapon each attack counts
+ * after a change that altered it (a weapon wielded or put away, attuned, gone), for a tool result or a notice; null
+ * when none changed. The frozen sheet's attack lines date from the start of the session.
+ */
+export function weaponBonusChangeText(before: Character, after: Character): string | null {
+  const same = (x: WeaponMagicBonus | null, y: WeaponMagicBonus | null) =>
+    x === y || (!!x && !!y && nameKey(x.item.name) === nameKey(y.item.name) && x.attack === y.attack && x.damage === y.damage);
+  const lines = after.attacks.flatMap((a) => {
+    const was = weaponMagicBonus(before, before.attacks.find((b) => b.id === a.id) ?? a);
+    const now = weaponMagicBonus(after, a);
+    if (same(was, now)) return [];
+    const numbers = `${formatModifier(attackBonus(after, a))} to hit, ${`${attackDamageExpression(after, a)} ${a.damageType}`.trim()}`;
+    if (now) return [`${a.name} attacks now include ${magicBonusPhrase(now)}: ${numbers}`];
+    return was ? [`${a.name} attacks no longer include ${magicBonusPhrase(was)}: ${numbers}`] : [];
+  });
+  return lines.length ? lines.join('; ') : null;
 }
 
 function spellTags(spell: KnownSpell, classNames: Set<string>): string {
@@ -383,27 +429,36 @@ function adaptationLines(c: Character): string[] {
   return notes.length ? ['### Older-edition options (app notes)', ...notes.map((n) => `- ${n}`)] : [];
 }
 
-/**
- * "+1 to attack and damage rolls with it, not counted by the app": a magic item's attack and damage bonuses, which the
- * engine never adds to the hero's attacks (the DM adds them), or null when it has none or needs an attunement it
- * lacks. A weapon the hero carries counts whether or not the sheet marks it equipped: the DM sees when it is wielded.
- */
-function uncountedBonusText(i: InventoryItem): string | null {
-  const attack = Math.max(0, toInt(i.bonuses?.attack));
-  const damage = Math.max(0, toInt(i.bonuses?.damage));
-  if ((!attack && !damage) || (i.requiresAttunement && !i.attuned)) return null;
-  const rolls =
-    attack === damage ? `${formatModifier(attack)} to attack and damage rolls` : [attack ? `${formatModifier(attack)} to attack rolls` : '', damage ? `${formatModifier(damage)} to damage rolls` : ''].filter(Boolean).join(', ');
-  return `${rolls} with it, not counted by the app`;
+/** "+1 to attack and damage rolls", or "+2 to attack rolls, +1 to damage rolls". */
+function bonusRollsText(attack: number, damage: number): string {
+  if (attack === damage) return `${formatModifier(attack)} to attack and damage rolls`;
+  return [attack ? `${formatModifier(attack)} to attack rolls` : '', damage ? `${formatModifier(damage)} to damage rolls` : ''].filter(Boolean).join(', ');
 }
 
-function itemText(i: InventoryItem): string {
+/**
+ * A magic weapon's attack and damage +N where the app doesn't count it now (weaponBonusState): "+1 to attack and damage
+ * rolls, counted on the Longsword attack while equipped"; "…; the Longsword attack counts +2 Longsword instead"; and
+ * a book's numbers for a weapon the sheet has no attack for, "… with it, not counted by the app" (the DM adds them).
+ * Null when it counts (the attack line names it), when it needs an attunement it lacks, and for a name's +N no sheet
+ * attack is for (a "+1 Shield", whose +1 the AC counts).
+ */
+function weaponBonusTag(c: Character, i: InventoryItem): string | null {
+  const s = weaponBonusState(c, i);
+  if (!s) return null;
+  const rolls = bonusRollsText(s.bonus.attack, s.bonus.damage);
+  if (s.state === 'not-wielded') return `${rolls}, counted on the ${s.attack.name} attack while equipped`;
+  if (s.state === 'outranked') return `${rolls}; the ${s.attack.name} attack counts ${s.by.item.name} instead`;
+  if (s.state === 'no-attack') return `${rolls} with it, not counted by the app`;
+  return null;
+}
+
+function itemText(c: Character, i: InventoryItem): string {
   const tags = [
     i.equipped ? 'equipped' : '',
     i.attuned ? 'attuned' : '',
     i.magic && !i.attuned ? 'magic' : '',
     i.charges ? `${i.charges.max - i.charges.used}/${i.charges.max} charges` : '',
-    uncountedBonusText(i) ?? '',
+    weaponBonusTag(c, i) ?? '',
   ].filter(Boolean);
   return `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}${tags.length ? ` (${tags.join(', ')})` : ''}`;
 }
@@ -435,7 +490,7 @@ function itemDescriptionLine(i: InventoryItem): string | null {
 function equipmentLines(c: Character): string[] {
   const gp = totalGp(c.currency);
   const coins = `**Coins:** ${formatCurrency(c.currency)}${gp > 0 ? ` (${Number.isInteger(gp) ? gp : gp.toFixed(2)} gp total)` : ''}`;
-  const items = c.inventory.length ? c.inventory.map(itemText).join(' · ') : 'nothing';
+  const items = c.inventory.length ? c.inventory.map((i) => itemText(c, i)).join(' · ') : 'nothing';
   const described = c.inventory.flatMap((i) => itemDescriptionLine(i) ?? []);
   return ['### Equipment', items, ...described, coins];
 }

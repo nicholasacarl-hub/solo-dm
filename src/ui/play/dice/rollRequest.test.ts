@@ -54,6 +54,15 @@ describe('roll request helpers', () => {
     expect(formatParts(modifierParts(mira, req({ skill: 'arcana' }), 5))).toBe('INT +3 · Proficiency +2');
   });
 
+  it('names a wielded magic weapon\'s +N in an attack\'s breakdown (srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon.")', () => {
+    const base = sampleCharacter();
+    const mira = { ...base, inventory: [...base.inventory, { id: 'plus', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] };
+    expect(formatParts(modifierParts(mira, req({ rollType: 'attack', attackName: 'Dagger' }), 5))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +1');
+    // Put away, it isn't counted, so it isn't named.
+    const away = { ...mira, inventory: mira.inventory.map((i) => (i.id === 'plus' ? { ...i, equipped: false } : i)) };
+    expect(formatParts(modifierParts(away, req({ rollType: 'attack', attackName: 'Dagger' }), 4))).toBe('Dagger +2 · Proficiency +2');
+  });
+
   it('puts what the sheet cannot explain under "Other"', () => {
     const mira = sampleCharacter({ exhaustion: 1 });
     expect(modifierParts(mira, req({ rollType: 'save', ability: 'wis' }), 2)).toEqual([

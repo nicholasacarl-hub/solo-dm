@@ -4967,3 +4967,36 @@ describe("level_up's new features by the class's own level, and a restated featu
     expect(oaths()[0].uses?.used).toBe(0);
   });
 });
+
+describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-1-2-or-3: \"You have a bonus to attack rolls and damage rolls made with this magic weapon.\")", () => {
+  it('tells the DM when an attack starts or stops counting it, names it in the roll results, and steers its name to the attack', async () => {
+    // Mira Voss (Wizard 3, DEX 14): Dagger +4 to hit, 1d4+2 piercing, beside her two plain Daggers.
+    const h = setup({ campaignSettings: { playerRollMode: 'auto' } });
+    const added = await h.run('update_character', {
+      inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }],
+      inventory_update: [{ name: '+1 Dagger', equipped: true }],
+    });
+    expect(added.isError).toBeUndefined();
+    expect(added.content).toContain('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing.');
+
+    const attack = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
+    const total = Number(/Dagger attack: (\d+)/.exec(attack.content)?.[1]);
+    expect(attack.content).toContain(`The total includes +1 from +1 Dagger (${total - 1} without it).`);
+    const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', reason: 'The dagger bites' });
+    const dealt = Number(/Dagger damage: (\d+)/.exec(damage.content)?.[1]);
+    expect(damage.content).toContain(`The damage includes +1 from +1 Dagger (${Math.max(0, dealt - 1)} without it).`);
+    // The DM's own expression is rolled as given.
+    const sneak = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', expression: '1d4+3+2d6', reason: 'Sneak Attack' });
+    expect(sneak.content).not.toContain('from +1 Dagger');
+    // The magic weapon's name isn't an attack: the refusal names the attack it is for.
+    const named = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', dc: 12, reason: 'The dagger flashes' });
+    expect(named.isError).toBe(true);
+    expect(named.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+
+    // Put away (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held."): no longer counted.
+    const away = await h.run('update_character', { inventory_update: [{ name: '+1 Dagger', equipped: false }] });
+    expect(away.content).toContain('Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing.');
+    const plain = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
+    expect(plain.content).not.toContain('from +1 Dagger');
+  });
+});
