@@ -4974,8 +4974,12 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
   it('tells the DM when an attack starts or stops counting it, names it in the roll results, and steers its name to the attack', async () => {
     // Mira Voss (Wizard 3, DEX 14): Dagger +4 to hit, 1d4+2 piercing, beside her two plain Daggers.
     const h = setup({ campaignSettings: { playerRollMode: 'auto' } });
+    // Before the hero carries one, a magic weapon's name already names the attack it would be for.
+    const unheld = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', dc: 12, reason: 'The dagger flashes' });
+    expect(unheld.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // Added as the prompt has the DM add it, without `magic` or a category (both optional): its name's +1 counts.
     const added = await h.run('update_character', {
-      inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }],
+      inventory_add: [{ name: '+1 Dagger', quantity: 1 }],
       inventory_update: [{ name: '+1 Dagger', equipped: true }],
     });
     expect(added.isError).toBeUndefined();
@@ -4998,9 +5002,14 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const namedDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', reason: 'The dagger bites' });
     expect(namedDamage.isError).toBe(true);
     expect(namedDamage.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // Damage dice on an attack roll don't take it off the sheet: still steered.
+    const namedAttackDice = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', expression: '1d4+3', dc: 12, reason: 'The dagger flashes' });
+    expect(namedAttackDice.isError).toBe(true);
+    expect(namedAttackDice.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
     // Unless the DM gives `ability` (an attack roll) or dice (a damage roll): it rolls off the sheet, the +N the DM's.
     const namedOff = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
     expect(namedOff.content).toMatch(/^\+1 Dagger attack \(DEX, not on sheet\): \d+ \[d20 \(\d+\) \+ 4 = \d+\]/);
+    expect(namedOff.content).not.toContain('from +1 Dagger');
     const namedDice = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', expression: '1d4+3', reason: 'The dagger bites' });
     expect(namedDice.content).toMatch(/^\+1 Dagger damage: \d+ \[d4 \(\d\) \+ 3 = \d+\]/);
 
@@ -5009,6 +5018,9 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     expect(away.content).toContain('Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing.');
     const plain = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
     expect(plain.content).not.toContain('from +1 Dagger');
+    // Its name is still steered while its +N doesn't count, and in the name's other SRD form ("Dagger, +1").
+    const awayNamed = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger, +1', dc: 12, reason: 'The dagger flashes' });
+    expect(awayNamed.content).toContain('"Dagger, +1" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
   });
 
   it("gives each roll its own side of a book's uneven numbers, with the total without it", async () => {
@@ -5055,6 +5067,9 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const out = await runTool('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', critical: true, reason: 'The dagger finds the gap' }, ctx);
     expect(out.content).toContain('Dagger damage (critical): 7 [2d4 (3, 1) + 3 = 7]');
     expect(out.content).toContain('The damage includes +1 from +1 Dagger (6 without it).');
+    // The DM's own dice with Sneak Attack's ("you also roll those dice twice"): all doubled, its 3 (+1 in it) once.
+    const sneak = await runTool('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', expression: '1d4+3+2d6', critical: true, reason: 'Sneak Attack' }, ctx);
+    expect(sneak.content).toContain('Dagger damage (critical): 25 [2d4 (3, 3) + 3 + 4d6 (4, 4, 4, 4) = 25]');
   });
 
   it("hands the roll dialog a sheet attack the DM names loosely by the attack's own name, the name its breakdown reads", async () => {
@@ -5072,11 +5087,20 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', dc: 12, reason: 'The dagger flashes' });
     await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Crossbow', dc: 12, reason: 'The bolt flies' });
     // With `ability` too, the engine prices a sheet attack's loose name from the sheet: the dialog gets its own name.
-    await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
+    const withAbility = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
+    // Its total holds the weapon's +1 (a d20 of 10, + 5), and the DM's result says so.
+    expect(withAbility.content).toContain('The total includes +1 from +1 Dagger (14 without it).');
+    // The magic weapon's own name with `ability` is priced off the sheet: the dialog shows none of the attack's parts.
+    await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
+    // A magic weapon's name isn't steered to an attack of other words ("+1 Crossbow" isn't for the Light Crossbow).
+    const loose = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Crossbow', dc: 12, reason: 'The bolt flies' });
+    expect(loose.isError).toBe(true);
+    expect(loose.content).toContain('or a spell they know. For another weapon, call again with `ability`');
     expect(shown).toEqual([
       'Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1',
       'Light Crossbow: Light Crossbow +2 · Proficiency +2',
       'Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1',
+      '+1 Dagger: Modifier +4',
     ]);
   });
 });

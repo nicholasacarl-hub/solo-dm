@@ -582,9 +582,10 @@ describe("the one-time magic weapons note, for a session whose frozen prompt pre
   // without it.
   const magicNotes = (h: ReturnType<typeof setupHarness>) =>
     h.s().transcript.filter((m) => m.param.role === 'system').flatMap(notesOf).filter(isMagicWeaponsNote);
+  // As the DM's inventory_add leaves it, with no magic flag or category: its name's +1 is what counts.
   const armed = () => {
     const c = sampleCharacter();
-    return { ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] };
+    return { ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, equipped: true }] };
   };
   const requestNotes = (m: BetaMessageParam[]) =>
     m.filter((x) => x.role === 'system').flatMap((x) => (typeof x.content === 'string' ? [x.content] : (x.content ?? []).map((b) => (b.type === 'text' ? b.text : '')))).flatMap(parseNotices).filter(isMagicWeaponsNote);

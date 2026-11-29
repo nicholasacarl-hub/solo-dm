@@ -42,6 +42,8 @@ describe('roll request helpers', () => {
     const mira = sampleCharacter();
     expect(diceExpression(req({ rollType: 'damage', expression: '2d6' }), mira)).toBe('2d6');
     expect(diceExpression(req({ rollType: 'damage', attackName: 'dagger' }), mira)).toBe('1d4+2');
+    // Given both, the DM's own dice (the Light extra attack with her other Dagger, which adds no DEX): as given.
+    expect(diceExpression(req({ rollType: 'damage', attackName: 'Dagger', expression: '1d4' }), mira)).toBe('1d4');
     expect(diceExpression(req({ rollType: 'hit-die' }), mira)).toBe('1d6');
   });
 

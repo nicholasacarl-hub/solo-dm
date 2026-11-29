@@ -187,5 +187,10 @@ describe('attackForWeaponName', () => {
     expect(attackForWeaponName(c, 'Dagger, +2')?.name).toBe('Dagger');
     expect(attackForWeaponName(c, '+1 Longsword')).toBeUndefined();
     expect(attackForWeaponName(c, 'Dagger')).toBeUndefined();
+    // By the same words the +N counts by: a "+1 Crossbow" isn't for a Light Crossbow attack.
+    const crossbow = { id: 'atk-lc', name: 'Light Crossbow', ability: 'dex' as const, proficient: true, damage: '1d8', damageType: 'piercing' };
+    const archer = { ...c, attacks: [...c.attacks, crossbow] };
+    expect(attackForWeaponName(archer, '+1 Crossbow')).toBeUndefined();
+    expect(attackForWeaponName(archer, '+1 Light Crossbow')?.name).toBe('Light Crossbow');
   });
 });

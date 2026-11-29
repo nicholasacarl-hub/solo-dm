@@ -175,6 +175,12 @@ describe('RollPromptDialog — physical dice', () => {
     expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 14 }), manual: true });
   });
 
+  it("asks for the DM's own dice given with a sheet attack's name, as given (srd:rule:weapons-properties-light: \"you don't add your ability modifier to the extra attack's damage unless that modifier is negative\")", () => {
+    // The Light extra attack with Mira's other Dagger: 1d4, not the Dagger attack's 1d4+2.
+    renderPrompt(interaction({ rollType: 'damage', attackName: 'Dagger', expression: '1d4', dc: undefined, revealDc: false }, 0, 'Dagger damage'));
+    expect(screen.getByText('Roll 1d4 and enter the total.')).toBeInTheDocument();
+  });
+
   it('offers to cancel the DM turn before rolling', async () => {
     const { onCancelTurn, user } = renderPrompt(interaction());
     await user.click(screen.getByRole('button', { name: 'Cancel turn' }));

@@ -658,6 +658,16 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(worn).not.toContain('to attack and damage rolls');
   });
 
+  it("names and tags one the sheet adds as Gear, or the DM without `magic` (it's optional): its name's +N, never the flag", () => {
+    const gear = (extra: Record<string, unknown> = {}) => ({ id: 'i-gear', name: '+1 Dagger', quantity: 1, category: 'gear' as const, ...extra });
+    const held = mira({ inventory: [gear({ equipped: true })] });
+    expect(characterSheetText(held)).toContain('- **Dagger** +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger) · 20/60 ft.');
+    expect(magicWeaponAttackLines(held)).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)']);
+    expect(characterSheetText(mira({ inventory: [gear()] }))).toContain('+1 Dagger (+1 to attack and damage rolls, counted on the Dagger attack while equipped)');
+    const outranked = characterSheetText(mira({ inventory: [gear({ equipped: true }), weapon('+2 Dagger', { equipped: true })] }));
+    expect(outranked).toContain('+1 Dagger (equipped, +1 to attack and damage rolls; the Dagger attack counts +2 Dagger instead)');
+  });
+
   it('says which attacks start or stop counting one, with their numbers now', () => {
     const before = mira({ inventory: [weapon('+1 Dagger')] });
     const after = mira({ inventory: [weapon('+1 Dagger', { equipped: true })] });
