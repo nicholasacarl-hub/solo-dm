@@ -6,7 +6,7 @@ import { manualD20Result, manualRollResult, rollD20Test, rollDice } from '@/engi
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import { sampleCharacter } from '@/test/fixtures';
-import type { InteractionRequest, PlayerRollRequest } from '@/types';
+import type { Character, InteractionRequest, PlayerRollRequest } from '@/types';
 import { RESULT_HOLD_MS, RollPromptDialog, ROLL_ANIMATION_MS } from './RollPromptDialog';
 import { queueD20, resetEngineMock } from './testing/engineMock';
 import { seedGame } from './testing/seed';
@@ -40,11 +40,11 @@ function interaction(
 function renderPrompt(
   i: RollInteraction,
   mode: 'prompt' | 'physical' | 'auto' = 'physical',
-  { inspiration = false }: { inspiration?: boolean } = {},
+  { inspiration = false, character = sampleCharacter() }: { inspiration?: boolean; character?: Character } = {},
 ) {
   const onResolve = vi.fn();
   const onCancelTurn = vi.fn();
-  const spies = seedGame({ character: { ...sampleCharacter(), heroicInspiration: inspiration } });
+  const spies = seedGame({ character: { ...character, heroicInspiration: inspiration } });
   render(<RollPromptDialog interaction={i} mode={mode} onResolve={onResolve} onCancelTurn={onCancelTurn} />);
   return { onResolve, onCancelTurn, spies, user: userEvent.setup() };
 }
@@ -179,6 +179,14 @@ describe('RollPromptDialog — physical dice', () => {
     // The Light extra attack with Mira's other Dagger: 1d4, not the Dagger attack's 1d4+2.
     renderPrompt(interaction({ rollType: 'damage', attackName: 'Dagger', expression: '1d4', dc: undefined, revealDc: false }, 0, 'Dagger damage'));
     expect(screen.getByText('Roll 1d4 and enter the total.')).toBeInTheDocument();
+  });
+
+  it("asks for the DM's own dice as given beside a magic weapon the sheet attack counts", () => {
+    // Mira's Dagger attack counts her +1 Dagger; the Light extra attack with it is the DM's "1d4+1" (prompts.ts).
+    const base = sampleCharacter();
+    const armed = { ...base, inventory: [...base.inventory, { id: 'plus', name: '+1 Dagger', quantity: 1, equipped: true }] };
+    renderPrompt(interaction({ rollType: 'damage', attackName: 'Dagger', expression: '1d4+1', dc: undefined, revealDc: false }, 0, 'Dagger damage'), 'physical', { character: armed });
+    expect(screen.getByText('Roll 1d4+1 and enter the total, including the +1.')).toBeInTheDocument();
   });
 
   it('offers to cancel the DM turn before rolling', async () => {

@@ -676,6 +676,17 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(weaponBonusChangeText(before, before)).toBeNull();
     expect(magicWeaponAttackLines(after)).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)']);
     expect(magicWeaponAttackLines(before)).toEqual([]);
+    // Attuned and never equipped (the sheet's Attune leaves Equip off): wielded, so counted and named.
+    const attuned = mira({ inventory: [weapon('+1 Dagger', { attuned: true })] });
+    expect(weaponBonusChangeText(before, attuned)).toBe('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing');
+    expect(magicWeaponAttackLines(attuned)).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)']);
+    // A book's numbers for one side only, to damage or to hit: each line names that side alone.
+    for (const [bonuses, side, numbers] of [[{ damage: 1 }, '+1 to damage', '+4 to hit, 1d4+3 piercing'], [{ attack: 2 }, '+2 to hit', '+6 to hit, 1d4+2 piercing']] as const) {
+      const stowed = mira({ inventory: [weapon('+2 Dagger', { bonuses })] });
+      const held = mira({ inventory: [weapon('+2 Dagger', { equipped: true, bonuses })] });
+      expect(weaponBonusChangeText(stowed, held)).toBe(`Dagger attacks now include ${side} from +2 Dagger: ${numbers}`);
+      expect(magicWeaponAttackLines(held)).toEqual([`Dagger ${numbers} (includes ${side} from +2 Dagger)`]);
+    }
     // A better one equipped beside it, then put away again: the line names the one that counts now.
     const both = mira({ inventory: [weapon('+1 Dagger', { equipped: true }), weapon('+2 Dagger', { equipped: true })] });
     expect(weaponBonusChangeText(after, both)).toBe('Dagger attacks now include +2 from +2 Dagger: +6 to hit, 1d4+4 piercing');

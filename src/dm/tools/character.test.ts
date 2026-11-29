@@ -5002,10 +5002,16 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const namedDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', reason: 'The dagger bites' });
     expect(namedDamage.isError).toBe(true);
     expect(namedDamage.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
-    // Damage dice on an attack roll don't take it off the sheet: still steered.
+    // `ability` on a damage roll, or damage dice on an attack roll, doesn't take it off the sheet: still steered.
+    const namedDamageAbility = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', ability: 'dex', reason: 'The dagger bites' });
+    expect(namedDamageAbility.isError).toBe(true);
+    expect(namedDamageAbility.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
     const namedAttackDice = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', expression: '1d4+3', dc: 12, reason: 'The dagger flashes' });
     expect(namedAttackDice.isError).toBe(true);
     expect(namedAttackDice.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // Called again as steered, dice and all: the sheet attack's roll, so its result names the +1.
+    const steeredDice = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', expression: '1d4+3', dc: 12, reason: 'The dagger flashes' });
+    expect(steeredDice.content).toContain('The total includes +1 from +1 Dagger');
     // Unless the DM gives `ability` (an attack roll) or dice (a damage roll): it rolls off the sheet, the +N the DM's.
     const namedOff = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
     expect(namedOff.content).toMatch(/^\+1 Dagger attack \(DEX, not on sheet\): \d+ \[d20 \(\d+\) \+ 4 = \d+\]/);
@@ -5021,6 +5027,22 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     // Its name is still steered while its +N doesn't count, and in the name's other SRD form ("Dagger, +1").
     const awayNamed = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger, +1', dc: 12, reason: 'The dagger flashes' });
     expect(awayNamed.content).toContain('"Dagger, +1" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // Wielded again, then gone (inventory_remove): the result says the attack no longer counts it.
+    await h.run('update_character', { inventory_update: [{ name: '+1 Dagger', equipped: true }] });
+    const gone = await h.run('update_character', { inventory_remove: [{ name: '+1 Dagger' }] });
+    expect(gone.content).toContain('Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing.');
+  });
+
+  it('counts one attuned and never equipped, and says so: attuned and not put away is wielded', async () => {
+    // The DM's attuned: true leaves Equip unset, as the sheet's Attune does.
+    const h = setup({ campaignSettings: { playerRollMode: 'auto' } });
+    await h.run('update_character', { inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }] });
+    const attuned = await h.run('update_character', { inventory_update: [{ name: '+1 Dagger', attuned: true }] });
+    expect(attuned.content).toContain('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing.');
+    const attack = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
+    const total = Number(/Dagger attack: (\d+)/.exec(attack.content)?.[1]);
+    expect(attack.content).toContain(`The total includes +1 from +1 Dagger (${total - 1} without it).`);
+    expect(characterSheetText(h.sheet())).toContain('- **Dagger** +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)');
   });
 
   it("gives each roll its own side of a book's uneven numbers, with the total without it", async () => {
@@ -5033,6 +5055,14 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', reason: 'The dagger bites' });
     const dealt = Number(/Dagger damage: (\d+)/.exec(damage.content)?.[1]);
     expect(damage.content).toContain(`The damage includes +1 from +2 Dagger (${Math.max(0, dealt - 1)} without it).`);
+    // One side only (a book's "+2 bonus to attack rolls", or one to damage rolls): the other roll names none of it.
+    for (const [bonuses, attackNote, damageNote] of [[{ attack: 2 }, true, false], [{ damage: 1 }, false, true]] as const) {
+      const one = setup({ campaignSettings: { playerRollMode: 'auto' }, character: { ...base, inventory: [...base.inventory, { ...book, bonuses }] } });
+      const hit = await one.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
+      const bite = await one.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', reason: 'The dagger bites' });
+      expect(hit.content.includes('from +2 Dagger'), JSON.stringify(bonuses)).toBe(attackNote);
+      expect(bite.content.includes('from +2 Dagger'), JSON.stringify(bonuses)).toBe(damageNote);
+    }
   });
 
   it('gives the total without the +N after a Luck reroll (srd:species:halfling: "When you roll a 1 on the d20 of a D20 Test, you can reroll the die, and you must use the new roll.")', async () => {
