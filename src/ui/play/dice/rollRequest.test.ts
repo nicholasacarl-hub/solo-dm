@@ -70,6 +70,9 @@ describe('roll request helpers', () => {
     // Attuned and not put away (the sheet's Attune leaves Equip off), it's wielded too: counted, so named.
     const attuned = { ...base, inventory: [...base.inventory, { id: 'att', name: '+1 Dagger', quantity: 1, category: 'magic-item' as const, magic: true, attuned: true }] };
     expect(formatParts(modifierParts(attuned, req({ rollType: 'attack', attackName: 'Dagger' }), 5))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +1');
+    // Added as Gear on the sheet (no magic flag) and equipped: its name's +1 counts, so it's named too.
+    const gear = { ...base, inventory: [...base.inventory, { id: 'gear', name: '+1 Dagger', quantity: 1, category: 'gear' as const, equipped: true }] };
+    expect(formatParts(modifierParts(gear, req({ rollType: 'attack', attackName: 'Dagger' }), 5))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +1');
   });
 
   it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name or is held in it", () => {

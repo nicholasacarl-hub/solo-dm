@@ -4989,6 +4989,7 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     expect(damage.content).toContain(`The damage includes +1 from +1 Dagger (${Math.max(0, dealt - 1)} without it).`);
     // The DM's own expression is rolled as given.
     const sneak = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', expression: '1d4+3+2d6', reason: 'Sneak Attack' });
+    expect(sneak.content).toMatch(/^Dagger damage: \d+ \[d4 \(\d\) \+ 3 \+ 2d6 \(\d, \d\) = \d+\]/);
     expect(sneak.content).not.toContain('from +1 Dagger');
     // The magic weapon's name isn't an attack: the refusal names the attack it is for.
     const named = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', dc: 12, reason: 'The dagger flashes' });
@@ -4997,6 +4998,11 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const namedDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', reason: 'The dagger bites' });
     expect(namedDamage.isError).toBe(true);
     expect(namedDamage.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // Unless the DM gives `ability` (an attack roll) or dice (a damage roll): it rolls off the sheet, the +N the DM's.
+    const namedOff = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
+    expect(namedOff.content).toMatch(/^\+1 Dagger attack \(DEX, not on sheet\): \d+ \[d20 \(\d+\) \+ 4 = \d+\]/);
+    const namedDice = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', expression: '1d4+3', reason: 'The dagger bites' });
+    expect(namedDice.content).toMatch(/^\+1 Dagger damage: \d+ \[d4 \(\d\) \+ 3 = \d+\]/);
 
     // Put away (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held."): no longer counted.
     const away = await h.run('update_character', { inventory_update: [{ name: '+1 Dagger', equipped: false }] });
