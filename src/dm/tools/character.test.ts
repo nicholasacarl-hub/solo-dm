@@ -4979,6 +4979,9 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     expect(unheld.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
     const unheldDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', reason: 'The dagger bites' });
     expect(unheldDamage.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    // The name with its +N in parentheses alone names the attack too.
+    const parens = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger (+1)', dc: 12, reason: 'The dagger flashes' });
+    expect(parens.content).toContain('"Dagger (+1)" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
     // Added as the prompt has the DM add it, without `magic` or a category (both optional): its name's +1 counts.
     const added = await h.run('update_character', {
       inventory_add: [{ name: '+1 Dagger', quantity: 1 }],
@@ -5014,6 +5017,9 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     // Called again as steered, dice and all: the sheet attack's roll, so its result names the +1.
     const steeredDice = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', expression: '1d4+3', dc: 12, reason: 'The dagger flashes' });
     expect(steeredDice.content).toContain('The total includes +1 from +1 Dagger');
+    // And the damage roll called again with `ability` kept: still the sheet attack's dice, so it names the +1 too.
+    const steeredAbility = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', ability: 'dex', reason: 'The dagger bites' });
+    expect(steeredAbility.content).toContain('The damage includes +1 from +1 Dagger');
     // '+1 Dagger' with `ability` (an attack roll) or dice (a damage roll) rolls off the sheet, the +N the DM's.
     const namedOff = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
     expect(namedOff.content).toMatch(/^\+1 Dagger attack \(DEX, not on sheet\): \d+ \[d20 \(\d+\) \+ 4 = \d+\]/);
