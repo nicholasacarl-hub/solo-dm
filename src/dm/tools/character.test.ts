@@ -5039,12 +5039,14 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
       inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }],
       inventory_update: [{ name: '+1 Dagger', equipped: true }],
     });
-    const faces = [0.5, 0.01]; // the two d4s show 3 and 1
+    const faces = [0.5, 0.5, 0.01]; // the plain hit's d4 shows 3, the critical's two show 3 and 1
     setDmDeps({ rng: { next: () => faces.shift() ?? 0.5 } });
     // setup()'s context holds the deps from before the rng: a fresh one.
     const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status: vi.fn() };
+    // A plain hit rolls the Dagger's 1d4 once, a critical twice; either way DEX 2 and the +1 go in once.
+    const hit = await runTool('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', reason: 'The dagger bites' }, ctx);
+    expect(hit.content).toContain('Dagger damage: 6 [d4 (3) + 3 = 6]');
     const out = await runTool('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', critical: true, reason: 'The dagger finds the gap' }, ctx);
-    // The Dagger's 1d4 rolled twice, then DEX 2 and the +1 once.
     expect(out.content).toContain('Dagger damage (critical): 7 [2d4 (3, 1) + 3 = 7]');
     expect(out.content).toContain('The damage includes +1 from +1 Dagger (6 without it).');
   });
