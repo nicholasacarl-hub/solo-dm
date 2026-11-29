@@ -64,6 +64,9 @@ describe('roll request helpers', () => {
     // A book's numbers, uneven (+2 to attack rolls, +1 to damage rolls): the attack's part is the attack's +2.
     const book = { ...base, inventory: [...base.inventory, { id: 'book', name: 'Dagger, +2', quantity: 1, category: 'weapon' as const, magic: true, equipped: true, bonuses: { attack: 2, damage: 1 } }] };
     expect(formatParts(modifierParts(book, req({ rollType: 'attack', attackName: 'Dagger' }), 6))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +2');
+    // A book's numbers for damage only: the attack roll's total holds none of them, so its breakdown names none.
+    const toDamage = { ...base, inventory: [...base.inventory, { id: 'dmg', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true, bonuses: { damage: 1 } }] };
+    expect(formatParts(modifierParts(toDamage, req({ rollType: 'attack', attackName: 'Dagger' }), 4))).toBe('Dagger +2 · Proficiency +2');
   });
 
   it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name or is held in it", () => {
@@ -74,6 +77,9 @@ describe('roll request helpers', () => {
     expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Club', ability: 'str' }), 1))).toBe('Modifier +1');
     // Nor the other way round: an off-sheet weapon whose name holds a sheet attack's (srd:magic-item:dagger-of-venom).
     expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Dagger of Venom', ability: 'dex' }), 4))).toBe('Modifier +4');
+    // Nor one that ends with it or adds a note: other daggers off the sheet, rolled with `ability` as the refusal asks.
+    expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Thrown Dagger', ability: 'dex' }), 4))).toBe('Modifier +4');
+    expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Dagger (thrown)', ability: 'dex' }), 4))).toBe('Modifier +4');
     expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Greatclub' }), 2))).toBe('Greatclub −1 · Proficiency +2 · Magic weapon +1');
   });
 

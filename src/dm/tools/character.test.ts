@@ -5033,6 +5033,22 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     expect(out.content).toContain('The total includes +1 from +1 Dagger (21 without it).');
   });
 
+  it('doubles only the dice of a critical damage roll and adds the +N once (srd:rule:damage-and-healing-critical-hits: "Roll the attack\'s damage dice twice, add them together, and add any relevant modifiers as normal")', async () => {
+    const h = setup({ campaignSettings: { playerRollMode: 'auto' } });
+    await h.run('update_character', {
+      inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }],
+      inventory_update: [{ name: '+1 Dagger', equipped: true }],
+    });
+    const faces = [0.5, 0.01]; // the two d4s show 3 and 1
+    setDmDeps({ rng: { next: () => faces.shift() ?? 0.5 } });
+    // setup()'s context holds the deps from before the rng: a fresh one.
+    const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status: vi.fn() };
+    const out = await runTool('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', critical: true, reason: 'The dagger finds the gap' }, ctx);
+    // The Dagger's 1d4 rolled twice, then DEX 2 and the +1 once.
+    expect(out.content).toContain('Dagger damage (critical): 7 [2d4 (3, 1) + 3 = 7]');
+    expect(out.content).toContain('The damage includes +1 from +1 Dagger (6 without it).');
+  });
+
   it("hands the roll dialog a sheet attack the DM names loosely by the attack's own name, the name its breakdown reads", async () => {
     // The dialog finds the attack by that name exactly (rollRequest.ts findAttack), for its "Magic weapon +1" part.
     const base = sampleCharacter();
@@ -5047,6 +5063,12 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     });
     await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', dc: 12, reason: 'The dagger flashes' });
     await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Crossbow', dc: 12, reason: 'The bolt flies' });
-    expect(shown).toEqual(['Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1', 'Light Crossbow: Light Crossbow +2 · Proficiency +2']);
+    // With `ability` too, the engine prices a sheet attack's loose name from the sheet: the dialog gets its own name.
+    await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', ability: 'dex', dc: 12, reason: 'The dagger flashes' });
+    expect(shown).toEqual([
+      'Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1',
+      'Light Crossbow: Light Crossbow +2 · Proficiency +2',
+      'Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1',
+    ]);
   });
 });
