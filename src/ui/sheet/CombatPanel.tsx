@@ -10,10 +10,10 @@ import { addConditionChange, removeConditionChange } from './sheetChanges';
 import { SheetSection } from './SheetParts';
 import type { SheetChange, SheetRoll } from './useSheetActions';
 
-/** " (with +1 Longsword)": the magic weapon whose +N the roll counts, so the log and the DM's notice name it. */
-function withMagicWeapon(c: Character, attack: Attack): string {
+/** " (with +1 Longsword)": the magic weapon whose +N this roll counts, so the log and the DM's notice name it. */
+function withMagicWeapon(c: Character, attack: Attack, roll: 'attack' | 'damage'): string {
   const magic = weaponMagicBonus(c, attack);
-  return magic ? ` (with ${magic.item.name})` : '';
+  return magic?.[roll] ? ` (with ${magic.item.name})` : '';
 }
 
 function attackRoll(c: Character, attack: Attack): SheetRoll {
@@ -24,11 +24,11 @@ function attackRoll(c: Character, attack: Attack): SheetRoll {
     advantage: 'normal',
     reason: 'Unprompted roll',
   });
-  return { kind: 'd20', modifier, label: `${label}${withMagicWeapon(c, attack)}` };
+  return { kind: 'd20', modifier, label: `${label}${withMagicWeapon(c, attack, 'attack')}` };
 }
 
 function damageRoll(c: Character, attack: Attack): SheetRoll {
-  return { kind: 'dice', expression: attackDamageExpression(c, attack), label: `${attack.name} damage${withMagicWeapon(c, attack)}` };
+  return { kind: 'dice', expression: attackDamageExpression(c, attack), label: `${attack.name} damage${withMagicWeapon(c, attack, 'damage')}` };
 }
 
 function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll?: (roll: SheetRoll) => void }) {

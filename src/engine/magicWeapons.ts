@@ -2,8 +2,8 @@
  * A magic weapon's +N on the hero's sheet attacks (SRD 5.2.1 Magic Items, "Weapon, +1, +2, or +3": "You have a bonus to
  * attack rolls and damage rolls made with this magic weapon."). The +N comes from a book's numbers (`bonuses.attack`
  * and `bonuses.damage`) or from the item's name as the SRD writes it ("+1 Longsword"), and counts on the sheet attack
- * of the same weapon while the item is wielded: equipped, or attuned and not taken off, as for every item bonus the app
- * counts (activeBonusItems). Never on a spell attack, and never on a weapon the sheet has no attack for: that one,
+ * of the same weapon while the item is wielded: equipped, or attuned and not taken off, as for a book item's bonuses
+ * (activeBonusItems). Never on a spell attack, and never on a weapon the sheet has no attack for: that one,
  * ammunition, a named weapon's own text (Sun Blade) and the Magic Weapon spell stay the DM's.
  */
 import type { Attack, Character, InventoryItem } from '@/types';
@@ -112,9 +112,10 @@ export type WeaponBonusState =
 
 /**
  * An item's attack and damage +N on this sheet, with the numbers it gives: counted on the attack of its weapon; for
- * that attack but not counted now (not wielded, not attuned, or another one counts); or a book's numbers with no attack
- * of its weapon on the sheet. Null for an item with no such +N, and for a name's +N no sheet attack is for (a "+1
- * Shield" or "+1 Chain Mail", whose +1 goes to the AC).
+ * that attack but not counted now (another one would count instead, whatever this one's state; else not attuned, or
+ * not wielded); or a book's numbers with no attack of its weapon on the sheet. Null for an item with no such +N, for a
+ * book's numbers with no sheet attack on an item that needs an attunement it lacks, and for a name's +N no sheet attack
+ * is for (a "+1 Shield" or "+1 Chain Mail", whose +1 goes to the AC).
  */
 export function weaponBonusState(c: Character, item: InventoryItem): (WeaponBonusState & { bonus: { attack: number; damage: number } }) | null {
   const plus = itemPlus(item);
@@ -122,12 +123,15 @@ export function weaponBonusState(c: Character, item: InventoryItem): (WeaponBonu
   const bonus = { attack: plus.attack, damage: plus.damage };
   const attack = c.attacks.find((a) => isFor(plus.kind, a));
   if (!attack) return item.bonuses && !needsAttunement(item) ? { state: 'no-attack', bonus } : null;
-  if (needsAttunement(item)) return { state: 'needs-attunement', attack, bonus };
-  if (!wielded(item)) return { state: 'not-wielded', attack, bonus };
-  const counted = weaponMagicBonus(c, attack);
+  // What the attack would count with this one wielded and attuned: one that another still beats is outranked, since
+  // equipping or attuning it wouldn't count it.
+  const ready = { ...c, inventory: c.inventory.map((i) => (i.id === item.id ? { ...i, equipped: true, attuned: true } : i)) };
+  const counted = weaponMagicBonus(ready, attack);
   // Another entry of the same weapon and numbers is a copy of the counted one, not a lesser weapon.
   const copy = counted && nameKey(counted.item.name) === nameKey(item.name) && counted.attack === plus.attack && counted.damage === plus.damage;
   if (counted && counted.item.id !== item.id && !copy) return { state: 'outranked', attack, by: counted, bonus };
+  if (needsAttunement(item)) return { state: 'needs-attunement', attack, bonus };
+  if (!wielded(item)) return { state: 'not-wielded', attack, bonus };
   return { state: 'counted', attack, bonus };
 }
 

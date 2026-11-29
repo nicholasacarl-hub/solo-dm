@@ -22,7 +22,7 @@ import { resetDmDeps } from './deps';
 import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE } from './prompts';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { canRegenerate } from './index';
-import { isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, parseNotices, WRAP_UP_REQUEST } from './session';
+import { DmSessionController, isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, openingRequest, parseNotices, WRAP_UP_REQUEST } from './session';
 import { systemNotes } from './transcript';
 import { fakeDice } from './testing/fakeEngine';
 import { autoRespond } from './testing/fakeStore';
@@ -622,9 +622,45 @@ describe("the one-time magic weapons note, for a session whose frozen prompt pre
     expect(h.s().pendingDmNotices).toEqual([]);
   });
 
+  const requestNotes = (m: BetaMessageParam[]) =>
+    m.filter((x) => x.role === 'system').flatMap((x) => (typeof x.content === 'string' ? [x.content] : (x.content ?? []).map((b) => (b.type === 'text' ? b.text : '')))).flatMap(parseNotices).filter(isMagicWeaponsNote);
+  const equipDagger = (h: ReturnType<typeof setupHarness>) =>
+    h.s().updateCharacter((c) => ({ ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] }));
+
+  it('gives it with a Retry of a turn that went without it, after a reload too, and only once', async () => {
+    const h = setupHarness({ withSession: true, steps: [{ error: new APIConnectionError({ message: 'offline' }) }, end('The blade gleams.'), end('Onward.')] });
+    // Sent while nothing counted; the request fails, then the player equips the +1 Dagger on the sheet.
+    await h.controller.sendPlayerMessage('I draw the dagger.');
+    expect(h.s().dm.phase).toBe('error');
+    await equipDagger(h);
+    // After a reload: no failure in memory, so Retry answers the transcript as it stands.
+    await new DmSessionController().retry();
+    expect(requestNotes(h.client.requests[1].messages)).toHaveLength(1);
+    expect(requestNotes(h.client.requests[1].messages)[0]).toContain('Now: Dagger (each includes +1 from +1 Dagger).');
+    await h.controller.sendPlayerMessage('I strike.');
+    expect(requestNotes(h.client.requests[2].messages)).toHaveLength(1);
+    expectAppendOnly(h.client.requests.slice(1));
+  });
+
+  it('gives it with a Regenerate, and with a resumed opening an older app sent', async () => {
+    const h = setupHarness({ withSession: true, steps: [end('First draft.'), end('Second draft.')] });
+    await h.controller.sendPlayerMessage('I look around.');
+    await equipDagger(h);
+    await h.controller.regenerate();
+    expect(requestNotes(h.client.requests[0].messages)).toEqual([]);
+    expect(requestNotes(h.client.requests[1].messages)).toHaveLength(1);
+
+    const opening = setupHarness({ withSession: true, character: armed(), steps: [end('The fog parts.')] });
+    await opening.s().appendTranscript([{ role: 'user', content: [{ type: 'text', text: '<game_state>…</game_state>' }, { type: 'text', text: openingRequest(1) }] }]);
+    await opening.controller.beginOrResume();
+    expect(requestNotes(opening.client.requests[0].messages)).toHaveLength(1);
+  });
+
   it('is given only when the prompt lacks the rule, an attack counts a +N, and no earlier note gave it', () => {
     const lines = ['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)'];
     expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], lines)).toContain(`Now: ${lines[0]}.`);
+    const two = [...lines, 'Shortsword +5 to hit, 1d6+3 piercing (each includes +1 from +1 Shortsword)'];
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], two)).toContain(`Now: ${two.join('; ')}.`);
     expect(magicWeaponsNote(`Bonuses: ${MAGIC_WEAPON_RULE} while it is equipped`, [], lines)).toBeNull();
     expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], [])).toBeNull();
     expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [`${MAGIC_WEAPONS_NOTE} earlier`], lines)).toBeNull();

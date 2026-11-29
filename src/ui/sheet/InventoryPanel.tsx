@@ -54,8 +54,9 @@ function attunementLine(item: InventoryItem): string | null {
 
 /**
  * Where a magic weapon's attack and damage +N stands (weaponBonusState): counted on the hero's attack of its weapon
- * (now, once equipped or attuned, or another one is), or the DM's to add (a book's numbers for a weapon the sheet has
- * no attack for), so the player never adds it twice. Null for an item without one.
+ * (now, or once equipped or attuned; or another one is, which equipping or attuning this one wouldn't change), or the
+ * DM's to add (a book's numbers for a weapon the sheet has no attack for), so the player never adds it twice. Null for
+ * an item without one, and for a name's +N no sheet attack is for.
  */
 function weaponLine(c: Character, item: InventoryItem): string | null {
   const s = weaponBonusState(c, item);

@@ -4992,11 +4992,42 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const named = await h.run('request_player_roll', { roll_type: 'attack', attack_name: '+1 Dagger', dc: 12, reason: 'The dagger flashes' });
     expect(named.isError).toBe(true);
     expect(named.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    const namedDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: '+1 Dagger', reason: 'The dagger bites' });
+    expect(namedDamage.isError).toBe(true);
+    expect(namedDamage.content).toContain('"+1 Dagger" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
 
     // Put away (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held."): no longer counted.
     const away = await h.run('update_character', { inventory_update: [{ name: '+1 Dagger', equipped: false }] });
     expect(away.content).toContain('Dagger attacks no longer include +1 from +1 Dagger: +4 to hit, 1d4+2 piercing.');
     const plain = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
     expect(plain.content).not.toContain('from +1 Dagger');
+  });
+
+  it("gives each roll its own side of a book's uneven numbers, with the total without it", async () => {
+    const base = sampleCharacter();
+    const book = { id: 'book', name: '+2 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true, bonuses: { attack: 2, damage: 1 } };
+    const h = setup({ campaignSettings: { playerRollMode: 'auto' }, character: { ...base, inventory: [...base.inventory, book] } });
+    const attack = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' });
+    const total = Number(/Dagger attack: (\d+)/.exec(attack.content)?.[1]);
+    expect(attack.content).toContain(`The total includes +2 from +2 Dagger (${total - 2} without it).`);
+    const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger', reason: 'The dagger bites' });
+    const dealt = Number(/Dagger damage: (\d+)/.exec(damage.content)?.[1]);
+    expect(damage.content).toContain(`The damage includes +1 from +2 Dagger (${Math.max(0, dealt - 1)} without it).`);
+  });
+
+  it('gives the total without the +N after a Luck reroll (srd:species:halfling: "When you roll a 1 on the d20 of a D20 Test, you can reroll the die, and you must use the new roll.")', async () => {
+    const luck: Feature = { id: 'f-luck', name: 'Luck', source: 'species', sourceName: 'Halfling', description: 'When you roll a 1 on the d20 of a D20 Test, you can reroll the die, and you must use the new roll.' };
+    const h = setup({ character: sampleCharacter({ species: 'Halfling', features: [luck] }), campaignSettings: { playerRollMode: 'auto' } });
+    await h.run('update_character', {
+      inventory_add: [{ name: '+1 Dagger', quantity: 1, category: 'weapon', magic: true }],
+      inventory_update: [{ name: '+1 Dagger', equipped: true }],
+    });
+    const faces = [0.01, 0.81]; // the d20 shows 1, Luck's reroll 17
+    setDmDeps({ rng: { next: () => faces.shift() ?? 0.5 } });
+    // setup()'s context holds the deps from before the rng: a fresh one.
+    const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status: vi.fn() };
+    const out = await runTool('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' }, ctx);
+    expect(out.content).toContain('Dagger attack: 22 [d20 (~~1~~ → 17, Luck) + 5 = 22] vs AC 12 → hit');
+    expect(out.content).toContain('The total includes +1 from +1 Dagger (21 without it).');
   });
 });

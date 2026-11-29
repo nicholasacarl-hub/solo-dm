@@ -38,12 +38,14 @@ export function effectiveDc(req: PlayerRollRequest): number | undefined {
   return req.dc ?? (req.rollType === 'death-save' ? 10 : undefined);
 }
 
+/**
+ * The sheet attack a request names. The roll tool gives a sheet attack's own name, so any other name is a weapon off
+ * the sheet, as the engine priced it ("Club" is not the Greatclub attack, nor its magic weapon's +N).
+ */
 function findAttack(c: Character, name: string | undefined) {
   if (!name) return undefined;
   const key = name.trim().toLowerCase();
-  return (
-    c.attacks.find((a) => a.name.toLowerCase() === key) ?? c.attacks.find((a) => a.name.toLowerCase().includes(key))
-  );
+  return c.attacks.find((a) => a.name.toLowerCase() === key);
 }
 
 /** The dice to roll for a non-d20 request (the request's expression, else derived from the sheet). */

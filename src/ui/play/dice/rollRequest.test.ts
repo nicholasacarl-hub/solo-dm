@@ -61,6 +61,18 @@ describe('roll request helpers', () => {
     // Put away, it isn't counted, so it isn't named.
     const away = { ...mira, inventory: mira.inventory.map((i) => (i.id === 'plus' ? { ...i, equipped: false } : i)) };
     expect(formatParts(modifierParts(away, req({ rollType: 'attack', attackName: 'Dagger' }), 4))).toBe('Dagger +2 · Proficiency +2');
+    // A book's numbers, uneven (+2 to attack rolls, +1 to damage rolls): the attack's part is the attack's +2.
+    const book = { ...base, inventory: [...base.inventory, { id: 'book', name: 'Dagger, +2', quantity: 1, category: 'weapon' as const, magic: true, equipped: true, bonuses: { attack: 2, damage: 1 } }] };
+    expect(formatParts(modifierParts(book, req({ rollType: 'attack', attackName: 'Dagger' }), 6))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +2');
+  });
+
+  it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name", () => {
+    const base = sampleCharacter();
+    const greatclub = { id: 'atk-greatclub', name: 'Greatclub', ability: 'str' as const, proficient: true, damage: '1d8', damageType: 'bludgeoning' };
+    const hero = { ...base, attacks: [...base.attacks, greatclub], inventory: [...base.inventory, { id: 'gc', name: '+1 Greatclub', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] };
+    // "Club" with `ability` is STR + proficiency: the roll tool keeps a sheet attack's own name, so this one is off it.
+    expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Club', ability: 'str' }), 1))).toBe('Modifier +1');
+    expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Greatclub' }), 2))).toBe('Greatclub −1 · Proficiency +2 · Magic weapon +1');
   });
 
   it('puts what the sheet cannot explain under "Other"', () => {

@@ -223,7 +223,7 @@ describe('buildSystemPrompt', () => {
     // srd:rule:weapons-mastery-properties: Graze "can be increased only by increasing the ability modifier";
     // Topple's DC is "8 plus the ability modifier used to make the attack roll and your Proficiency Bonus".
     // srd:spell:true-strike attacks with "the weapon used in the spell's casting", rolled as a spell attack.
-    expect(rolls).toContain("Graze's damage and Topple's DC use the ability modifier alone, never a magic weapon's +N; True Strike rolls as a spell attack, so add its weapon's +N yourself.");
+    expect(rolls).toContain("Graze's damage (the ability modifier) and Topple's DC (8 + the ability modifier + the Proficiency Bonus) never add a magic weapon's +N; True Strike rolls as a spell attack, so add its weapon's +N yourself.");
     expect(rolls).toContain("the app applies the Defenses line's resistances, immunities and vulnerabilities and says so, so pass the damage before them; halve for any other resistance, such as Rage, yourself");
     expect(rolls).toContain("a Light weapon's extra attack adds no ability modifier unless it's negative or the hero has Two-Weapon Fighting");
     expect(rolls).toContain("(the app adds ability and proficiency, never a magic weapon's +N: raise the dc by the Proficiency Bonus if the hero isn't proficient with it, lower it by a magic weapon's +N, and give its damage, modifier and +N included, in `expression`)");

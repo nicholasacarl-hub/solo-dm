@@ -273,13 +273,13 @@ The first version of structured imports deliberately leaves these out:
 - **Magic weapons the app doesn't count**: a weapon's +N counts only on a sheet attack of the same weapon (its words),
   from a book's numbers or from its name as the SRD writes it ("+1 Longsword"), while it is equipped or attuned. These
   stay the DM's: a weapon the sheet has no attack for (only the builder makes attacks, so a found Greataxe is rolled off
-  the sheet), a book's weapon not named after its weapon (Sun Blade, Ember Blade: still tagged "not counted by the
-  app"), an SRD magic weapon whose +N is in its text, staffs and rods wielded as weapons, magic ammunition, the Magic
-  Weapon spell, a +N that holds only sometimes (Mace of Smiting's +3 against Constructs), and names the rule doesn't
-  read ("Crossbow, Light, +1", "+1 Handaxes"). Nor does the engine know which weapon is in hand: a wielded magic weapon
-  of the attack's kind counts on every roll of that attack, so the DM sets it aside for one made with another weapon of
-  its kind (the plain Dagger of a pair), from the total without it the result gives. A ruling recorded before the app
-  counted these ("add the +1") still reads as a ruling.
+  the sheet), a book's weapon not named after its weapon (Sun Blade, Ember Blade: still tagged "not counted by the app",
+  once attuned if it requires attunement), an SRD magic weapon whose +N is in its text, staffs and rods wielded as
+  weapons, magic ammunition, the Magic Weapon spell, a +N that holds only sometimes (Mace of Smiting's +3 against
+  Constructs), and names the rule doesn't read ("Crossbow, Light, +1", "+1 Handaxes"). Nor does the engine know which
+  weapon is in hand: a wielded magic weapon of the attack's kind counts on every roll of that attack, so the DM sets it
+  aside for one made with another weapon of its kind (the plain Dagger of a pair), from the total without it the result
+  gives. A ruling recorded before the app counted these ("add the +1") still reads as a ruling.
 - **Fixed damage**: the engine adds the ability modifier to a weapon's damage that doesn't use a roll (a Blowgun's 1),
   where the SRD says "you don't add your ability modifier to a fixed damage amount that doesn't use a roll, such as the
   damage of a Blowgun".

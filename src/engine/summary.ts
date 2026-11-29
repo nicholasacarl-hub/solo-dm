@@ -439,10 +439,12 @@ function bonusRollsText(attack: number, damage: number): string {
  * A magic weapon's attack and damage +N where the app doesn't count it now (weaponBonusState): "+1 to attack and damage
  * rolls, counted on the Longsword attack while equipped"; "…; the Longsword attack counts +2 Longsword instead"; and
  * a book's numbers for a weapon the sheet has no attack for, "… with it, not counted by the app" (the DM adds them).
- * Null when it counts (the attack line names it), when it needs an attunement it lacks, and for a name's +N no sheet
- * attack is for (a "+1 Shield", whose +1 the AC counts).
+ * Null when it counts (the attack line names it), when it needs an attunement it lacks (SRD 5.2.1 Attunement: "you
+ * gain only its nonmagical benefits"), and for a name's +N no sheet attack is for (a "+1 Shield", whose +1 the AC
+ * counts).
  */
 function weaponBonusTag(c: Character, i: InventoryItem): string | null {
+  if (i.requiresAttunement === true && i.attuned !== true) return null;
   const s = weaponBonusState(c, i);
   if (!s) return null;
   const rolls = bonusRollsText(s.bonus.attack, s.bonus.damage);

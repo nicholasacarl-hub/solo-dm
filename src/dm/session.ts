@@ -439,6 +439,16 @@ export class DmSessionController {
     }
   }
 
+  /**
+   * Before the DM answers the transcript as it stands (Retry, a resumed opening, Regenerate): the one-time magic
+   * weapons note, when the turn it answers went without it (sent before the update, or before a +N counted). Appended
+   * before the late-moves note, which then stays the last message, so the seq that stamps the moves still exists.
+   */
+  private async reportMagicWeapons(): Promise<void> {
+    if (!owesReply(this.d.store().transcript)) return;
+    for (const note of this.magicWeaponsNotes()) await this.appendSystemNote(note);
+  }
+
   /** The one-time magic weapons note, for a session whose frozen prompt predates the app counting their +N. */
   private magicWeaponsNotes(): string[] {
     const store = this.d.store();
@@ -601,6 +611,7 @@ export class DmSessionController {
     }
     // Tool calls left hanging get their results first: a note can't sit between a call and its result.
     await answerUnfinishedToolCalls(this.d);
+    await this.reportMagicWeapons();
     await this.reportLateMapMoves();
     await this.loop(signal);
   }
@@ -665,6 +676,7 @@ export class DmSessionController {
       async (signal) => {
         await this.d.store().truncateTranscriptAfter(keepSeq);
         await this.removeLogAfterLast(anchorKind, session.id);
+        await this.reportMagicWeapons();
         await this.reportLateMapMoves();
         await this.loop(signal);
       },

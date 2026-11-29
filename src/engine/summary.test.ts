@@ -613,6 +613,9 @@ describe('magic item bonuses on the DM sheet (SRD 5.2.1 Attunement; Cloak of Pro
     expect(characterSheetText(mira({ inventory: [carried] }))).toContain('Ember Blade (magic, +1 to attack and damage rolls with it, not counted by the app)');
     // Needs attunement and isn't attuned: its bonuses don't work, so the sheet says nothing of them.
     expect(characterSheetText(mira({ inventory: [{ ...blade, requiresAttunement: true }] }))).toContain('Ember Blade (equipped, magic)');
+    // One side only ("a +2 bonus to attack rolls"), and a book's numbers with neither: no attack or damage tag.
+    expect(characterSheetText(mira({ inventory: [{ ...blade, bonuses: { attack: 2 } }] }))).toContain('Ember Blade (equipped, magic, +2 to attack rolls with it, not counted by the app)');
+    expect(characterSheetText(mira({ inventory: [fen] }))).toContain('Cloak of the Fen (attuned)');
   });
 });
 
@@ -626,6 +629,10 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(sheet).toContain('+1 Dagger (equipped, magic)');
     const uneven = characterSheetText(mira({ inventory: [weapon('+2 Dagger', { equipped: true, bonuses: { attack: 2, damage: 1 } })] }));
     expect(uneven).toContain('- **Dagger** +6 to hit, 1d4+3 piercing (includes +2 to hit and +1 to damage from +2 Dagger)');
+    // A book's numbers on a weapon an attack counts are no longer the DM's to add.
+    expect(uneven).toContain('+2 Dagger (equipped, magic)');
+    const toHit = characterSheetText(mira({ inventory: [weapon('+2 Dagger', { equipped: true, bonuses: { attack: 2 } })] }));
+    expect(toHit).toContain('- **Dagger** +6 to hit, 1d4+2 piercing (includes +2 to hit from +2 Dagger)');
   });
 
   it("tags one not counted now: not wielded, or the attack counts a better one; never a name's +N on armor or a shield", () => {
@@ -634,6 +641,17 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(carried).toContain('- **Dagger** +4 to hit, 1d4+2 piercing ·');
     const two = characterSheetText(mira({ inventory: [weapon('+1 Dagger', { equipped: true }), weapon('+2 Dagger', { equipped: true })] }));
     expect(two).toContain('+1 Dagger (equipped, magic, +1 to attack and damage rolls; the Dagger attack counts +2 Dagger instead)');
+    // Put away beside a better one: equipping it wouldn't count it, so the tag names the one that counts.
+    const spare = characterSheetText(mira({ inventory: [weapon('+1 Dagger'), weapon('+2 Dagger', { equipped: true })] }));
+    expect(spare).toContain('+1 Dagger (magic, +1 to attack and damage rolls; the Dagger attack counts +2 Dagger instead)');
+    const book = characterSheetText(mira({ inventory: [weapon('+2 Dagger', { bonuses: { attack: 2, damage: 1 } })] }));
+    expect(book).toContain('+2 Dagger (magic, +2 to attack rolls, +1 to damage rolls, counted on the Dagger attack while equipped)');
+    // srd:rule:magic-items-attunement: without the attunement it requires, "you gain only its nonmagical benefits".
+    for (const inventory of [[weapon('+2 Dagger', { equipped: true, requiresAttunement: true })], [weapon('+1 Dagger', { equipped: true, requiresAttunement: true }), weapon('+2 Dagger', { equipped: true })]]) {
+      const unattuned = characterSheetText(mira({ inventory }));
+      expect(unattuned).toContain(`${inventory[0].name} (equipped, magic)`);
+      expect(unattuned).not.toContain(`${inventory[0].name} (equipped, magic,`);
+    }
     // srd:rule:magic-item-categories names "+1 Leather Armor, +1 Shield": their +1 is the AC's.
     const worn = characterSheetText(mira({ inventory: [weapon('+1 Shield', { category: 'shield', equipped: true }), weapon('Wand of the War Mage, +1', { category: 'magic-item' })] }));
     expect(worn).toContain('+1 Shield (equipped, magic) · Wand of the War Mage, +1 (magic)');
@@ -648,5 +666,15 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(weaponBonusChangeText(before, before)).toBeNull();
     expect(magicWeaponAttackLines(after)).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)']);
     expect(magicWeaponAttackLines(before)).toEqual([]);
+    // A better one equipped beside it, then put away again: the line names the one that counts now.
+    const both = mira({ inventory: [weapon('+1 Dagger', { equipped: true }), weapon('+2 Dagger', { equipped: true })] });
+    expect(weaponBonusChangeText(after, both)).toBe('Dagger attacks now include +2 from +2 Dagger: +6 to hit, 1d4+4 piercing');
+    const putAway = mira({ inventory: [weapon('+1 Dagger', { equipped: true }), weapon('+2 Dagger', { equipped: false })] });
+    expect(weaponBonusChangeText(both, putAway)).toBe('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing');
+    // Two attacks at once (a Rogue's Dagger and Shortsword, equipped in one call): both lines.
+    const shortsword = { id: 'atk-shortsword', name: 'Shortsword', ability: 'finesse' as const, proficient: true, damage: '1d6', damageType: 'piercing' };
+    const pair = (extra: Record<string, unknown>) => mira({ attacks: [...mira().attacks, shortsword], inventory: [weapon('+1 Dagger', extra), weapon('+1 Shortsword', extra)] });
+    expect(weaponBonusChangeText(pair({}), pair({ equipped: true }))).toBe('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing; Shortsword attacks now include +1 from +1 Shortsword: +5 to hit, 1d6+3 piercing');
+    expect(magicWeaponAttackLines(pair({ equipped: true }))).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)', 'Shortsword +5 to hit, 1d6+3 piercing (each includes +1 from +1 Shortsword)']);
   });
 });

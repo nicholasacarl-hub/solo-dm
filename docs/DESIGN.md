@@ -100,29 +100,32 @@ includes +1 from +1 Longsword)"). A magic weapon's +N (`weaponMagicBonus`, src/e
 `bonuses.attack` and `bonuses.damage`, or else exactly one +1 to +3 in its name as the SRD writes it ("+1 Longsword",
 "Longsword, +1"; never "Weapon, +1, +2, or +3", whose bonus is its rarity's). It counts on the sheet attack named with
 the same words as its weapon, never a spell attack, while the weapon is wielded (equipped, or attuned and not put away,
-as for every item bonus the app counts: "A weapon must be held", SRD 5.2.1) and attuned if it requires it; the best such
-one counts, once, and a Critical Hit doubles only the dice. A roll on a sheet attack names the +N its total includes,
-with the total without it, and a session whose frozen prompt predates the rule (it lacks `MAGIC_WEAPON_RULE`) gets a
-one-time note with the attack lines as they are now (`magicWeaponsNote`, src/dm/session.ts). A book's attack and damage
+as `activeBonusItems` has it for a book item's bonuses: "A weapon must be held", SRD 5.2.1) and attuned if it requires
+it; the best such one counts, once, and a Critical Hit doubles only the dice. A `request_player_roll` result on a sheet
+attack names the +N its total includes, with the total without it (an unprompted roll's notice names only the weapon:
+"Dagger attack (with +1 Dagger)"), and a session whose frozen prompt predates the rule (it lacks `MAGIC_WEAPON_RULE`)
+gets a one-time note with the attack lines as they are now, with its next turn or with the Retry, resumed opening or
+Regenerate that answers the transcript as it stands (`magicWeaponsNote`, src/dm/session.ts). A book's attack and damage
 bonuses for a weapon the sheet has no attack for are tagged "not counted by the app"; a weapon an attack doesn't count
-now is tagged with why (put away, or another counts instead), and a name's +N no attack is for (a "+1 Shield", whose +1
-the AC counts) gets nothing. The DM instructions ("Bonuses") say the app counts only what the sheet names (attack
-ability and proficiency and a magic weapon's +N, the AC formula, the Saving throws line, the Skills line's totals
-(Thaumaturge and Magician included), the Defenses line, the Advantage sources the Advantage line lists) and leave the
-rest to the DM: the Proficiency Bonus a hero lacks with an off-sheet weapon, cover, a fighting style, a spell such as
-Bless, and for items a bonus an item's text gives only sometimes, a condition that stops a counted one (an attack made
-with the plain Dagger of a pair), the bonuses tagged "not counted by the app", a magic weapon's +N off the sheet's
-attacks or in its own text, magic ammunition's, and any bonus of an SRD or homebrew item (the app reads no text there;
-it counts only the Ring and Cloak of Protection, Bracers of Defense, and a "+N" armor, shield or weapon by name),
+now is tagged with why (put away, or another counts instead, which equipping it wouldn't change); no tag is given to one
+that needs an attunement it lacks (SRD 5.2.1 Attunement: "you gain only its nonmagical benefits"), or to a name's +N no
+attack is for (a "+1 Shield", whose +1 the AC counts). The DM instructions ("Bonuses") say the app counts only what the
+sheet names (attack ability and proficiency and a magic weapon's +N, the AC formula, the Saving throws line, the Skills
+line's totals (Thaumaturge and Magician included), the Defenses line, the Advantage sources the Advantage line lists)
+and leave the rest to the DM: the Proficiency Bonus a hero lacks with an off-sheet weapon, cover, a fighting style, a
+spell such as Bless, and for items a bonus an item's text gives only sometimes, a condition that stops a counted one (an
+attack made with the plain Dagger of a pair), the bonuses tagged "not counted by the app", a magic weapon's +N off the
+sheet's attacks or in its own text, magic ammunition's, and any bonus of an SRD or homebrew item (the app reads no text
+there; it counts only the Ring and Cloak of Protection, Bracers of Defense, and a "+N" armor, shield or weapon by name),
 applied by adjusting the AC or DC it passes (extra damage goes in the damage roll's `expression`; a die such as Bless's
 is rolled first) and told to the player in a line; the order of truth says an item's own text (or a recorded ruling)
-beats a number the app worked out from it, and the player's inventory says which attack counts a weapon's +N or that the
-DM adds it, so nobody adds them twice. An AC the DM sets by hand (`armor_class`, for Haste or a homebrew effect; Mage
-Armor and Shield of Faith are `ac_spells_add`) gets the formula "set by the DM: <reason>" rather than keeping the old
-one's items, and a change in what every save includes, or in the magic weapon an attack counts ("Longsword attacks now
-include +1 from +1 Longsword: +6 to hit, 1d8+4 slashing"), is announced in the tool's result and in the player's equip,
-attune and remove notices ("saving throws now include …"), since the frozen sheet's lines date from the start of the
-session.
+beats a number the app worked out from it, and the player's inventory says which attack counts a weapon's +N or, for a
+book's numbers no attack is for, that the DM adds it, so nobody adds them twice. An AC the DM sets by hand
+(`armor_class`, for Haste or a homebrew effect; Mage Armor and Shield of Faith are `ac_spells_add`) gets the formula
+"set by the DM: <reason>" rather than keeping the old one's items, and a change in what every save includes, or in the
+magic weapon an attack counts ("Longsword attacks now include +1 from +1 Longsword: +6 to hit, 1d8+4 slashing"), is
+announced in the tool's result and in the player's equip, attune and remove notices ("saving throws now include …"),
+since the frozen sheet's lines date from the start of the session.
 Those notices, and removing an item from the sheet (which keeps the AC in step as unequipping it would), end with
 `syncArmorClass`'s warning when it keeps an AC set by hand or meets armor it can't identify; the player, who can't set
 the AC on the sheet, gets a plain toast ("Your AC stays 15: … your DM will be told"), and the AC stays the DM's to set.
@@ -179,7 +182,7 @@ tool_result so Claude can correct itself.
 | Tool | Purpose |
 |---|---|
 | `roll_dice` | DM rolls (NPC attacks, damage, random tables, secret checks). `secret` hides it unless the campaign shows DM rolls. On a battle map, `attacker` and `target` add distance, reach, line of sight and cover, and warn when a melee attacker is out of reach. |
-| `request_player_roll` | Ask the player to roll a check/save/attack/damage/initiative/death save. Uses the sheet's modifiers; resolves per roll mode (auto / tap / physical). Returns total, natural, success vs DC; a sheet attack's result names the magic weapon's +N its total includes (`weaponMagicBonus`), with the total without it, and an `attack_name` that names one ("+1 Longsword") is refused with the attack it is for. An unarmed strike by another name (`isUnarmedStrikeName`: "Kick", "Punch", a fist named alone such as "Bare Fists"; never a spell or weapon that names one, such as Arcane Hand's "Clenched Fist") rolls the engine's damage for it (`unarmedDamageExpression`: the sheet's Unarmed Strike, else 1 + STR, with a Monk's Martial Arts die and Dexterity). A roll with no dice (a flat 1 + STR) resolves without the dialog: nothing to roll, no die for Heroic Inspiration. |
+| `request_player_roll` | Ask the player to roll a check/save/attack/damage/initiative/death save. Uses the sheet's modifiers; resolves per roll mode (auto / tap / physical). Returns total, natural, success vs DC; a sheet attack's result names the magic weapon's +N its total includes (`weaponMagicBonus`), with the total without it, and an `attack_name` that names one ("+1 Longsword") is refused with the attack it is for, unless the call gives `ability` (an attack roll) or `expression` (a damage roll): then it rolls as a weapon off the sheet, whose +N is the DM's to fold into the dc or the expression. An unarmed strike by another name (`isUnarmedStrikeName`: "Kick", "Punch", a fist named alone such as "Bare Fists"; never a spell or weapon that names one, such as Arcane Hand's "Clenched Fist") rolls the engine's damage for it (`unarmedDamageExpression`: the sheet's Unarmed Strike, else 1 + STR, with a Monk's Martial Arts die and Dexterity). A roll with no dice (a flat 1 + STR) resolves without the dialog: nothing to roll, no die for Heroic Inspiration. |
 | `update_character` | Batched sheet changes: HP (damage/healing/temp), the HP maximum (`hp_max`, `hp.drain`, `hp_max_end`), conditions, exhaustion, slots, feature uses, inventory, currency, XP, inspiration, features, spells, concentration, AC/speed, AC from spells (`ac_spells_add`, `ac_spells_end`: Mage Armor and Shield of Faith) and the Initiative bonus (`initiative_change`). Returns a summary and warnings. |
 | `take_rest` | Short rest (player chooses hit dice in a dialog) or long rest; after a long rest the result says which classes may change prepared spells on the sheet. |
 | `level_up` | Apply a level (HP, hit dice, slots, proficiency, new features, always-prepared spells) and return reminders for choices, with the spell choices now open (the player makes them on the sheet). For an imported class or subclass the app adds that level's features with their text. |

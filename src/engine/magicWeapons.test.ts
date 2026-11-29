@@ -31,6 +31,9 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Sling Bullet +1')).toEqual({ bonus: 1, kind: 'Sling Bullet' });
+    // A comma right before it, and a note before it rather than after.
+    expect(nameWeaponBonus('Longsword,+1')).toEqual({ bonus: 1, kind: 'Longsword' });
+    expect(nameWeaponBonus('Quarterstaff (arcane focus) +1')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
@@ -59,6 +62,12 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(attackDamageExpression(c, dagger(c), true)).toBe('2d4+3');
   });
 
+  it('adds the +N to damage with no dice too, in the one sum that never goes below 0 (srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon.")', () => {
+    const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', weaponCategory: 'martial', weaponType: 'ranged' };
+    const bg = { ...mira(item('+1 Blowgun', { equipped: true })), attacks: [blowgun] };
+    expect(attackDamageExpression(bg, blowgun)).toBe(String(Number(attackDamageExpression({ ...bg, inventory: [] }, blowgun)) + 1));
+  });
+
   it('counts it only while wielded: equipped, or attuned and not put away (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held.")', () => {
     const carried = mira(item('+1 Dagger'));
     expect(weaponMagicBonus(carried, dagger(carried))).toBeNull();
@@ -85,6 +94,11 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     // The same to-hit bonus: the one with the higher damage bonus, whatever comes first on the sheet.
     const uneven = mira(item('Dagger, +2', { id: 'book', equipped: true, bonuses: { attack: 2, damage: 1 } }), item('+2 Dagger', { id: 'name', equipped: true }));
     expect(weaponMagicBonus(uneven, dagger(uneven))).toMatchObject({ item: { id: 'name' }, attack: 2, damage: 2 });
+    const first = mira(item('+2 Dagger', { id: 'name', equipped: true }), item('Dagger, +2', { id: 'book', equipped: true, bonuses: { attack: 2, damage: 1 } }));
+    expect(weaponMagicBonus(first, dagger(first))).toMatchObject({ item: { id: 'name' }, damage: 2 });
+    // The same numbers: the first on the sheet.
+    const tie = mira(item('+1 Dagger', { id: 'first', equipped: true }), item('Dagger, +1', { id: 'second', equipped: true }));
+    expect(weaponMagicBonus(tie, dagger(tie))?.item.id).toBe('first');
   });
 
   it("takes a book's numbers over the name, attack and damage apart, for the weapon its name says", () => {
@@ -92,6 +106,11 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus(sword, longsword)).toMatchObject({ attack: 2, damage: 1 });
     expect(attackDamageExpression(sword, longsword)).toBe('1d8');
     expect(attackDamageExpression({ ...sword, inventory: [] }, longsword)).toBe('1d8-1');
+    // One side only, as a book gives "a +2 bonus to attack rolls": only that roll counts it.
+    const toHit = mira(item('+2 Dagger', { equipped: true, bonuses: { attack: 2 } }));
+    expect([attackBonus(toHit, dagger(toHit)), attackDamageExpression(toHit, dagger(toHit))]).toEqual([6, '1d4+2']);
+    const toDamage = mira(item('+2 Dagger', { equipped: true, bonuses: { damage: 1 } }));
+    expect([attackBonus(toDamage, dagger(toDamage)), attackDamageExpression(toDamage, dagger(toDamage))]).toEqual([4, '1d4+3']);
     // A book's weapon not named after its weapon (Ember Blade) has no sheet attack the app can tell it is for.
     const ember = { ...sword, inventory: [item('Ember Blade', { equipped: true, bonuses: { attack: 1, damage: 1 } })] };
     expect(weaponMagicBonus(ember, longsword)).toBeNull();
@@ -128,6 +147,24 @@ describe('weaponBonusState: where an item\'s +N stands, for its tag and line', (
     expect(weaponBonusState(mira(plus1, copy), copy)).toMatchObject({ state: 'counted' });
   });
 
+  it("names the one the attack counts instead for a lesser one put away or not attuned, which equipping or attuning wouldn't count", () => {
+    const plus2 = item('+2 Dagger', { id: 'two', equipped: true });
+    const carried = item('+1 Dagger', { id: 'one' });
+    expect(weaponBonusState(mira(carried, plus2), carried)).toMatchObject({ state: 'outranked', by: { item: { id: 'two' } } });
+    const unattuned = item('+1 Dagger', { id: 'one', equipped: true, requiresAttunement: true });
+    expect(weaponBonusState(mira(plus2, unattuned), unattuned)).toMatchObject({ state: 'outranked', by: { item: { id: 'two' } } });
+    // The same numbers under another name: the first on the sheet counts, so equipping the later one changes nothing.
+    const equal = item('Dagger, +1', { id: 'equal' });
+    expect(weaponBonusState(mira(item('+1 Dagger', { equipped: true }), equal), equal)).toMatchObject({ state: 'outranked' });
+    // A better one counts once equipped or attuned, and so does a put-away copy of the one that counts.
+    const better = item('+2 Dagger', { id: 'better', equipped: false });
+    expect(weaponBonusState(mira(item('+1 Dagger', { equipped: true }), better), better)).toMatchObject({ state: 'not-wielded' });
+    const stronger = item('+2 Dagger', { id: 'stronger', equipped: true, requiresAttunement: true });
+    expect(weaponBonusState(mira(item('+1 Dagger', { equipped: true }), stronger), stronger)).toMatchObject({ state: 'needs-attunement' });
+    const spare = item('+1 Dagger', { id: 'spare', equipped: false });
+    expect(weaponBonusState(mira(item('+1 Dagger', { equipped: true }), spare), spare)).toMatchObject({ state: 'not-wielded' });
+  });
+
   it("a book's numbers with no sheet attack of their weapon are the DM's; a name's +N no attack is for is no weapon's", () => {
     const ember = item('Ember Blade', { bonuses: { attack: 1, damage: 1 } });
     expect(weaponBonusState(mira(ember), ember)).toEqual({ state: 'no-attack', bonus: { attack: 1, damage: 1 } });
@@ -135,6 +172,10 @@ describe('weaponBonusState: where an item\'s +N stands, for its tag and line', (
     for (const name of ['+1 Shield', '+1 Chain Mail', 'Wand of the War Mage, +1', 'Ring of Protection +1', '+1 Greataxe']) {
       const thing = item(name, { equipped: true });
       expect(weaponBonusState(mira(thing), thing), name).toBeNull();
+    }
+    // A book's numbers without an attack or damage bonus give none, whatever the name says.
+    for (const book of [item('Cloak of the Fen', { category: 'magic-item', attuned: true, bonuses: { savingThrows: 1 } }), item('+1 Shield', { category: 'shield', equipped: true, bonuses: { ac: 1 } })]) {
+      expect(weaponBonusState(mira(book), book), book.name).toBeNull();
     }
   });
 });
