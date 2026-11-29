@@ -1,10 +1,10 @@
 /**
  * A magic weapon's +N on the hero's sheet attacks (SRD 5.2.1 Magic Items, "Weapon, +1, +2, or +3": "You have a bonus to
- * attack rolls and damage rolls made with this magic weapon."). The +N comes from a book's numbers (`bonuses.attack` and
- * `bonuses.damage`) or from the item's name as the SRD writes it ("+1 Longsword"), and counts on the sheet attack of the
- * same weapon while the item is wielded: equipped, or attuned and not taken off, as for every item bonus the app counts
- * (activeBonusItems). Never on a spell attack, and never on a weapon the sheet has no attack for: that one, ammunition,
- * a named weapon's own text (Sun Blade) and the Magic Weapon spell stay the DM's.
+ * attack rolls and damage rolls made with this magic weapon."). The +N comes from a book's numbers (`bonuses.attack`
+ * and `bonuses.damage`) or from the item's name as the SRD writes it ("+1 Longsword"), and counts on the sheet attack
+ * of the same weapon while the item is wielded: equipped, or attuned and not taken off, as for every item bonus the app
+ * counts (activeBonusItems). Never on a spell attack, and never on a weapon the sheet has no attack for: that one,
+ * ammunition, a named weapon's own text (Sun Blade) and the Magic Weapon spell stay the DM's.
  */
 import type { Attack, Character, InventoryItem } from '@/types';
 import { nameKey } from '@/lib/id';
@@ -18,9 +18,10 @@ const WEAPON_OF = /^weapon\s*\(([^()]+)\)$/i;
 
 /**
  * The +N a name gives and the weapon it is a magic version of: "+1 Longsword", "Longsword, +1", "Longsword +1",
- * "Longsword (+1)", "+1 Weapon (Longsword)" and "+1 Quarterstaff (arcane focus)" are +1 on a Longsword (or a Quarterstaff).
- * Null unless the name holds exactly one +1, +2 or +3: the SRD's "Weapon, +1, +2, or +3" (its bonus is its rarity's),
- * "+4 Longsword", "Longsword+1", and a +N in a note with other words ("Dagger (+1 vs. Undead)") give nothing.
+ * "Longsword (+1)" and "+1 Weapon (Longsword)" are +1 on a Longsword, "+1 Quarterstaff (arcane focus)" on a
+ * Quarterstaff. Null unless the name holds exactly one +1, +2 or +3: the SRD's "Weapon, +1, +2, or +3" (its bonus is
+ * its rarity's), "+4 Longsword", "Longsword+1", and a +N in a note with other words ("Dagger (+1 vs. Undead)") give
+ * nothing.
  */
 export function nameWeaponBonus(name: string): { bonus: number; kind: string } | null {
   if (typeof name !== 'string') return null;

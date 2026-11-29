@@ -592,8 +592,8 @@ function withAc(
 ): { character: Character; acNote: string; warning?: string } {
   const { character, events } = syncArmorClass(before, after, catalog ?? []);
   // And what every save includes (a Cloak of Protection, an item's bonus the app read), when that changed too; the
-  // Speed, when the gear changed it (a Shield or armor stopping Unarmored Movement, heavy armor below its Strength); and
-  // the magic weapon an attack counts, when that changed (its +N wielded, attuned or put away).
+  // Speed, when the gear changed it (a Shield or armor stopping Unarmored Movement, heavy armor below its Strength);
+  // and the magic weapon an attack counts, when that changed (its +N wielded, attuned or put away).
   const saves = saveSourcesChangeText(before, character);
   const weapons = weaponBonusChangeText(before, character);
   const [was, now] = [effectiveSpeed(before), effectiveSpeed(character)];

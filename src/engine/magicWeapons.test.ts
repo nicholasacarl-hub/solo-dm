@@ -48,6 +48,10 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(attackDamageExpression(c, dagger(c))).toBe('1d4+3');
     expect(weaponMagicBonus(c, fireBolt(c))).toBeNull();
     expect(attackBonus(c, fireBolt(c))).toBe(attackBonus(mira(), fireBolt(mira())));
+    // Not even an item named like the spell (a DM's homebrew "+1 Fire Bolt" focus): a spell attack is no weapon's.
+    const focus = mira(item('+1 Fire Bolt', { category: 'magic-item', equipped: true }));
+    expect(weaponMagicBonus(focus, fireBolt(focus))).toBeNull();
+    expect(weaponBonusState(focus, focus.inventory.at(-1) as InventoryItem)).toBeNull();
   });
 
   it('adds the +N once on a Critical Hit, which doubles only the dice (srd:rule:damage-and-healing-critical-hits: "Roll the attack\'s damage dice twice, add them together, and add any relevant modifiers as normal")', () => {
@@ -78,6 +82,9 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(attackBonus(c, dagger(c))).toBe(6);
     // Mira's plain Daggers are equipped too: they don't hide the magic one.
     expect(c.inventory.find((i) => i.name === 'Dagger')?.equipped).toBe(true);
+    // The same to-hit bonus: the one with the higher damage bonus, whatever comes first on the sheet.
+    const uneven = mira(item('Dagger, +2', { id: 'book', equipped: true, bonuses: { attack: 2, damage: 1 } }), item('+2 Dagger', { id: 'name', equipped: true }));
+    expect(weaponMagicBonus(uneven, dagger(uneven))).toMatchObject({ item: { id: 'name' }, attack: 2, damage: 2 });
   });
 
   it("takes a book's numbers over the name, attack and damage apart, for the weapon its name says", () => {
@@ -109,6 +116,11 @@ describe('weaponBonusState: where an item\'s +N stands, for its tag and line', (
     expect(weaponBonusState(mira(carried), carried)).toMatchObject({ state: 'not-wielded', attack: { name: 'Dagger' } });
     const unattuned = item('+1 Dagger', { equipped: true, requiresAttunement: true });
     expect(weaponBonusState(mira(unattuned), unattuned)).toMatchObject({ state: 'needs-attunement' });
+    // Carried and not attuned: attuning is what counts it (attuned and not put away is wielded), so that is the state.
+    const stowed = item('+1 Dagger', { requiresAttunement: true });
+    expect(weaponBonusState(mira(stowed), stowed)).toMatchObject({ state: 'needs-attunement' });
+    const attunedNow = { ...stowed, attuned: true };
+    expect(weaponBonusState(mira(attunedNow), attunedNow)).toMatchObject({ state: 'counted' });
     const plus2 = item('+2 Dagger', { id: 'two', equipped: true });
     expect(weaponBonusState(mira(plus1, plus2), plus1)).toMatchObject({ state: 'outranked', by: { item: { id: 'two' } } });
     // A copy of the counted one is counted with it.
