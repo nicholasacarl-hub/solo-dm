@@ -102,30 +102,30 @@ includes +1 from +1 Longsword)"). A magic weapon's +N (`weaponMagicBonus`, src/e
 the same words as its weapon, never a spell attack, while the weapon is wielded (equipped, or attuned and not put away,
 as `activeBonusItems` has it for a book item's bonuses: "A weapon must be held", SRD 5.2.1) and attuned if it requires
 it; the best such one counts, once, and a Critical Hit doubles only the dice. A `request_player_roll` result on a sheet
-attack names the +N its total includes, with the total without it (an unprompted roll's notice names only the weapon:
-"Dagger attack (with +1 Dagger)"), and a session whose frozen prompt predates the rule (it lacks `MAGIC_WEAPON_RULE`)
-gets a one-time note with the attack lines as they are now, with its next turn or with the Retry, resumed opening or
-Regenerate that answers the transcript as it stands (`magicWeaponsNote`, src/dm/session.ts). A book's attack and damage
-bonuses for a weapon the sheet has no attack for are tagged "not counted by the app"; a weapon an attack doesn't count
-now is tagged with why (put away, or another counts instead, which equipping it wouldn't change); no tag is given to one
-that needs an attunement it lacks (SRD 5.2.1 Attunement: "you gain only its nonmagical benefits"), or to a name's +N no
-attack is for (a "+1 Shield", whose +1 the AC counts). The DM instructions ("Bonuses") say the app counts only what the
-sheet names (attack ability and proficiency and a magic weapon's +N, the AC formula, the Saving throws line, the Skills
-line's totals (Thaumaturge and Magician included), the Defenses line, the Advantage sources the Advantage line lists)
-and leave the rest to the DM: the Proficiency Bonus a hero lacks with an off-sheet weapon, cover, a fighting style, a
-spell such as Bless, and for items a bonus an item's text gives only sometimes, a condition that stops a counted one (an
-attack made with the plain Dagger of a pair), the bonuses tagged "not counted by the app", a magic weapon's +N off the
-sheet's attacks or in its own text, magic ammunition's, and any bonus of an SRD or homebrew item (the app reads no text
-there; it counts only the Ring and Cloak of Protection, Bracers of Defense, and a "+N" armor, shield or weapon by name),
-applied by adjusting the AC or DC it passes (extra damage goes in the damage roll's `expression`; a die such as Bless's
-is rolled first) and told to the player in a line; the order of truth says an item's own text (or a recorded ruling)
-beats a number the app worked out from it, and the player's inventory says which attack counts a weapon's +N or, for a
-book's numbers no attack is for, that the DM adds it, so nobody adds them twice. An AC the DM sets by hand
-(`armor_class`, for Haste or a homebrew effect; Mage Armor and Shield of Faith are `ac_spells_add`) gets the formula
-"set by the DM: <reason>" rather than keeping the old one's items, and a change in what every save includes, or in the
-magic weapon an attack counts ("Longsword attacks now include +1 from +1 Longsword: +6 to hit, 1d8+4 slashing"), is
-announced in the tool's result and in the player's equip, attune and remove notices ("saving throws now include …"),
-since the frozen sheet's lines date from the start of the session.
+attack names the +N its total includes, with the total without it (an unprompted roll's notice names only the weapon
+whose +N it counts: "Dagger attack (with +1 Dagger)"), and a session whose frozen prompt predates the rule (it lacks
+`MAGIC_WEAPON_RULE`) gets a one-time note with the attack lines as they are now, with its next turn or with the Retry,
+resumed opening or Regenerate that answers the transcript as it stands (`magicWeaponsNote`, src/dm/session.ts). A book's
+attack and damage bonuses for a weapon the sheet has no attack for are tagged "not counted by the app"; a weapon an
+attack doesn't count now is tagged with why (put away, or another counts instead, which equipping it wouldn't change);
+no tag is given to one that needs an attunement it lacks (SRD 5.2.1 Attunement: "you gain only its nonmagical
+benefits"), or to a name's +N no attack is for (a "+1 Shield", whose +1 the AC counts). The DM instructions ("Bonuses")
+say the app counts only what the sheet names (attack ability and proficiency and a magic weapon's +N, the AC formula,
+the Saving throws line, the Skills line's totals (Thaumaturge and Magician included), the Defenses line, the Advantage
+sources the Advantage line lists) and leave the rest to the DM: the Proficiency Bonus a hero lacks with an off-sheet
+weapon, cover, a fighting style, a spell such as Bless, and for items a bonus an item's text gives only sometimes, a
+condition that stops a counted one (an attack made with the plain Dagger of a pair), the bonuses tagged "not counted by
+the app", a magic weapon's +N off the sheet's attacks or in its own text, magic ammunition's, and any bonus of an SRD or
+homebrew item (the app reads no text there; it counts only the Ring and Cloak of Protection, Bracers of Defense, and a
+"+N" armor, shield or weapon by name), applied by adjusting the AC or DC it passes (extra damage goes in the damage
+roll's `expression`; a die such as Bless's is rolled first) and told to the player in a line; the order of truth says an
+item's own text (or a recorded ruling) beats a number the app worked out from it, and the player's inventory says which
+attack counts a weapon's +N or, for a book's numbers no attack is for, that the DM adds it, so nobody adds them twice.
+An AC the DM sets by hand (`armor_class`, for Haste or a homebrew effect; Mage Armor and Shield of Faith are
+`ac_spells_add`) gets the formula "set by the DM: <reason>" rather than keeping the old one's items, and a change in
+what every save includes, or in the magic weapon an attack counts ("Longsword attacks now include +1 from +1 Longsword:
++6 to hit, 1d8+4 slashing"), is announced in the tool's result and in the player's equip, attune and remove notices
+("saving throws now include …"), since the frozen sheet's lines date from the start of the session.
 Those notices, and removing an item from the sheet (which keeps the AC in step as unequipping it would), end with
 `syncArmorClass`'s warning when it keeps an AC set by hand or meets armor it can't identify; the player, who can't set
 the AC on the sheet, gets a plain toast ("Your AC stays 15: … your DM will be told"), and the AC stays the DM's to set.
