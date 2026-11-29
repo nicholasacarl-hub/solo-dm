@@ -102,14 +102,15 @@ includes +1 from +1 Longsword)"). A magic weapon's +N (`weaponMagicBonus`, src/e
 the same words as its weapon, never a spell attack, while the weapon is wielded (equipped, or attuned and not put away,
 as `activeBonusItems` has it for a book item's bonuses: "A weapon must be held", SRD 5.2.1) and attuned if it requires
 it; the best such one counts, once, and a Critical Hit doubles only the dice. A `request_player_roll` result on a sheet
-attack names the +N its total includes, with the total without it (an unprompted roll's notice names only the weapon
-whose +N it counts: "Dagger attack (with +1 Dagger)"), and a session whose frozen prompt predates the rule (it lacks
-`MAGIC_WEAPON_RULE`) gets a one-time note with the attack lines as they are now, with its next turn or with the Retry,
-resumed opening or Regenerate that answers the transcript as it stands (`magicWeaponsNote`, src/dm/session.ts). A book's
-attack and damage bonuses for a weapon the sheet has no attack for are tagged "not counted by the app"; a weapon an
-attack doesn't count now is tagged with why (put away, or another counts instead, which equipping it wouldn't change);
-no tag is given to one that needs an attunement it lacks (SRD 5.2.1 Attunement: "you gain only its nonmagical
-benefits"), or to a name's +N no attack is for (a "+1 Shield", whose +1 the AC counts). The DM instructions ("Bonuses")
+attack names the +N its total includes, with the total without it (not a damage `expression` the DM gives, which is
+rolled as given; an unprompted roll's notice names only the weapon whose +N it counts: "Dagger attack (with +1
+Dagger)"), and a session whose frozen prompt predates the rule (it lacks `MAGIC_WEAPON_RULE`) gets a one-time note with
+the attack lines as they are now, with its next turn or with the Retry, resumed opening or Regenerate that answers the
+transcript as it stands (`magicWeaponsNote`, src/dm/session.ts). A book's attack and damage bonuses for a weapon the
+sheet has no attack for are tagged "not counted by the app"; a weapon an attack doesn't count now is tagged with why
+(put away, or another counts instead, which equipping it wouldn't change); no tag is given to one that needs an
+attunement it lacks (SRD 5.2.1 Attunement: "you gain only its nonmagical benefits"), or to a name's +N no attack is for
+(a "+1 Shield", whose +1 the AC counts). The DM instructions ("Bonuses")
 say the app counts only what the sheet names (attack ability and proficiency and a magic weapon's +N, the AC formula,
 the Saving throws line, the Skills line's totals (Thaumaturge and Magician included), the Defenses line, the Advantage
 sources the Advantage line lists) and leave the rest to the DM: the Proficiency Bonus a hero lacks with an off-sheet
@@ -182,7 +183,7 @@ tool_result so Claude can correct itself.
 | Tool | Purpose |
 |---|---|
 | `roll_dice` | DM rolls (NPC attacks, damage, random tables, secret checks). `secret` hides it unless the campaign shows DM rolls. On a battle map, `attacker` and `target` add distance, reach, line of sight and cover, and warn when a melee attacker is out of reach. |
-| `request_player_roll` | Ask the player to roll a check/save/attack/damage/initiative/death save. Uses the sheet's modifiers; resolves per roll mode (auto / tap / physical). Returns total, natural, success vs DC; a sheet attack's result names the magic weapon's +N its total includes (`weaponMagicBonus`), with the total without it, and an `attack_name` that names one ("+1 Longsword") is refused with the attack it is for, unless the call gives `ability` (an attack roll) or `expression` (a damage roll): then it rolls as a weapon off the sheet, whose +N is the DM's to fold into the dc or the expression. An unarmed strike by another name (`isUnarmedStrikeName`: "Kick", "Punch", a fist named alone such as "Bare Fists"; never a spell or weapon that names one, such as Arcane Hand's "Clenched Fist") rolls the engine's damage for it (`unarmedDamageExpression`: the sheet's Unarmed Strike, else 1 + STR, with a Monk's Martial Arts die and Dexterity). A roll with no dice (a flat 1 + STR) resolves without the dialog: nothing to roll, no die for Heroic Inspiration. |
+| `request_player_roll` | Ask the player to roll a check/save/attack/damage/initiative/death save. Uses the sheet's modifiers; resolves per roll mode (auto / tap / physical). Returns total, natural, success vs DC; a sheet attack's result names the magic weapon's +N its total includes (`weaponMagicBonus`), with the total without it (not a damage `expression` the DM gives, which is rolled as given), and an `attack_name` that names one ("+1 Longsword") is refused with the attack it is for, unless the call gives `ability` (an attack roll) or `expression` (a damage roll): then it rolls as a weapon off the sheet, whose +N is the DM's to fold into the dc or the expression. An unarmed strike by another name (`isUnarmedStrikeName`: "Kick", "Punch", a fist named alone such as "Bare Fists"; never a spell or weapon that names one, such as Arcane Hand's "Clenched Fist") rolls the engine's damage for it (`unarmedDamageExpression`: the sheet's Unarmed Strike, else 1 + STR, with a Monk's Martial Arts die and Dexterity). A roll with no dice (a flat 1 + STR) resolves without the dialog: nothing to roll, no die for Heroic Inspiration. |
 | `update_character` | Batched sheet changes: HP (damage/healing/temp), the HP maximum (`hp_max`, `hp.drain`, `hp_max_end`), conditions, exhaustion, slots, feature uses, inventory, currency, XP, inspiration, features, spells, concentration, AC/speed, AC from spells (`ac_spells_add`, `ac_spells_end`: Mage Armor and Shield of Faith) and the Initiative bonus (`initiative_change`). Returns a summary and warnings. |
 | `take_rest` | Short rest (player chooses hit dice in a dialog) or long rest; after a long rest the result says which classes may change prepared spells on the sheet. |
 | `level_up` | Apply a level (HP, hit dice, slots, proficiency, new features, always-prepared spells) and return reminders for choices, with the spell choices now open (the player makes them on the sheet). For an imported class or subclass the app adds that level's features with their text. |

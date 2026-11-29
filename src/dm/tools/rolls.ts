@@ -145,6 +145,7 @@ function prepareRequest(c: Character, req: PlayerRollRequest): PlayerRollRequest
         );
       }
       const attack = findAttack(c, name);
+      // The attack's own name: the player's roll dialog finds the attack by it exactly, for its breakdown.
       if (attack) return { ...req, attackName: attack.name };
       const spell = findKnownSpell(c, name);
       if (spell) return { ...req, attackName: spell.name };

@@ -39,8 +39,10 @@ export function effectiveDc(req: PlayerRollRequest): number | undefined {
 }
 
 /**
- * The sheet attack a request names. The roll tool gives a sheet attack's own name, so any other name is a weapon off
- * the sheet, as the engine priced it ("Club" is not the Greatclub attack, nor its magic weapon's +N).
+ * The sheet attack a request names, by its own name (the roll tool rewrites a sheet attack's name to it). Any other
+ * name gets none of a sheet attack's parts: a weapon off the sheet ("Club" is not the Greatclub attack, nor its magic
+ * weapon's +N), a known spell's attack, or an unarmed strike by another name ("Kick", which the engine prices with the
+ * sheet's Unarmed Strike when it has one).
  */
 function findAttack(c: Character, name: string | undefined) {
   if (!name) return undefined;

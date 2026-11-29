@@ -62,7 +62,7 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(attackDamageExpression(c, dagger(c), true)).toBe('2d4+3');
   });
 
-  it('adds the +N to damage with no dice too, in the one sum that never goes below 0 (srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon.")', () => {
+  it('adds the +N to damage with no dice too (srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon.")', () => {
     const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', weaponCategory: 'martial', weaponType: 'ranged' };
     const bg = { ...mira(item('+1 Blowgun', { equipped: true })), attacks: [blowgun] };
     expect(attackDamageExpression(bg, blowgun)).toBe(String(Number(attackDamageExpression({ ...bg, inventory: [] }, blowgun)) + 1));

@@ -441,8 +441,9 @@ export class DmSessionController {
 
   /**
    * Before the DM answers the transcript as it stands (Retry, a resumed opening, Regenerate): the one-time magic
-   * weapons note, when the turn it answers went without it (sent before the update, or before a +N counted). Appended
-   * before the late-moves note, which then stays the last message, so the seq that stamps the moves still exists.
+   * weapons note, when the turn it answers went without it (sent before the update, or before a +N counted). It goes
+   * before the late-moves note, whose seq stamps the moves, so that note is written last (a fold would keep its seq
+   * anyway: the store numbers the folded message from the trim).
    */
   private async reportMagicWeapons(): Promise<void> {
     if (!owesReply(this.d.store().transcript)) return;

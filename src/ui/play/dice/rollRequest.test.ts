@@ -66,12 +66,14 @@ describe('roll request helpers', () => {
     expect(formatParts(modifierParts(book, req({ rollType: 'attack', attackName: 'Dagger' }), 6))).toBe('Dagger +2 · Proficiency +2 · Magic weapon +2');
   });
 
-  it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name", () => {
+  it("explains a weapon off the sheet as the engine priced it, never as a sheet attack whose name holds its name or is held in it", () => {
     const base = sampleCharacter();
     const greatclub = { id: 'atk-greatclub', name: 'Greatclub', ability: 'str' as const, proficient: true, damage: '1d8', damageType: 'bludgeoning' };
     const hero = { ...base, attacks: [...base.attacks, greatclub], inventory: [...base.inventory, { id: 'gc', name: '+1 Greatclub', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] };
     // "Club" with `ability` is STR + proficiency: the roll tool keeps a sheet attack's own name, so this one is off it.
     expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Club', ability: 'str' }), 1))).toBe('Modifier +1');
+    // Nor the other way round: an off-sheet weapon whose name holds a sheet attack's (srd:magic-item:dagger-of-venom).
+    expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Dagger of Venom', ability: 'dex' }), 4))).toBe('Modifier +4');
     expect(formatParts(modifierParts(hero, req({ rollType: 'attack', attackName: 'Greatclub' }), 2))).toBe('Greatclub −1 · Proficiency +2 · Magic weapon +1');
   });
 

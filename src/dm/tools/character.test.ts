@@ -46,10 +46,12 @@ import { redactImportedDeep } from '@/storage/backup';
 import { redactCopiedImports } from '@/storage/redact';
 import { campaignGraph } from '@/storage/testData';
 import type { CampaignData } from '@/storage/types';
+import { formatParts, modifierParts } from '@/ui/play/dice/rollRequest';
 import { concentrationChange } from '@/ui/sheet/sheetChanges';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { SAMPLE_RULES } from '../testing/fakeData';
-import { setupHarness, type HarnessOptions } from '../testing/harness';
+import { autoRespond } from '../testing/fakeStore';
+import { dialogRoll, setupHarness, type HarnessOptions } from '../testing/harness';
 import { acSpellLines } from './character';
 import type { ToolContext } from './context';
 import { DM_TOOLS, TOOL_SCHEMAS } from './definitions';
@@ -5029,5 +5031,22 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const out = await runTool('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger', dc: 12, reason: 'The dagger flashes' }, ctx);
     expect(out.content).toContain('Dagger attack: 22 [d20 (~~1~~ → 17, Luck) + 5 = 22] vs AC 12 → hit');
     expect(out.content).toContain('The total includes +1 from +1 Dagger (21 without it).');
+  });
+
+  it("hands the roll dialog a sheet attack the DM names loosely by the attack's own name, the name its breakdown reads", async () => {
+    // The dialog finds the attack by that name exactly (rollRequest.ts findAttack), for its "Magic weapon +1" part.
+    const base = sampleCharacter();
+    const crossbow = { id: 'atk-lc', name: 'Light Crossbow', ability: 'dex' as const, proficient: true, damage: '1d8', damageType: 'piercing' };
+    const plus = { id: 'plus', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true };
+    const h = setup({ campaignSettings: { playerRollMode: 'prompt' }, character: { ...base, attacks: [...base.attacks, crossbow], inventory: [...base.inventory, plus] } });
+    const shown: string[] = [];
+    autoRespond(h.store, (request) => {
+      if (request.kind !== 'roll') return null;
+      shown.push(`${request.request.attackName}: ${formatParts(modifierParts(h.sheet(), request.request, request.modifier))}`);
+      return { kind: 'roll', response: { result: dialogRoll(10, request.modifier, request.request.dc), manual: false } };
+    });
+    await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Daggers', dc: 12, reason: 'The dagger flashes' });
+    await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Crossbow', dc: 12, reason: 'The bolt flies' });
+    expect(shown).toEqual(['Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1', 'Light Crossbow: Light Crossbow +2 · Proficiency +2']);
   });
 });
