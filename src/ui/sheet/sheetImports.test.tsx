@@ -327,6 +327,7 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
         ...sampleCharacter().inventory,
         weapon('Dagger, +2', { equipped: true, bonuses: { attack: 2, damage: 1 } }),
         weapon('+1 Dagger', { equipped: true }),
+        weapon('Dagger, +3', { requiresAttunement: true, bonuses: { attack: 3, damage: 3 } }),
         weapon('+3 Dagger', { requiresAttunement: true }),
         weapon('Dagger (+3)', { requiresAttunement: true, equipped: false }),
         weapon('Ember Blade', { requiresAttunement: true, bonuses: { attack: 1, damage: 1 } }),
@@ -339,6 +340,8 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     // srd:rule:magic-items-attunement: not attuned, it gives no +N; attuned and not put away, it is wielded.
     expect(within(row('+3 Dagger')).getByText('Requires attunement · +3 to attack and damage rolls — counted on your Dagger attack once attuned')).toBeInTheDocument();
     expect(within(row('Dagger (+3)')).getByText('Requires attunement · +3 to attack and damage rolls — counted on your Dagger attack once attuned and equipped')).toBeInTheDocument();
+    // A book's numbers too: with an attack of their weapon they are counted once attuned, never the DM's to add.
+    expect(within(row('Dagger, +3')).getByText('Requires attunement · +3 to attack and damage rolls — counted on your Dagger attack once attuned')).toBeInTheDocument();
     expect(within(row('Ember Blade')).getByText('Requires attunement · +1 to attack and damage rolls — your DM adds it')).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /Combat/ }));
     expect(screen.getByRole('button', { name: 'Roll Dagger attack, +6 to hit' })).toBeInTheDocument();
@@ -350,6 +353,13 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     expect(within(row('+3 Dagger')).getByText('Requires attunement · +3 to attack and damage rolls — counted on your Dagger attack')).toBeInTheDocument();
     expect(within(row('Dagger, +2')).getByText('+2 to attack rolls, +1 to damage rolls — your Dagger attack counts +3 Dagger')).toBeInTheDocument();
     expect(within(row('Dagger (+3)')).getByText('Requires attunement · +3 to attack and damage rolls — your Dagger attack counts +3 Dagger')).toBeInTheDocument();
+  });
+
+  it('lets one be wielded under any name its +N is read from, as Gear or with no category, while a better one counts', async () => {
+    start({ inventory: [...sampleCharacter().inventory, weapon('+2 Dagger', { equipped: true }), item({ name: 'Dagger (+1)', category: 'gear' }), item({ name: 'Dagger,+1' })] });
+    render(<Harness />);
+    await userEvent.setup().click(screen.getByRole('tab', { name: /Inventory/ }));
+    for (const name of ['Dagger (+1)', 'Dagger,+1']) expect(within(row(name)).getByRole('button', { name: `Equip ${name}` })).toBeInTheDocument();
   });
 
   it("says a lesser one put away counts nothing once equipped, and names a weapon only on the roll its +N counts", async () => {

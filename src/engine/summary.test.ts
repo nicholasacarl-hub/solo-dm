@@ -613,6 +613,8 @@ describe('magic item bonuses on the DM sheet (SRD 5.2.1 Attunement; Cloak of Pro
     expect(characterSheetText(mira({ inventory: [carried] }))).toContain('Ember Blade (magic, +1 to attack and damage rolls with it, not counted by the app)');
     // Needs attunement and isn't attuned: its bonuses don't work, so the sheet says nothing of them.
     expect(characterSheetText(mira({ inventory: [{ ...blade, requiresAttunement: true }] }))).toContain('Ember Blade (equipped, magic)');
+    // Attuned, they work (srd:rule:magic-items-attunement): the DM adds them.
+    expect(characterSheetText(mira({ inventory: [{ ...blade, requiresAttunement: true, attuned: true }] }))).toContain('Ember Blade (equipped, attuned, +1 to attack and damage rolls with it, not counted by the app)');
     // One side only ("a +2 bonus to attack rolls"), and a book's numbers with neither: no attack or damage tag.
     expect(characterSheetText(mira({ inventory: [{ ...blade, bonuses: { attack: 2 } }] }))).toContain('Ember Blade (equipped, magic, +2 to attack rolls with it, not counted by the app)');
     expect(characterSheetText(mira({ inventory: [fen] }))).toContain('Cloak of the Fen (attuned)');
