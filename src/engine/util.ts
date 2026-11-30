@@ -92,7 +92,7 @@ function stem(word: string): string {
   return word;
 }
 
-/** A name's words, case-, punctuation- and plural-insensitive: "+1 Daggers" → ["1", "dagger"]. */
+/** A name's words, case- and punctuation-insensitive, each in stem's crude singular: "+1 Daggers" → ["1", "dagger"]. */
 export function nameWords(text: string): string[] {
   return nameKey(text).split('-').filter(Boolean).map(stem);
 }

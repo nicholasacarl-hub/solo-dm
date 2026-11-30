@@ -31,6 +31,9 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('Weapon, +1 (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('+1 Hand Crossbow (off-hand, 1 of 2)')).toEqual({ bonus: 1, kind: 'Hand Crossbow' });
+    for (const note of ['Mira’s', 'no. 2', 'Misty Step 1/day', 'silvered; engraved', 'Frostbite: cold']) {
+      expect(nameWeaponBonus(`+1 Dagger (${note})`), note).toEqual({ bonus: 1, kind: 'Dagger' });
+    }
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Sling Bullet +1')).toEqual({ bonus: 1, kind: 'Sling Bullet' });
     // A comma right before it, and a note before it rather than after.
@@ -42,7 +45,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
-    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', 'Mace (Constructs: +3)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
+    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', 'Mace (Constructs: +3)', 'Mace (vs. Constructs; +3)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
       expect(nameWeaponBonus(name), name).toBeNull();
     }
   });
@@ -96,6 +99,11 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(attackBonus(c, dagger(c))).toBe(6);
     // Mira's plain Daggers are equipped too: they don't hide the magic one.
     expect(c.inventory.find((i) => i.name === 'Dagger')?.equipped).toBe(true);
+    // A higher to-hit bonus first, whatever the damage: a book's "+3 bonus to attack rolls" beats a +2 Dagger.
+    const accurate = item('Dagger, +3', { id: 'accurate', equipped: true, bonuses: { attack: 3 } });
+    for (const crossed of [mira(accurate, item('+2 Dagger', { equipped: true })), mira(item('+2 Dagger', { equipped: true }), accurate)]) {
+      expect(weaponMagicBonus(crossed, dagger(crossed))).toMatchObject({ item: { id: 'accurate' }, attack: 3, damage: 0 });
+    }
     // The same to-hit bonus: the one with the higher damage bonus, whatever comes first on the sheet.
     const uneven = mira(item('Dagger, +2', { id: 'book', equipped: true, bonuses: { attack: 2, damage: 1 } }), item('+2 Dagger', { id: 'name', equipped: true }));
     expect(weaponMagicBonus(uneven, dagger(uneven))).toMatchObject({ item: { id: 'name' }, attack: 2, damage: 2 });
@@ -121,9 +129,12 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus(ember, longsword)).toBeNull();
   });
 
-  it('matches the weapon by its words only: plural-insensitive, never a looser match', () => {
+  it('matches the weapon by its words only: a plural such as "+1 Daggers", never a looser match', () => {
     const daggers = mira(item('+1 Daggers', { equipped: true }));
     expect(weaponMagicBonus(daggers, dagger(daggers))?.attack).toBe(1);
+    // The plural of a weapon whose name ends in "e" too: a pair of "+1 Sickles" is for the Sickle attack.
+    const sickle: Attack = { id: 'atk-sk', name: 'Sickle', ability: 'str', proficient: true, damage: '1d4', damageType: 'slashing', weaponCategory: 'simple', weaponType: 'melee' };
+    expect(weaponMagicBonus({ ...sampleCharacter(), attacks: [sickle], inventory: [item('+1 Sickles', { quantity: 2, equipped: true })] }, sickle)?.attack).toBe(1);
     const ranged = { ...sampleCharacter(), attacks: [crossbow], inventory: [item('+1 Crossbow', { equipped: true })] };
     expect(weaponMagicBonus(ranged, crossbow)).toBeNull();
     const light = { ...ranged, inventory: [item('Light Crossbow +1', { equipped: true })] };
@@ -200,7 +211,7 @@ describe('attackForWeaponName', () => {
     const archer = { ...c, attacks: [...c.attacks, crossbow] };
     expect(attackForWeaponName(archer, '+1 Crossbow')).toBeUndefined();
     expect(attackForWeaponName(archer, '+1 Light Crossbow')?.name).toBe('Light Crossbow');
-    // And plural- and case-insensitive, as the +N counts: a pair of "+1 Daggers" is for the Dagger attack.
+    // And by a plural or another case, as the +N counts: a pair of "+1 Daggers" is for the Dagger attack.
     expect(attackForWeaponName(c, '+1 Daggers')?.name).toBe('Dagger');
     expect(attackForWeaponName(c, '+1 dagger')?.name).toBe('Dagger');
   });
