@@ -30,6 +30,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('+1 Weapon (Light Crossbow)')).toEqual({ bonus: 1, kind: 'Light Crossbow' });
     expect(nameWeaponBonus('Weapon, +1 (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
+    expect(nameWeaponBonus('+1 Hand Crossbow (off-hand, 1 of 2)')).toEqual({ bonus: 1, kind: 'Hand Crossbow' });
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Sling Bullet +1')).toEqual({ bonus: 1, kind: 'Sling Bullet' });
     // A comma right before it, and a note before it rather than after.
@@ -41,7 +42,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
-    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
+    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', 'Mace (Constructs: +3)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
       expect(nameWeaponBonus(name), name).toBeNull();
     }
   });
@@ -127,6 +128,9 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus(ranged, crossbow)).toBeNull();
     const light = { ...ranged, inventory: [item('Light Crossbow +1', { equipped: true })] };
     expect(weaponMagicBonus(light, crossbow)?.attack).toBe(1);
+    // More words don't match either: a Sling Bullet +1 is magic ammunition (srd:magic-item:ammunition-1-2-or-3).
+    const sling: Attack = { id: 'atk-sl', name: 'Sling', ability: 'dex', proficient: true, damage: '1d4', damageType: 'bludgeoning', weaponCategory: 'simple', weaponType: 'ranged' };
+    expect(weaponMagicBonus({ ...sampleCharacter(), attacks: [sling], inventory: [item('Sling Bullet +1', { equipped: true })] }, sling)).toBeNull();
   });
 });
 
