@@ -57,6 +57,9 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus(c, dagger(c))).toMatchObject({ item: { name: '+1 Dagger' }, attack: 1, damage: 1 });
     expect(attackBonus(c, dagger(c))).toBe(5);
     expect(attackDamageExpression(c, dagger(c))).toBe('1d4+3');
+    // The SRD entry's own form too: a "+1 Weapon (Dagger)" is a +1 Dagger.
+    const srdForm = mira(item('+1 Weapon (Dagger)', { equipped: true }));
+    expect(weaponMagicBonus(srdForm, dagger(srdForm))?.attack).toBe(1);
     expect(weaponMagicBonus(c, fireBolt(c))).toBeNull();
     expect(attackBonus(c, fireBolt(c))).toBe(attackBonus(mira(), fireBolt(mira())));
     // Not even an item named like the spell (a DM's homebrew "+1 Fire Bolt" focus): a spell attack is no weapon's.
@@ -84,6 +87,11 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus(putAway, dagger(putAway))).toBeNull();
     const attuned = mira(item('+1 Dagger', { attuned: true }));
     expect(weaponMagicBonus(attuned, dagger(attuned))?.attack).toBe(1);
+    // Attuned whatever else the item records: Gear not flagged magic, or a weapon that requires no attunement.
+    const plain = mira(item('+1 Dagger', { attuned: true, magic: false, category: 'gear' }));
+    expect(weaponMagicBonus(plain, dagger(plain))?.attack).toBe(1);
+    const unbound = mira(item('+1 Dagger', { attuned: true, requiresAttunement: false }));
+    expect(weaponMagicBonus(unbound, dagger(unbound))?.attack).toBe(1);
   });
 
   it('needs the attunement a weapon requires (srd:rule:magic-items-attunement: "you gain only its nonmagical benefits")', () => {
@@ -132,7 +140,7 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
   it('matches the weapon by its words only: a plural such as "+1 Daggers", never a looser match', () => {
     const daggers = mira(item('+1 Daggers', { equipped: true }));
     expect(weaponMagicBonus(daggers, dagger(daggers))?.attack).toBe(1);
-    // The plural of a weapon whose name ends in "e" too: a pair of "+1 Sickles" is for the Sickle attack.
+    // The plural of a Mace, Sickle, Glaive, Lance or Pike too: a pair of "+1 Sickles" is for the Sickle attack.
     const sickle: Attack = { id: 'atk-sk', name: 'Sickle', ability: 'str', proficient: true, damage: '1d4', damageType: 'slashing', weaponCategory: 'simple', weaponType: 'melee' };
     expect(weaponMagicBonus({ ...sampleCharacter(), attacks: [sickle], inventory: [item('+1 Sickles', { quantity: 2, equipped: true })] }, sickle)?.attack).toBe(1);
     const ranged = { ...sampleCharacter(), attacks: [crossbow], inventory: [item('+1 Crossbow', { equipped: true })] };
@@ -204,6 +212,7 @@ describe('attackForWeaponName', () => {
     const c = mira();
     expect(attackForWeaponName(c, '+1 Dagger')?.name).toBe('Dagger');
     expect(attackForWeaponName(c, 'Dagger, +2')?.name).toBe('Dagger');
+    expect(attackForWeaponName(c, '+1 Weapon (Dagger)')?.name).toBe('Dagger');
     expect(attackForWeaponName(c, '+1 Longsword')).toBeUndefined();
     expect(attackForWeaponName(c, 'Dagger')).toBeUndefined();
     // By the same words the +N counts by: a "+1 Crossbow" isn't for a Light Crossbow attack.
