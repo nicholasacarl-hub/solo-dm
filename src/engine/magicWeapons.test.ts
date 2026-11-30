@@ -27,6 +27,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('Longsword (+1)')).toEqual({ bonus: 1, kind: 'Longsword' });
     // The SRD entry's own form, and a note about the item.
     expect(nameWeaponBonus('+1 Weapon (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
+    expect(nameWeaponBonus('+1 Weapon (Light Crossbow)')).toEqual({ bonus: 1, kind: 'Light Crossbow' });
     expect(nameWeaponBonus('Weapon, +1 (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
@@ -40,7 +41,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
-    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
+    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
       expect(nameWeaponBonus(name), name).toBeNull();
     }
   });
