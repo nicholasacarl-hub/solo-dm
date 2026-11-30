@@ -4982,6 +4982,8 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     // The name with its +N in parentheses alone names the attack too.
     const parens = await h.run('request_player_roll', { roll_type: 'attack', attack_name: 'Dagger (+1)', dc: 12, reason: 'The dagger flashes' });
     expect(parens.content).toContain('"Dagger (+1)" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
+    const parensDamage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Dagger (+1)', reason: 'The dagger bites' });
+    expect(parensDamage.content).toContain('"Dagger (+1)" names the hero\'s Dagger attack: call again with attack_name "Dagger"');
     // Added as the prompt has the DM add it, without `magic` or a category (both optional): its name's +1 counts.
     const added = await h.run('update_character', {
       inventory_add: [{ name: '+1 Dagger', quantity: 1 }],

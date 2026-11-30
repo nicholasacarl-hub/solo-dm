@@ -34,6 +34,9 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     // A comma right before it, and a note before it rather than after.
     expect(nameWeaponBonus('Longsword,+1')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Quarterstaff (arcane focus) +1')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
+    // Its +N alone in its own parentheses, after a note or before one: the parentheses go with it.
+    expect(nameWeaponBonus('Quarterstaff (arcane focus) (+1)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
+    expect(nameWeaponBonus('Quarterstaff (+1) (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
@@ -192,5 +195,8 @@ describe('attackForWeaponName', () => {
     const archer = { ...c, attacks: [...c.attacks, crossbow] };
     expect(attackForWeaponName(archer, '+1 Crossbow')).toBeUndefined();
     expect(attackForWeaponName(archer, '+1 Light Crossbow')?.name).toBe('Light Crossbow');
+    // And plural- and case-insensitive, as the +N counts: a pair of "+1 Daggers" is for the Dagger attack.
+    expect(attackForWeaponName(c, '+1 Daggers')?.name).toBe('Dagger');
+    expect(attackForWeaponName(c, '+1 dagger')?.name).toBe('Dagger');
   });
 });
