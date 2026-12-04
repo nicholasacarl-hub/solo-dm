@@ -29,6 +29,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('+1 Weapon (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Weapon (Light Crossbow)')).toEqual({ bonus: 1, kind: 'Light Crossbow' });
     expect(nameWeaponBonus('Weapon, +1 (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
+    expect(nameWeaponBonus('Weapon (Longsword), +1')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('+1 Hand Crossbow (off-hand, 1 of 2)')).toEqual({ bonus: 1, kind: 'Hand Crossbow' });
     for (const note of ['Mira’s', 'no. 2', 'Misty Step 1/day', 'silvered; engraved', 'Frostbite: cold']) {
@@ -145,6 +146,8 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
     expect(weaponMagicBonus({ ...sampleCharacter(), attacks: [sickle], inventory: [item('+1 Sickles', { quantity: 2, equipped: true })] }, sickle)?.attack).toBe(1);
     const ranged = { ...sampleCharacter(), attacks: [crossbow], inventory: [item('+1 Crossbow', { equipped: true })] };
     expect(weaponMagicBonus(ranged, crossbow)).toBeNull();
+    // weaponBonusState finds the attack the same way: "+1 Daggers" is for the Dagger attack, "+1 Crossbow" for none.
+    expect(['+1 Daggers', '+1 Crossbow'].map((n) => weaponBonusState({ ...mira(item(n)), attacks: [...mira().attacks, crossbow] }, item(n))?.state ?? null)).toEqual(['not-wielded', null]);
     const light = { ...ranged, inventory: [item('Light Crossbow +1', { equipped: true })] };
     expect(weaponMagicBonus(light, crossbow)?.attack).toBe(1);
     // More words don't match either: a Sling Bullet +1 is magic ammunition (srd:magic-item:ammunition-1-2-or-3).
