@@ -45,7 +45,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
   });
 
   it('gives nothing for a name whose bonus it can\'t tell (srd:magic-item:weapon-1-2-or-3: "The bonus is determined by the weapon\'s rarity")', () => {
-    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', 'Mace (Constructs: +3)', 'Mace (vs. Constructs; +3)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
+    for (const name of ['Weapon, +1, +2, or +3', 'Ammunition, +1, +2, or +3', '+1 Longsword (+3 vs. Constructs)', 'Dagger (+1 vs. Undead)', 'Mace (vs. Constructs +3)', 'Mace (vs. Constructs, +3)', 'Dagger (+1, vs. Undead)', 'Mace (Constructs: +3)', 'Mace (vs. Constructs; +3)', 'Dagger (silvered, +1 vs. Undead)', '+4 Longsword', 'Longsword+1', 'Longsword', '+1', 'Dagger of Venom']) {
       expect(nameWeaponBonus(name), name).toBeNull();
     }
   });

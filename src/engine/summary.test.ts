@@ -648,6 +648,9 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     expect(spare).toContain('+1 Dagger (magic, +1 to attack and damage rolls; the Dagger attack counts +2 Dagger instead)');
     const book = characterSheetText(mira({ inventory: [weapon('+2 Dagger', { bonuses: { attack: 2, damage: 1 } })] }));
     expect(book).toContain('+2 Dagger (magic, +2 to attack rolls, +1 to damage rolls, counted on the Dagger attack while equipped)');
+    // Attuned and put away is not wielded (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held").
+    const away = characterSheetText(mira({ inventory: [weapon('+1 Dagger', { equipped: false, attuned: true })] }));
+    expect(away).toContain('+1 Dagger (attuned, +1 to attack and damage rolls, counted on the Dagger attack while equipped)');
     // srd:rule:magic-items-attunement: without the attunement it requires, "you gain only its nonmagical benefits".
     for (const inventory of [[weapon('+2 Dagger', { equipped: true, requiresAttunement: true })], [weapon('+1 Dagger', { equipped: true, requiresAttunement: true }), weapon('+2 Dagger', { equipped: true })]]) {
       const unattuned = characterSheetText(mira({ inventory }));
