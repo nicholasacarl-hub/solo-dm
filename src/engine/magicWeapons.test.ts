@@ -32,7 +32,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('Weapon (Longsword), +1')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('+1 Hand Crossbow (off-hand, 1 of 2)')).toEqual({ bonus: 1, kind: 'Hand Crossbow' });
-    for (const note of ['Mira’s', 'no. 2', 'Misty Step 1/day', 'silvered; engraved', 'Frostbite: cold']) {
+    for (const note of ['Mira’s', 'no. 2', 'Misty Step 1/day', 'silvered, engraved', 'silvered; engraved', 'Frostbite: cold']) {
       expect(nameWeaponBonus(`+1 Dagger (${note})`), note).toEqual({ bonus: 1, kind: 'Dagger' });
     }
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
@@ -198,6 +198,10 @@ describe('weaponBonusState: where an item\'s +N stands, for its tag and line', (
   it("a book's numbers with no sheet attack of their weapon are the DM's; a name's +N no attack is for is no weapon's", () => {
     const ember = item('Ember Blade', { bonuses: { attack: 1, damage: 1 } });
     expect(weaponBonusState(mira(ember), ember)).toEqual({ state: 'no-attack', bonus: { attack: 1, damage: 1 } });
+    // A name with more words than an attack's is not for it: a book "Dagger of Venom" or "Moonlit Dagger" is the DM's.
+    for (const book of ['Dagger of Venom', 'Moonlit Dagger'].map((n) => item(n, { bonuses: { attack: 1, damage: 1 } }))) {
+      expect(weaponBonusState(mira(book), book), book.name).toEqual({ state: 'no-attack', bonus: { attack: 1, damage: 1 } });
+    }
     // srd:rule:magic-item-categories names "+1 Leather Armor, +1 Shield": their +1 goes to the AC.
     for (const name of ['+1 Shield', '+1 Chain Mail', 'Wand of the War Mage, +1', 'Ring of Protection +1', '+1 Greataxe']) {
       const thing = item(name, { equipped: true });
