@@ -11,6 +11,7 @@ import {
   exhaustionPenalty,
   parseDice,
   proficiencyBonus,
+  weaponMagicBonus,
   type DiceTerm,
 } from '@/engine';
 import { SKILL_ABILITY, type Ability, type Character, type D20TestResult, type PlayerRollRequest } from '@/types';
@@ -37,12 +38,16 @@ export function effectiveDc(req: PlayerRollRequest): number | undefined {
   return req.dc ?? (req.rollType === 'death-save' ? 10 : undefined);
 }
 
+/**
+ * The sheet attack a request names, by its own name (the roll tool rewrites a sheet attack's name to it). Any other
+ * name gets none of a sheet attack's parts: a weapon off the sheet ("Club" is not the Greatclub attack, nor its magic
+ * weapon's +N), a known spell's attack, or an unarmed strike by another name ("Kick", which the engine prices with the
+ * sheet's Unarmed Strike when it has one).
+ */
 function findAttack(c: Character, name: string | undefined) {
   if (!name) return undefined;
   const key = name.trim().toLowerCase();
-  return (
-    c.attacks.find((a) => a.name.toLowerCase() === key) ?? c.attacks.find((a) => a.name.toLowerCase().includes(key))
-  );
+  return c.attacks.find((a) => a.name.toLowerCase() === key);
 }
 
 /** The dice to roll for a non-d20 request (the request's expression, else derived from the sheet). */
@@ -145,6 +150,8 @@ function sheetParts(c: Character, req: PlayerRollRequest): ModifierPart[] {
       if (!attack) break;
       parts.push({ label: attack.name, value: attackAbilityModifier(c, attack), always: true });
       parts.push({ label: 'Proficiency', value: attack.proficient ? pb : 0 });
+      // The +N of the magic weapon the attack counts (the engine counts it in the modifier).
+      parts.push({ label: 'Magic weapon', value: weaponMagicBonus(c, attack)?.attack ?? 0 });
       parts.push({ label: 'Bonus', value: attack.attackBonusExtra ?? 0 });
       break;
     }

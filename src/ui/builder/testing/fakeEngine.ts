@@ -44,6 +44,7 @@ import {
 import { conditionKey, matchStandardCondition } from '@/engine/conditions';
 import { spellReviewReminder } from '@/engine/progression';
 import { AC_SPELLS, acSpellNamed, acSpells, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
+import { weaponBonusState, weaponMagicBonus } from '@/engine/magicWeapons';
 import { classSpellLevelCap } from '@/engine/spellcasting';
 import { conditionsNaming } from '@/engine/spellEffects';
 
@@ -269,6 +270,11 @@ export const fakeEngine = {
   // The stored AC stays as it is here; sheetChanges.test.ts checks equip, attune and remove against the real engine.
   syncArmorClass: (_before: Character, after: Character) => ({ character: after, events: [] as GameEvent[] }),
   saveSourcesChangeText: () => null,
+  weaponBonusChangeText: () => null,
+  // A magic weapon's +N runs the real (pure) rule for the inventory's line and the Combat tab's labels; the fake's
+  // attack numbers leave it out.
+  weaponMagicBonus,
+  weaponBonusState,
   rollRequestModifier: (c: Character, req: { rollType: string; skill?: Skill; ability?: Ability; attackName?: string }) => {
     const penalty = -2 * c.exhaustion;
     if (req.rollType === 'skill' && req.skill) return { modifier: skillMod(c, req.skill) + penalty, label: `${req.skill} check` };

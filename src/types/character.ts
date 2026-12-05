@@ -353,7 +353,7 @@ export interface Attack {
   /** Damage dice plus any flat bonus beyond the ability modifier, e.g. "1d8" or "2d6+1". */
   damage: string;
   damageType: string;
-  /** Additional attack-roll bonus (e.g. +1 weapon). */
+  /** Another attack-roll bonus the sheet records (a magic weapon's +N comes from the inventory: weaponMagicBonus). */
   attackBonusExtra?: number;
   /** When false the ability modifier is NOT added to damage (e.g. off-hand attacks). Default true. */
   addAbilityToDamage?: boolean;

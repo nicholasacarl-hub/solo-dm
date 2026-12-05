@@ -15,14 +15,14 @@ import { APIConnectionError } from '@anthropic-ai/sdk';
 import { isToldAndAnswered } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import { heroMoveBlock, pendingPlayerStop } from '@/state/heroMove';
-import { sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
 import type { BattleMap, CombatState, DmLogEntry, PlayerLogEntry, TranscriptMessage, TurnMove } from '@/types';
 import { MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES } from './agent';
 import { resetDmDeps } from './deps';
-import { DM_INSTRUCTIONS } from './prompts';
+import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE } from './prompts';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { canRegenerate } from './index';
-import { LATE_MOVES_NOTE, parseNotices, WRAP_UP_REQUEST } from './session';
+import { DmSessionController, isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, openingRequest, parseNotices, WRAP_UP_REQUEST } from './session';
 import { systemNotes } from './transcript';
 import { fakeDice } from './testing/fakeEngine';
 import { autoRespond } from './testing/fakeStore';
@@ -575,6 +575,142 @@ describe('setting changes reach the DM mid-session as one-line notes', () => {
   });
 });
 
+
+describe("the one-time magic weapons note, for a session whose frozen prompt predates the app counting their +N", () => {
+  // srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon."
+  // A session started before the app counted it has a Bonuses rule that leaves the +N to the DM, and attack lines
+  // without it.
+  const magicNotes = (h: ReturnType<typeof setupHarness>) =>
+    h.s().transcript.filter((m) => m.param.role === 'system').flatMap(notesOf).filter(isMagicWeaponsNote);
+  // As the DM's inventory_add leaves it, with no magic flag or category: its name's +1 is what counts.
+  const armed = () => {
+    const c = sampleCharacter();
+    return { ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, equipped: true }] };
+  };
+  const requestNotes = (m: BetaMessageParam[]) =>
+    m.filter((x) => x.role === 'system').flatMap((x) => (typeof x.content === 'string' ? [x.content] : (x.content ?? []).map((b) => (b.type === 'text' ? b.text : '')))).flatMap(parseNotices).filter(isMagicWeaponsNote);
+  const equipDagger = (h: ReturnType<typeof setupHarness>) =>
+    h.s().updateCharacter((c) => ({ ...c, inventory: [...c.inventory, { id: 'plus-dagger', name: '+1 Dagger', quantity: 1, category: 'weapon' as const, magic: true, equipped: true }] }));
+
+  it('tells a session in progress once, with the attack lines as they are now, keeping the transcript append-only', async () => {
+    const h = setupHarness({ withSession: true, character: armed(), steps: [end('The blade gleams.'), end('Onward.'), end('Again.')] });
+    await h.controller.sendPlayerMessage('I draw the dagger.');
+    await h.controller.sendPlayerMessage('I strike.');
+    // Once for the session, not once for the turn after it: the third turn still finds it two turns back.
+    await h.controller.sendPlayerMessage('I strike again.');
+    const notes = magicNotes(h);
+    expect(notes).toHaveLength(1);
+    expect(h.client.requests.map((r) => requestNotes(r.messages).length)).toEqual([1, 1, 1]);
+    expect(notes[0]).toContain(`${MAGIC_WEAPONS_NOTE} the app now adds a magic weapon's +N to the attack and damage rolls`);
+    expect(notes[0]).toContain('Now: Dagger (each includes +1 from +1 Dagger).');
+    expect(notes[0]).toContain("Don't fold that +N into the dc");
+    expectAppendOnly(h.client.requests);
+  });
+
+  it('tells nothing to a session started with the rule in its prompt, or when no sheet attack counts a +N', async () => {
+    const fresh = setupHarness({ character: armed(), steps: [end('The docks.'), end('Onward.')] });
+    await fresh.controller.beginOrResume();
+    expect(fresh.s().activeSession?.systemPrompt).toContain(MAGIC_WEAPON_RULE);
+    await fresh.controller.sendPlayerMessage('I strike.');
+    expect(magicNotes(fresh)).toEqual([]);
+    const unarmed = setupHarness({ withSession: true, steps: [end('Fine.')] });
+    await unarmed.controller.sendPlayerMessage('Hello.');
+    expect(magicNotes(unarmed)).toEqual([]);
+  });
+
+  it('gives it again with the turn that replaces a set-aside one, once', async () => {
+    const h = setupHarness({
+      withSession: true,
+      character: armed(),
+      steps: [makeMessage([], 'refusal', { stopDetails: refusal }), end('A better idea.')],
+    });
+    await h.controller.sendPlayerMessage('Something refused.');
+    await h.controller.sendPlayerMessage('Something else.');
+    expect(magicNotes(h)).toHaveLength(1);
+    expect(h.s().pendingDmNotices).toEqual([]);
+  });
+
+  it('gives it with a Retry after a reload, of a turn that went without it, and only once', async () => {
+    const h = setupHarness({ withSession: true, steps: [{ error: new APIConnectionError({ message: 'offline' }) }, end('The blade gleams.'), end('Onward.')] });
+    // Sent while nothing counted; the request fails, then the player equips the +1 Dagger on the sheet.
+    await h.controller.sendPlayerMessage('I draw the dagger.');
+    expect(h.s().dm.phase).toBe('error');
+    await equipDagger(h);
+    // After a reload: no failure in memory, so Retry answers the transcript as it stands.
+    await new DmSessionController().retry();
+    expect(requestNotes(h.client.requests[1].messages)).toHaveLength(1);
+    expect(requestNotes(h.client.requests[1].messages)[0]).toContain('Now: Dagger (each includes +1 from +1 Dagger).');
+    await h.controller.sendPlayerMessage('I strike.');
+    expect(requestNotes(h.client.requests[2].messages)).toHaveLength(1);
+    expectAppendOnly(h.client.requests.slice(1));
+  });
+
+  it('gives it with a Retry of a request that failed mid-turn, after the DM called a tool', async () => {
+    const h = setupHarness({ withSession: true, steps: [makeMessage([toolUseBlock('toolu_sheet', 'get_character_sheet', {})], 'tool_use'), { error: new APIConnectionError({ message: 'offline' }) }, end('You strike.')] });
+    await h.controller.sendPlayerMessage('I draw the dagger.');
+    expect(h.s().dm.phase).toBe('error');
+    // The +1 Dagger counts from now on; the Retry, with the failure still in memory, answers the tool's result.
+    await equipDagger(h);
+    await h.controller.retry();
+    const messages = h.client.requests[2].messages;
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'system']);
+    expect(requestNotes(messages)).toHaveLength(1);
+  });
+
+  it("gives it with the Retry of a turn that carried notices, folded into them", async () => {
+    const h = setupHarness({ withSession: true, steps: [{ error: new APIConnectionError({ message: 'offline' }) }, end('You strike.')] });
+    h.s().queueDmNotice('The player renamed the hero’s sword.');
+    await h.controller.sendPlayerMessage('I attack the bandit.');
+    await equipDagger(h);
+    await new DmSessionController().retry();
+    const messages = h.client.requests[1].messages;
+    // One system message after the turn (appendSystemNote's fold): the turn's notices, then the note.
+    expect(messages.map((m) => m.role)).toEqual(['user', 'system']);
+    const blocks = typeof messages[1].content === 'string' ? [messages[1].content] : (messages[1].content ?? []).map((b) => (b.type === 'text' ? b.text : ''));
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toContain('The player renamed the hero’s sword.');
+    expect(isMagicWeaponsNote(blocks[1])).toBe(true);
+  });
+
+  it('gives it after the results of tool calls left unanswered, never between a call and its result', async () => {
+    const h = setupHarness({ withSession: true, steps: [end('Where were we?')] });
+    await h.s().appendTranscript([
+      { role: 'user', content: [{ type: 'text', text: '<game_state>\n</game_state>' }, { type: 'text', text: 'I draw the dagger.' }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_dangling', name: 'get_character_sheet', input: {} }] },
+    ]);
+    await equipDagger(h);
+    // After a reload: the Retry answers the hanging call first, then the note follows its result.
+    await new DmSessionController().retry();
+    const messages = h.client.requests[0].messages;
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'system']);
+    expect(toolResults(messages[2])).toMatchObject([{ tool_use_id: 'toolu_dangling' }]);
+    expect(requestNotes(messages)).toHaveLength(1);
+  });
+
+  it('gives it with a Regenerate, and with a resumed opening an older app sent', async () => {
+    const h = setupHarness({ withSession: true, steps: [end('First draft.'), end('Second draft.')] });
+    await h.controller.sendPlayerMessage('I look around.');
+    await equipDagger(h);
+    await h.controller.regenerate();
+    expect(requestNotes(h.client.requests[0].messages)).toEqual([]);
+    expect(requestNotes(h.client.requests[1].messages)).toHaveLength(1);
+
+    const opening = setupHarness({ withSession: true, character: armed(), steps: [end('The fog parts.')] });
+    await opening.s().appendTranscript([{ role: 'user', content: [{ type: 'text', text: '<game_state>…</game_state>' }, { type: 'text', text: openingRequest(1) }] }]);
+    await opening.controller.beginOrResume();
+    expect(requestNotes(opening.client.requests[0].messages)).toHaveLength(1);
+  });
+
+  it('is given only when the prompt lacks the rule, an attack counts a +N, and no earlier note gave it', () => {
+    const lines = ['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)'];
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], lines)).toContain(`Now: ${lines[0]}.`);
+    const two = [...lines, 'Shortsword +5 to hit, 1d6+3 piercing (each includes +1 from +1 Shortsword)'];
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], two)).toContain(`Now: ${two.join('; ')}.`);
+    expect(magicWeaponsNote(`Bonuses: ${MAGIC_WEAPON_RULE} while it is equipped`, [], lines)).toBeNull();
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [], [])).toBeNull();
+    expect(magicWeaponsNote('FROZEN SYSTEM PROMPT', [`${MAGIC_WEAPONS_NOTE} earlier`], lines)).toBeNull();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // The battle map: what the DM was told of the player's moves (D48), the bubble's note (D51), the request cap (D52)

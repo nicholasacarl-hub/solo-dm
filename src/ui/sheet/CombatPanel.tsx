@@ -3,12 +3,18 @@
  */
 import { useId, useState } from 'react';
 import { Dices, Plus } from 'lucide-react';
-import { attackBonus, attackDamageExpression, conditionName, formatModifier, rollRequestModifier } from '@/engine';
+import { attackBonus, attackDamageExpression, conditionName, formatModifier, rollRequestModifier, weaponMagicBonus } from '@/engine';
 import { CONDITION_IDS, type Attack, type Character } from '@/types';
 import { Badge, Button, EmptyState, Select } from '@/ui/components/ui';
 import { addConditionChange, removeConditionChange } from './sheetChanges';
 import { SheetSection } from './SheetParts';
 import type { SheetChange, SheetRoll } from './useSheetActions';
+
+/** " (with +1 Longsword)": the magic weapon whose +N this roll counts, so the log and the DM's notice name it. */
+function withMagicWeapon(c: Character, attack: Attack, roll: 'attack' | 'damage'): string {
+  const magic = weaponMagicBonus(c, attack);
+  return magic?.[roll] ? ` (with ${magic.item.name})` : '';
+}
 
 function attackRoll(c: Character, attack: Attack): SheetRoll {
   const { modifier, label } = rollRequestModifier(c, {
@@ -18,11 +24,11 @@ function attackRoll(c: Character, attack: Attack): SheetRoll {
     advantage: 'normal',
     reason: 'Unprompted roll',
   });
-  return { kind: 'd20', modifier, label };
+  return { kind: 'd20', modifier, label: `${label}${withMagicWeapon(c, attack, 'attack')}` };
 }
 
 function damageRoll(c: Character, attack: Attack): SheetRoll {
-  return { kind: 'dice', expression: attackDamageExpression(c, attack), label: `${attack.name} damage` };
+  return { kind: 'dice', expression: attackDamageExpression(c, attack), label: `${attack.name} damage${withMagicWeapon(c, attack, 'damage')}` };
 }
 
 function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll?: (roll: SheetRoll) => void }) {

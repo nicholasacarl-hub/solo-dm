@@ -10,7 +10,7 @@
  */
 import type { BetaMessageParam, BetaTextBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import type { DmStatus } from '@/state/gameStore';
-import { stampMapTold } from '@/engine';
+import { magicWeaponAttackLines, stampMapTold } from '@/engine';
 import { freezeAnswered, isSeqAnswered, SEEN_SEQ } from '@/lib/answered';
 import type { Campaign, Session, TranscriptMessage, UsageTotals } from '@/types';
 import { AgentFailure, answerUnfinishedToolCalls, MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES, runAgentLoop, type LoopResult } from './agent';
@@ -20,7 +20,7 @@ import { mapNote, mapStateLines, newSinceText } from './mapText';
 import { createMockClient } from './mock';
 import { battleMapsMode, illustrationMode, isModeNotice, modeNotices, modesTold, transformationsMode, type TableModes } from './modes';
 import { parseWrapUp, playerTextForModel } from './narration';
-import { buildSystemPrompt } from './prompts';
+import { buildSystemPrompt, MAGIC_WEAPON_RULE } from './prompts';
 import { buildGameState } from './state';
 import { READ_ONLY_TOOLS } from './tools/definitions';
 import {
@@ -87,6 +87,23 @@ export function parseNotices(text: string): string[] {
     .filter((line) => line.startsWith('- '))
     .map((line) => line.slice(2).trim())
     .filter(Boolean);
+}
+
+/** Opens the one-time note for a session whose frozen prompt predates the app counting a magic weapon's +N. */
+export const MAGIC_WEAPONS_NOTE = 'App update, magic weapons:';
+
+export function isMagicWeaponsNote(text: string): boolean {
+  return text.startsWith(MAGIC_WEAPONS_NOTE);
+}
+
+/**
+ * The one-time note for a session started before the app counted a magic weapon's +N: its frozen prompt lacks
+ * MAGIC_WEAPON_RULE, so its Bonuses rule leaves that +N to the DM and its sheet's attack lines leave it out. Given once
+ * a sheet attack counts one (`lines`: magicWeaponAttackLines) and no earlier note of this session (`notes`) gave it.
+ */
+export function magicWeaponsNote(systemPrompt: string, notes: readonly string[], lines: readonly string[]): string | null {
+  if (!lines.length || systemPrompt.includes(MAGIC_WEAPON_RULE) || notes.some(isMagicWeaponsNote)) return null;
+  return `${MAGIC_WEAPONS_NOTE} the app now adds a magic weapon's +N to the attack and damage rolls of the hero's sheet attack of the same weapon while it is equipped or attuned, so the attack lines of the sheet in your instructions leave it out. Now: ${lines.join('; ')}. Don't fold that +N into the dc or add it to a damage expression built on these numbers; the roll result names it, with the total without it for an attack made with another weapon of its kind.`;
 }
 
 /** Opens the app note that brings the DM up to date with map moves made after the message it answers (D6). */
@@ -422,6 +439,27 @@ export class DmSessionController {
     }
   }
 
+  /**
+   * Before the DM answers the transcript as it stands (Retry, a resumed opening, Regenerate): the one-time magic
+   * weapons note, when the turn it answers went without it (sent before the update, or before a +N counted). It goes
+   * before the late-moves note, whose seq stamps the moves, so that note is written last (a fold would keep its seq
+   * anyway: the store numbers the folded message from the trim).
+   */
+  private async reportMagicWeapons(): Promise<void> {
+    if (!owesReply(this.d.store().transcript)) return;
+    for (const note of this.magicWeaponsNotes()) await this.appendSystemNote(note);
+  }
+
+  /** The one-time magic weapons note, for a session whose frozen prompt predates the app counting their +N. */
+  private magicWeaponsNotes(): string[] {
+    const store = this.d.store();
+    const session = store.activeSession;
+    if (!session || !store.character) return [];
+    const notes = systemNotes(store.transcript).flatMap(parseNotices);
+    const note = magicWeaponsNote(session.systemPrompt, notes, magicWeaponAttackLines(store.character));
+    return note ? [note] : [];
+  }
+
   /** Notes for the modes that changed since the DM was last told (by the frozen prompt or a note). */
   private modeChangeNotices(campaign: Campaign): string[] {
     const store = this.d.store();
@@ -461,8 +499,8 @@ export class DmSessionController {
     if (carried.length > 0) content.push({ type: 'text', text: unansweredBlock(carried) });
     content.push({ type: 'text', text });
     const messages: BetaMessageParam[] = [{ role: 'user', content }];
-    const pending = withNotices ? store.takeDmNotices().filter((n) => !isModeNotice(n)) : [];
-    const notices = [...pending, ...(opts.extraNotices ?? []), ...this.modeChangeNotices(campaign)];
+    const pending = withNotices ? store.takeDmNotices().filter((n) => !isModeNotice(n) && !isMagicWeaponsNote(n)) : [];
+    const notices = [...pending, ...(opts.extraNotices ?? []), ...this.modeChangeNotices(campaign), ...this.magicWeaponsNotes()];
     if (notices.length > 0) messages.push({ role: 'system', content: formatNotices(notices, { sessionStart: opts.sessionStart }) });
     const appended = await store.appendTranscript(messages);
     if (appended[0]) await this.stampMapMoves(appended[0].seq);
@@ -574,6 +612,7 @@ export class DmSessionController {
     }
     // Tool calls left hanging get their results first: a note can't sit between a call and its result.
     await answerUnfinishedToolCalls(this.d);
+    await this.reportMagicWeapons();
     await this.reportLateMapMoves();
     await this.loop(signal);
   }
@@ -638,6 +677,7 @@ export class DmSessionController {
       async (signal) => {
         await this.d.store().truncateTranscriptAfter(keepSeq);
         await this.removeLogAfterLast(anchorKind, session.id);
+        await this.reportMagicWeapons();
         await this.reportLateMapMoves();
         await this.loop(signal);
       },

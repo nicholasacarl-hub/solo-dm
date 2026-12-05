@@ -18,4 +18,5 @@ export * from './areas';
 export * from './battleMap';
 export * from './mapNormalize';
 export * from './spellEffects';
+export * from './magicWeapons';
 export { withoutNote } from './util';

@@ -36,6 +36,7 @@ import {
   parseDice,
   type DiceTerm,
 } from './dice';
+import { weaponMagicBonus } from './magicWeapons';
 import { clamp, gameEvent, listJoin, matchByName, namesSpell, toInt, warning, withoutNote } from './util';
 
 const MINUS = '\u2212';
@@ -342,9 +343,10 @@ export function isMonkWeapon(attack: Pick<Attack, 'name' | 'ability' | 'properti
   return attack.weaponCategory === 'simple' || (attack.properties ?? []).some((p) => /^light\b/i.test(p.trim()));
 }
 
-/** Attack roll bonus: ability mod + PB (if proficient) + attackBonusExtra. */
+/** Attack roll bonus: ability mod + PB (if proficient) + attackBonusExtra + a wielded magic weapon's +N. */
 export function attackBonus(c: Character, attack: Attack): number {
-  return attackAbilityModifier(c, attack) + (attack.proficient ? pb(c) : 0) + toInt(attack.attackBonusExtra);
+  const magic = weaponMagicBonus(c, attack)?.attack ?? 0;
+  return attackAbilityModifier(c, attack) + (attack.proficient ? pb(c) : 0) + toInt(attack.attackBonusExtra) + magic;
 }
 
 const DAMAGE_PREFIX_RE =
@@ -448,10 +450,11 @@ function scaledDamage(c: Character, attack: Attack, dice: DiceGroup[], flat: num
 }
 
 /**
- * Damage expression including the ability modifier (unless addAbilityToDamage === false),
- * e.g. "1d8+3". Cantrip and Martial Arts dice grow with level (see attackScaling): a level-5 Fire Bolt
- * is "2d10". With critical=true the dice are doubled ("2d8+3"). Flat terms are merged into one.
- * An unreadable damage string is returned unchanged (rolling it then reports the problem).
+ * Damage expression including the ability modifier (unless addAbilityToDamage === false) and a wielded magic
+ * weapon's +N (weaponMagicBonus), e.g. "1d8+3". Cantrip and Martial Arts dice grow with level (see attackScaling): a
+ * level-5 Fire Bolt is "2d10". With critical=true the dice are doubled ("2d8+3"), never the flat part ("Roll the
+ * attack's damage dice twice, add them together, and add any relevant modifiers as normal", SRD 5.2.1). Flat terms are
+ * merged into one. An unreadable damage string is returned unchanged (rolling it then reports the problem).
  */
 export function attackDamageExpression(c: Character, attack: Attack, critical = false): string {
   const terms = parseDamage(attack.damage ?? '');
@@ -464,8 +467,9 @@ export function attackDamageExpression(c: Character, attack: Attack, critical = 
     terms.reduce((sum, t) => (t.kind === 'flat' ? sum + t.sign * t.value : sum), 0),
   );
   const merged: DiceTerm[] = [...(critical ? criticalDiceTerms(base.dice) : base.dice)];
+  const bonus = base.flat + abilityBonus + (weaponMagicBonus(c, attack)?.damage ?? 0);
   // Damage without dice never goes below 0 (an Unarmed Strike's 1 with STR 6).
-  const flat = merged.length === 0 ? Math.max(0, base.flat + abilityBonus) : base.flat + abilityBonus;
+  const flat = merged.length === 0 ? Math.max(0, bonus) : bonus;
   if (flat !== 0 || merged.length === 0) merged.push({ kind: 'flat', sign: flat < 0 ? -1 : 1, value: Math.abs(flat) });
   return formatDice(merged);
 }

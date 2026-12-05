@@ -317,7 +317,7 @@ function BonusesEditor() {
           </Select>
         </div>
       )}
-      <p className="text-xs text-muted">Attack and damage bonuses are shown on the item; add them to your rolls.</p>
+      <p className="text-xs text-muted">Your hero's sheet shows whether the app counts attack and damage bonuses on an attack or your DM adds them.</p>
     </FieldShell>
   );
 }

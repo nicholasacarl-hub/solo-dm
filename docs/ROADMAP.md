@@ -230,9 +230,7 @@ The first version of structured imports deliberately leaves these out:
   "Structure as…" on the book page).
 - **Editing a book's text** in the app, and re-importing a new copy of a book while keeping review decisions.
 - **Per-campaign book selection** (today every switched-on book applies to every campaign).
-- **Item mechanics**: a magic weapon's +N on attacks (the DM adds it: a book weapon's is tagged "not counted by the
-  app" on the DM's sheet, an SRD "+1 Longsword" carries no numbers to tag), charges, spell attack and save DC bonuses
-  from items, and enforcing attunement limits.
+- **Item mechanics**: charges, spell attack and save DC bonuses from items, and enforcing attunement limits.
 - **Monster detail**: structured actions and legendary actions, and senses on the battle map (the DM reads them from
   the text today).
 - **Older-edition classes' own numbers**: a 2024 book's class plays by the SRD class's rules (its ref records its
@@ -272,6 +270,19 @@ The first version of structured imports deliberately leaves these out:
 - **Older sheets' book weapons and Martial Arts**: a weapon attack made before attacks recorded their weapon's category
   and type is recognized as a Monk weapon by its SRD name only, so a book's own blade on such a sheet gets no Martial
   Arts die and keeps the Dexterity the builder gave it in armor or with a Shield.
+- **Magic weapons the app doesn't count**: a weapon's +N counts only on a sheet attack of the same weapon (its words),
+  from a book's numbers or from its name as the SRD writes it ("+1 Longsword"), while it is equipped or attuned. These
+  stay the DM's: a weapon the sheet has no attack for (only the builder makes attacks, so a found Greataxe is rolled off
+  the sheet), a book's weapon not named after its weapon (Sun Blade, Ember Blade: still tagged "not counted by the app",
+  once attuned if it requires attunement), an SRD magic weapon whose +N is in its text, staffs and rods wielded as
+  weapons, magic ammunition, the Magic Weapon spell, whether a +N holds (Mace of Smiting's +3 against
+  Constructs), and names the rule doesn't read ("Crossbow, Light, +1", "+1 Handaxes"). Nor does the engine know which
+  weapon is in hand: the +N an attack counts goes into every roll of that attack, so the DM sets it aside for one made
+  with another weapon of its kind (the plain Dagger of a pair), from the total without it the result gives. A ruling
+  recorded before the app counted these ("add the +1") still reads as a ruling.
+- **Fixed damage**: the engine adds the ability modifier to a weapon's damage that doesn't use a roll (a Blowgun's 1),
+  where the SRD says "you don't add your ability modifier to a fixed damage amount that doesn't use a roll, such as the
+  damage of a Blowgun".
 - **Magic armor added by name**: an SRD magic armor or shield whose name doesn't name its base item (Mithral Armor,
   Elven Chain, Sentinel Shield, Animated Shield) is linked as a magic item, not armor: it doesn't change the AC (the DM
   sets it) and doesn't stop Martial Arts, Unarmored Defense or Unarmored Movement, and a Heavy one (Armor of

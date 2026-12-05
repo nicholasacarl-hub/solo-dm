@@ -658,6 +658,15 @@ export const sceneCheck: typeof Engine.sceneCheck = (tension) => {
 export const CONDITIONS = {} as typeof Engine.CONDITIONS;
 
 export const saveSourcesChangeText: typeof Engine.saveSourcesChangeText = () => null;
+export const weaponBonusChangeText: typeof Engine.weaponBonusChangeText = () => null;
+/** Stand-in: an equipped "+N <attack name>" item's attack, named (the real engine's rule is in magicWeapons.ts). */
+export const magicWeaponAttackLines: typeof Engine.magicWeaponAttackLines = (c) =>
+  c.attacks.flatMap((a) => {
+    const item = c.inventory.find((i) => i.equipped && new RegExp(`^\\+[1-3] ${a.name}$`, 'i').test(i.name));
+    return item ? [`${a.name} (each includes ${item.name.slice(0, 2)} from ${item.name})`] : [];
+  });
+export const weaponMagicBonus: typeof Engine.weaponMagicBonus = () => null;
+export const attackForWeaponName: typeof Engine.attackForWeaponName = () => undefined;
 export const characterStatusLine: typeof Engine.characterStatusLine = (c) =>
   `${c.name} (${c.classes.map((k) => `${k.name} ${k.level}`).join(' / ')}) · HP ${c.hp.current}/${c.hp.max}${c.hp.temp ? ` (+${c.hp.temp} temp)` : ''} · AC ${c.armorClass}${c.conditions.length ? ` · Conditions: ${c.conditions.map((x) => conditionName(x.id)).join(', ')}` : ''}`;
 export const characterSheetText: typeof Engine.characterSheetText = (c) =>
