@@ -231,7 +231,10 @@ the DM's tool result and notice give the 0 with that breakdown. A physical-dice 
 too: a total's input doesn't ask for a phone's numeric keypad, which may have no minus key. It must be a total the
 dice can roll, checked before the floor: `manualRollResult` refuses one outside `diceRange` of the expression asked
 for, a Critical Hit's with its doubled dice, so 99 for 1d4-3 gets "1d4-3 can total −2 to 1." and the dialog stays
-open, while −2 is taken and counts as 0.
+open, while −2 is taken and counts as 0. A `roll_dice` damage total below 0 without `critical` is the DM's to floor:
+the DM instructions say, on the line about the DM's own rolls, that a damage total below 0 deals 0 (passing 0 to
+`update_character` or `update_combat` only logs the hit: no death saving throw failure, no Concentration check). A
+session started before that line keeps its frozen prompt without it.
 
 Rulings: when the DM makes a call the rules don't settle, it records it with `update_journal`
 (kind `ruling`) so later calls stay consistent; rulings appear in the Journal as house rules.
