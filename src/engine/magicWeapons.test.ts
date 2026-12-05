@@ -38,6 +38,8 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     }
     expect(nameWeaponBonus('Longsword, +1 (Frostbite)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Sling Bullet +1')).toEqual({ bonus: 1, kind: 'Sling Bullet' });
+    // Extra dice in a note ("+2d6") are no +N: Giant Slayer's +1 holds against any foe (srd:magic-item:giant-slayer).
+    expect(nameWeaponBonus('+1 Dagger (+2d6 vs. Giants)')).toEqual({ bonus: 1, kind: 'Dagger' });
     // A comma right before it, and a note before it rather than after.
     expect(nameWeaponBonus('Longsword,+1')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Quarterstaff (arcane focus) +1')).toEqual({ bonus: 1, kind: 'Quarterstaff' });

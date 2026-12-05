@@ -354,6 +354,10 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     expect(within(row('Dagger, +2')).getByText('+2 to attack rolls, +1 to damage rolls — your Dagger attack counts +3 Dagger')).toBeInTheDocument();
     expect(within(row('Dagger (+3)')).getByText('Requires attunement · +3 to attack and damage rolls — your Dagger attack counts +3 Dagger')).toBeInTheDocument();
     expect(within(row('Dagger, +3')).getByText('Requires attunement · +3 to attack rolls, +2 to damage rolls — your Dagger attack counts +3 Dagger')).toBeInTheDocument();
+    // Attuned alone, the +3 Dagger is the weapon the Combat tab's Dagger roll counts, so the roll names it.
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: 'Roll Dagger attack, +7 to hit' }));
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toMatch(/^The player rolled Dagger attack \(with \+3 Dagger\) on their own: \d+ /);
   });
 
   it('lets one be wielded under any name its +N is read from, as Gear or with no category, while a better one counts', async () => {
@@ -364,11 +368,14 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
   });
 
   it('keeps Equip on one with no category wielded by attunement alone, so it can be put away', async () => {
+    const user = userEvent.setup();
     start({ inventory: [...sampleCharacter().inventory, item({ name: '+1 Dagger', magic: true, attuned: true })] });
     render(<Harness />);
-    await userEvent.setup().click(screen.getByRole('tab', { name: /Inventory/ }));
+    await user.click(screen.getByRole('tab', { name: /Inventory/ }));
     expect(within(row('+1 Dagger')).getByText('+1 to attack and damage rolls — counted on your Dagger attack')).toBeInTheDocument();
-    expect(within(row('+1 Dagger')).getByRole('button', { name: 'Equip +1 Dagger' })).toBeInTheDocument();
+    await user.click(within(row('+1 Dagger')).getByRole('button', { name: 'Equip +1 Dagger' }));
+    await user.click(within(row('+1 Dagger')).getByRole('button', { name: 'Unequip +1 Dagger' }));
+    expect(within(row('+1 Dagger')).getByText('+1 to attack and damage rolls — counted on your Dagger attack once equipped')).toBeInTheDocument();
   });
 
   it("says a lesser one put away counts nothing once equipped, and names a weapon only on the roll its +N counts", async () => {
