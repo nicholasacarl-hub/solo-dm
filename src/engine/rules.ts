@@ -450,22 +450,37 @@ function scaledDamage(c: Character, attack: Attack, dice: DiceGroup[], flat: num
 }
 
 /**
- * Damage expression including the ability modifier (unless addAbilityToDamage === false) and a wielded magic
- * weapon's +N (weaponMagicBonus), e.g. "1d8+3". Cantrip and Martial Arts dice grow with level (see attackScaling): a
- * level-5 Fire Bolt is "2d10". With critical=true the dice are doubled ("2d8+3"), never the flat part ("Roll the
- * attack's damage dice twice, add them together, and add any relevant modifiers as normal", SRD 5.2.1). Flat terms are
- * merged into one. An unreadable damage string is returned unchanged (rolling it then reports the problem).
+ * Does an attack's damage add its ability modifier? A damage roll does; a fixed amount that doesn't use a roll (a
+ * Blowgun's 1) doesn't, unless a rule says otherwise: an Unarmed Strike by a name isUnarmedStrikeName reads ("Kick",
+ * "Punch", "Bare Fists": 1 plus the Strength modifier), or an attack that records addAbilityToDamage true. Never with
+ * false (a spell's dice). `rolled`: the damage has a die after level scaling (srd:rule:damage-and-healing-damage-rolls,
+ * srd:rule:unarmed-strike).
+ */
+export function addsAbilityToDamage(attack: Pick<Attack, 'name' | 'addAbilityToDamage'>, rolled: boolean): boolean {
+  // typeof, so a null an older backup holds counts as unset.
+  if (typeof attack.addAbilityToDamage === 'boolean') return attack.addAbilityToDamage;
+  return rolled || isUnarmedStrikeName(attack.name);
+}
+
+/**
+ * Damage expression including the ability modifier when addsAbilityToDamage (not on a fixed amount such as a
+ * Blowgun's 1) and a wielded magic weapon's +N (weaponMagicBonus), e.g. "1d8+3". Cantrip and Martial Arts dice grow
+ * with level (see attackScaling): a level-5 Fire Bolt is "2d10". With critical=true the dice are doubled ("2d8+3"),
+ * never the flat part ("Roll the attack's damage dice twice, add them together, and add any relevant modifiers as
+ * normal", SRD 5.2.1). Flat terms are merged into one. An unreadable damage string is returned unchanged (rolling it
+ * then reports the problem).
  */
 export function attackDamageExpression(c: Character, attack: Attack, critical = false): string {
   const terms = parseDamage(attack.damage ?? '');
   if (!terms) return (attack.damage ?? '').trim();
-  const abilityBonus = attack.addAbilityToDamage === false ? 0 : attackAbilityModifier(c, attack);
   const base = scaledDamage(
     c,
     attack,
     terms.filter((t): t is DiceGroup => t.kind === 'dice'),
     terms.reduce((sum, t) => (t.kind === 'flat' ? sum + t.sign * t.value : sum), 0),
   );
+  // After scaling: a Monk's Martial Arts die makes a fixed 1 a roll, and armor can take that die away again.
+  const abilityBonus = addsAbilityToDamage(attack, base.dice.length > 0) ? attackAbilityModifier(c, attack) : 0;
   const merged: DiceTerm[] = [...(critical ? criticalDiceTerms(base.dice) : base.dice)];
   const bonus = base.flat + abilityBonus + (weaponMagicBonus(c, attack)?.damage ?? 0);
   // Damage without dice never goes below 0 (an Unarmed Strike's 1 with STR 6).

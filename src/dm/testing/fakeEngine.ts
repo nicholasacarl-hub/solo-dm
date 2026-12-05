@@ -20,6 +20,8 @@ import {
   type PlayerRollRequest,
   type RollResult,
 } from '@/types';
+// Whether damage adds the ability modifier runs the real rule (pure): none on a fixed amount, a Blowgun's 1.
+import { addsAbilityToDamage } from '@/engine/rules';
 
 export type Rng = Engine.Rng;
 export type EngineResult = Engine.EngineResult;
@@ -216,6 +218,15 @@ export const manualRollResult: typeof Engine.manualRollResult = (expression, tot
   breakdown: `${total} (physical dice)`,
 });
 
+/** Like the engine's damage rolls: a total below 0 counts as 0, `clampedFrom` keeps it (SRD 5.2.1 "Damage Rolls"). */
+function floorFake(result: RollResult): RollResult {
+  if (result.total >= 0) return result;
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+}
+
+export const rollDamage: typeof Engine.rollDamage = (expression, opts) => floorFake(rollDice(expression, opts));
+export const manualDamageResult: typeof Engine.manualDamageResult = (expression, total) => floorFake(manualRollResult(expression, total));
+
 export const averageRoll: typeof Engine.averageRoll = () => 0;
 
 export const applyAttackRollRules: typeof Engine.applyAttackRollRules = (result, opts) => {
@@ -299,7 +310,7 @@ function attackMod(c: Character, attack: Attack): number {
 }
 
 export const attackDamageExpression: typeof Engine.attackDamageExpression = (c, attack) => {
-  const bonus = attack.addAbilityToDamage === false ? 0 : attackMod(c, attack);
+  const bonus = addsAbilityToDamage(attack, /\d*d\d+/i.test(attack.damage)) ? attackMod(c, attack) : 0;
   return bonus === 0 ? attack.damage : `${attack.damage}${bonus > 0 ? '+' : '-'}${Math.abs(bonus)}`;
 };
 

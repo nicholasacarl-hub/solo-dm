@@ -43,7 +43,7 @@ import {
 } from '@/engine/character';
 import { conditionKey, matchStandardCondition } from '@/engine/conditions';
 import { spellReviewReminder } from '@/engine/progression';
-import { AC_SPELLS, acSpellNamed, acSpells, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
+import { AC_SPELLS, acSpellNamed, acSpells, addsAbilityToDamage, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
 import { weaponBonusState, weaponMagicBonus } from '@/engine/magicWeapons';
 import { classSpellLevelCap } from '@/engine/spellcasting';
 import { conditionsNaming } from '@/engine/spellEffects';
@@ -99,6 +99,16 @@ function rollDice(expression: string, opts: { rng?: Rng; critical?: boolean } = 
   }
   total += modifier;
   return { expression, total, dice, modifier, breakdown: `${expression} = ${total}` };
+}
+
+function manualRollResult(expression: string, total: number): RollResult {
+  return { expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` };
+}
+
+/** Like the engine's damage rolls: a total below 0 counts as 0, `clampedFrom` keeps it (SRD 5.2.1 "Damage Rolls"). */
+function floorFake(result: RollResult): RollResult {
+  if (result.total >= 0) return result;
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
 }
 
 function d20(natural: number, modifier: number, dc?: number): D20TestResult {
@@ -199,9 +209,11 @@ export const fakeEngine = {
   cryptoRng: { next: () => 0.5 },
   seededRng: () => ({ next: () => 0.5 }),
   rollDice,
+  rollDamage: (expression: string, opts: { rng?: Rng; critical?: boolean } = {}) => floorFake(rollDice(expression, opts)),
   rollD20Test: (modifier: number, opts: { dc?: number; rng?: Rng } = {}) => d20(nextDie(20, opts.rng), modifier, opts.dc),
   manualD20Result: (natural: number, modifier: number, opts: { dc?: number } = {}) => d20(natural, modifier, opts.dc),
-  manualRollResult: (expression: string, total: number): RollResult => ({ expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` }),
+  manualRollResult,
+  manualDamageResult: (expression: string, total: number) => floorFake(manualRollResult(expression, total)),
   averageRoll: (expression: string) => {
     const m = /^(\d*)d(\d+)([+-]\d+)?$/.exec(expression.replace(/\s+/g, ''));
     return m ? Math.floor((Number(m[1] || 1) * (Number(m[2]) + 1)) / 2) + Number(m[3] ?? 0) : Number(expression) || 0;
@@ -232,7 +244,8 @@ export const fakeEngine = {
   attackBonus: (c: Character, a: Attack) => attackMod(c, a) + (a.proficient ? pb(level(c)) : 0) + (a.attackBonusExtra ?? 0),
   attackDamageExpression: (c: Character, a: Attack, critical?: boolean) => {
     const dice = critical ? a.damage.replace(/(\d*)d(\d+)/g, (_m, n: string, s: string) => `${Number(n || 1) * 2}d${s}`) : a.damage;
-    if (a.addAbilityToDamage === false) return dice;
+    // The real rule: no modifier on a fixed amount such as a Blowgun's 1 (no dice scaling here).
+    if (!addsAbilityToDamage(a, /\d*d\d+/i.test(a.damage))) return dice;
     const m = attackMod(c, a);
     return m === 0 ? dice : `${dice}${m > 0 ? '+' : '-'}${Math.abs(m)}`;
   },

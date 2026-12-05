@@ -47,6 +47,16 @@ describe('roll request helpers', () => {
     expect(diceExpression(req({ rollType: 'hit-die' }), mira)).toBe('1d6');
   });
 
+  it("takes a Blowgun's fixed 1 from the sheet without DEX, and a critical hit has no dice to double", () => {
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun." (The engine stand-in runs the engine's own rule for it.)
+    const base = sampleCharacter();
+    const blowgun = { id: 'atk-bg', name: 'Blowgun', ability: 'dex' as const, proficient: true, damage: '1', damageType: 'piercing' };
+    const mira = { ...base, attacks: [...base.attacks, blowgun] };
+    expect(diceExpression(req({ rollType: 'damage', attackName: 'Blowgun' }), mira)).toBe('1');
+    expect(criticalExpression('1')).toBe('1');
+  });
+
   it('explains a skill modifier from the sheet', () => {
     const mira = sampleCharacter();
     expect(modifierParts(mira, req({ skill: 'arcana' }), 5)).toEqual([

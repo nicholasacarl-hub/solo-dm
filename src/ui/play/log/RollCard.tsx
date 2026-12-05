@@ -9,6 +9,7 @@ import {
   TONE_TEXT,
   advantageLabel,
   d20Dice,
+  damageFloorNote,
   isAttackPurpose,
   naturalOf,
   outcomeBadges,
@@ -52,6 +53,7 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
   const isPlayer = entry.actor === 'player';
   // "20 = 20" says nothing: a lone d20 with no modifier just shows its total.
   const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length === 1;
+  const floorNote = damageFloorNote(roll);
 
   return (
     <div className={cn('flex', isPlayer ? 'justify-end' : 'justify-start')}>
@@ -90,6 +92,8 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
               </span>
             )}
           </p>
+          {/* A line, not a Badge: a Badge doesn't wrap, and this must at phone width. */}
+          {floorNote && <p className="mt-1 text-xs text-muted">{floorNote}</p>}
           {(badges.length > 0 || advantage || entry.manual || entry.secret) && (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {badges.map((b) => (

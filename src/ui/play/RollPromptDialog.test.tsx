@@ -1,8 +1,8 @@
 import './testing/setup';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { manualD20Result, manualRollResult, rollD20Test, rollDice } from '@/engine';
+import { manualD20Result, manualDamageResult, manualRollResult, rollD20Test, rollDamage, rollDice, rollDie } from '@/engine';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import { sampleCharacter } from '@/test/fixtures';
@@ -170,7 +170,9 @@ describe('RollPromptDialog — physical dice', () => {
     ).toBeInTheDocument();
     await user.type(screen.getByLabelText('Your total'), '14');
     await user.click(screen.getByRole('button', { name: 'Use this roll' }));
-    expect(manualRollResult).toHaveBeenCalledWith('2d8+3', 14);
+    // Damage: floored at 0 if it came to less (SRD 5.2.1 "Damage Rolls"); 14 stands as entered.
+    expect(manualDamageResult).toHaveBeenCalledWith('2d8+3', 14);
+    expect(manualRollResult).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 14 }), manual: true });
   });
@@ -262,7 +264,9 @@ describe('RollPromptDialog — tap to roll', () => {
       'prompt',
     );
     await user.click(screen.getByRole('button', { name: 'Roll' }));
-    expect(rollDice).toHaveBeenCalledWith('1d6+2', { critical: true });
+    // Damage: floored at 0 if it came to less (SRD 5.2.1 "Damage Rolls"); 3 + 3 + 2 stands.
+    expect(rollDamage).toHaveBeenCalledWith('1d6+2', { critical: true });
+    expect(rollDice).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 8 }), manual: false });
   });
@@ -286,6 +290,77 @@ describe('RollPromptDialog — tap to roll', () => {
   it('treats the "auto" mode as tap-to-roll if a prompt reaches the UI anyway', () => {
     renderPrompt(interaction(), 'auto');
     expect(screen.getByRole('button', { name: 'Roll' })).toBeInTheDocument();
+  });
+});
+
+// srd:rule:damage-and-healing-damage-rolls: "If there's a penalty to the damage, it's possible to deal 0 damage but not
+// negative damage." The engine stand-in's dice show 3, so 1d4-5 comes to −2.
+describe("RollPromptDialog — damage can't go below 0 (srd:rule:damage-and-healing-damage-rolls)", () => {
+  const damage = (expression: string) =>
+    interaction({ rollType: 'damage', expression, dc: undefined, revealDc: false }, 0, 'Club damage');
+  const NOTE = "Damage can't be negative: −2 counts as 0";
+
+  it('shows a tapped damage total below 0 as 0, says why (on screen and aloud), and gives the DM the 0', async () => {
+    const { onResolve, user } = renderPrompt(damage('1d4-5'), 'prompt');
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    expect(rollDamage).toHaveBeenCalledWith('1d4-5', { critical: undefined });
+    expect(rollDice).not.toHaveBeenCalled();
+    expect(screen.getByText('Dice: 3 −5')).toBeInTheDocument();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByText(`Total 0. ${NOTE}.`)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 0, clampedFrom: -2 }), manual: false });
+  });
+
+  it('takes a physical-dice total below 0 as entered and counts it as 0, with the same note', async () => {
+    const { onResolve, user } = renderPrompt(damage('1d4-3'));
+    expect(screen.getByText('Roll 1d4-3 and enter the total, including the −3.')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Your total'), '-2');
+    await user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(manualDamageResult).toHaveBeenCalledWith('1d4-3', -2);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 0, clampedFrom: -2 }), manual: true });
+  });
+
+  it('floors a Heroic Inspiration reroll of damage too: the new roll stands, counted as 0', async () => {
+    const { onResolve, user } = renderPrompt(damage('1d4-5'), 'prompt', { inspiration: true });
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    vi.mocked(rollDie).mockReturnValueOnce(2); // the rerolled d4
+    await user.click(screen.getByRole('button', { name: REROLL }));
+    expect(rollDamage).toHaveBeenCalledTimes(2);
+    expect(rollDice).not.toHaveBeenCalled();
+    expect(screen.getByText('Heroic Inspiration: rerolled from 0. The new roll stands.')).toBeInTheDocument();
+    expect(screen.getByText("Damage can't be negative: −3 counts as 0")).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 0, clampedFrom: -3 }), manual: false });
+  });
+
+  it('leaves a roll that is not damage its total below 0: a custom roll, a Hit Point Die entered by hand', async () => {
+    const custom = renderPrompt(interaction({ rollType: 'custom', expression: '1d4-5', dc: undefined, revealDc: false }, 0, 'Roll 1d4-5'), 'prompt');
+    await custom.user.click(screen.getByRole('button', { name: 'Roll' }));
+    expect(rollDice).toHaveBeenCalledWith('1d4-5', { critical: undefined });
+    expect(rollDamage).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Damage can't be negative/)).not.toBeInTheDocument();
+    await custom.user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(custom.onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: -2 }), manual: false });
+    expect(custom.onResolve.mock.calls[0][0].result).not.toHaveProperty('clampedFrom');
+    cleanup();
+
+    const hitDie = renderPrompt(interaction({ rollType: 'hit-die', expression: '1d4-3', dc: undefined, revealDc: false }, 0, 'Hit Point Die'));
+    await hitDie.user.type(screen.getByLabelText('Your total'), '-2');
+    await hitDie.user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(manualRollResult).toHaveBeenCalledWith('1d4-3', -2);
+    expect(manualDamageResult).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Damage can't be negative/)).not.toBeInTheDocument();
+  });
+
+  it("offers a phone's numeric keypad only for a d20, which can't be below 1: a total can need a minus sign", () => {
+    renderPrompt(interaction());
+    expect(screen.getByLabelText('Your d20')).toHaveAttribute('inputmode', 'numeric');
+    cleanup();
+    renderPrompt(damage('1d4-3'));
+    expect(screen.getByLabelText('Your total')).not.toHaveAttribute('inputmode');
   });
 });
 

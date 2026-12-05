@@ -5,7 +5,7 @@
  * DM notice ("Player changed HP 12 → 15") so the DM hears about it on the next turn.
  */
 import { useCallback } from 'react';
-import { manualD20Result, manualRollResult, rollD20Test, rollDice } from '@/engine';
+import { manualD20Result, manualDamageResult, manualRollResult, rollD20Test, rollDamage, rollDice } from '@/engine';
 import { useGame } from '@/state/gameStore';
 import type { Character, D20TestResult } from '@/types';
 import { toast } from '@/ui/components/toast';
@@ -53,10 +53,12 @@ export function useSheetEdit(): (change: (c: Character) => SheetChange) => Promi
 export interface SheetRoll {
   /** e.g. "Stealth check (DEX)" — "(unprompted)" is appended in the log. */
   label: string;
-  /** d20 tests use `modifier`; other rolls use `expression` (damage). */
+  /** d20 tests use `modifier`; other rolls use `expression`. */
   kind: 'd20' | 'dice';
   modifier?: number;
   expression?: string;
+  /** Damage: floored at 0 (SRD 5.2.1 "Damage Rolls"); other dice rolls keep their totals. */
+  damage?: boolean;
 }
 
 /**
@@ -86,11 +88,11 @@ export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: b
 /** Roll with the app's dice (tap modes). Throws DiceError for a bad expression. */
 export function rollNow(roll: SheetRoll): D20TestResult {
   if (roll.kind === 'd20') return rollD20Test(roll.modifier ?? 0);
-  return rollDice(roll.expression ?? '1d20');
+  return (roll.damage ? rollDamage : rollDice)(roll.expression ?? '1d20');
 }
 
 /** Build the result of a physical roll: the natural d20, or the total for other dice. */
 export function manualResult(roll: SheetRoll, value: number): D20TestResult {
   if (roll.kind === 'd20') return manualD20Result(value, roll.modifier ?? 0);
-  return manualRollResult(roll.expression ?? '1d20', value);
+  return (roll.damage ? manualDamageResult : manualRollResult)(roll.expression ?? '1d20', value);
 }

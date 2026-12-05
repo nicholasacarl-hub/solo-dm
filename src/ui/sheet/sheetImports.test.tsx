@@ -14,7 +14,7 @@ import { useGame } from '@/state/gameStore';
 import { deleteLibrarySource, saveLibrarySource } from '@/storage';
 import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
 import { EXPECTED_MERGED, GLOAMWOOD_TITLE, gloamwoodEntryId, gloamwoodSource, importedRef, TEXT } from '@/test/structuredFixtures';
-import type { Character, CompendiumEntry, EquipmentOption, Feature, InventoryItem } from '@/types';
+import type { Attack, Character, CompendiumEntry, EquipmentOption, Feature, InventoryItem } from '@/types';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
 import { autoCleanup } from '@/ui/shell/testUtils';
 import { CharacterSheet } from './CharacterSheet';
@@ -393,6 +393,23 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toMatch(/^The player rolled Dagger attack on their own: \d+ /);
     await user.click(screen.getByRole('button', { name: 'Roll Dagger damage, 1d4+3' }));
     expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toMatch(/^The player rolled Dagger damage \(with \+1 Dagger\) on their own: \d+ /);
+  });
+
+  it("shows a Blowgun's fixed 1 without DEX on the Combat tab, and 2 once a +1 Blowgun is equipped", async () => {
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun." Mira Voss has DEX 14; srd:item:blowgun deals 1 Piercing.
+    const user = userEvent.setup();
+    const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', range: '25/100 ft.', weaponCategory: 'martial', weaponType: 'ranged' };
+    start({ attacks: [...sampleCharacter().attacks, blowgun], inventory: [...sampleCharacter().inventory, weapon('+1 Blowgun')] });
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: 'Roll Blowgun damage, 1' }));
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('The player rolled Blowgun damage on their own: 1 (1).');
+    await user.click(screen.getByRole('tab', { name: /Inventory/ }));
+    await user.click(within(row('+1 Blowgun')).getByRole('button', { name: 'Equip +1 Blowgun' }));
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('Player equipped +1 Blowgun (Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing)');
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    expect(screen.getByRole('button', { name: 'Roll Blowgun damage, 2' })).toBeInTheDocument();
   });
 });
 

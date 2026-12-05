@@ -28,7 +28,7 @@ function attackRoll(c: Character, attack: Attack): SheetRoll {
 }
 
 function damageRoll(c: Character, attack: Attack): SheetRoll {
-  return { kind: 'dice', expression: attackDamageExpression(c, attack), label: `${attack.name} damage${withMagicWeapon(c, attack, 'damage')}` };
+  return { kind: 'dice', damage: true, expression: attackDamageExpression(c, attack), label: `${attack.name} damage${withMagicWeapon(c, attack, 'damage')}` };
 }
 
 function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll?: (roll: SheetRoll) => void }) {

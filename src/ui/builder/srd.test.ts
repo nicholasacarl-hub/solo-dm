@@ -230,6 +230,22 @@ describe('cantrip attacks', () => {
     expect(attackDamageExpression(atLevel(monk, 5), spear!)).toMatch(/^1d8\b/);
   });
 
+  it("prices the SRD Blowgun's fixed 1 without DEX, the one SRD weapon whose damage uses no roll (the real engine)", () => {
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun." srd:item:blowgun: "Damage: 1 Piercing".
+    const weapons = data.equipment.filter((o) => o.category === 'weapon' && o.damage && !o.source && !o.magic);
+    expect(weapons.filter((o) => !/\d*d\d+/i.test(o.damage ?? '')).map((o) => o.name)).toEqual(['Blowgun']);
+    const blowgun = weaponAttack(weapons.find((o) => o.name === 'Blowgun')!, { weaponProficiencies: cls('Fighter').weaponProficiencies, masteries: [] });
+    // No flag written: the engine reads the fixed amount itself, so heroes built before this rule get the same 1.
+    expect(blowgun).toMatchObject({ ability: 'dex', proficient: true, damage: '1', weaponType: 'ranged' });
+    expect(blowgun.addAbilityToDamage).toBeUndefined();
+    const fighter = build('Fighter', 'Human');
+    const hero = { ...fighter, abilityScores: { ...fighter.abilityScores, str: 16, dex: 16 }, attacks: [...fighter.attacks, blowgun] };
+    expect(attackDamageExpression(hero, blowgun)).toBe('1');
+    // The builder's Unarmed Strike keeps its 1 plus the Strength modifier (srd:rule:unarmed-strike): 1 + 3.
+    expect(attackDamageExpression(hero, hero.attacks.find((a) => a.name === 'Unarmed Strike')!)).toBe('4');
+  });
+
   it('marks the Monk’s Unarmed Strike for Martial Arts', () => {
     expect(build('Monk', 'Human').attacks.find((a) => a.name === 'Unarmed Strike')).toMatchObject({ damage: '1d6', ability: 'finesse', scaling: 'martial-arts' });
     expect(build('Fighter', 'Human').attacks.find((a) => a.name === 'Unarmed Strike')?.scaling).toBeUndefined();

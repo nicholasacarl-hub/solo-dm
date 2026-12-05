@@ -112,6 +112,25 @@ describe('request_player_roll', () => {
     // Dagger 1d4 + DEX 2, dice doubled on a critical: 3 + 4 + 2.
     expect(dmg.content).toMatch(/: 9 /);
   });
+
+  it("rolls a sheet Blowgun's fixed 1 itself, without DEX, whatever the roll mode: nothing to roll, no die to spend", async () => {
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun." (The stand-in engine runs the engine's own rule for it.)
+    const blowgun = { id: 'atk-bg', name: 'Blowgun', ability: 'dex' as const, proficient: true, damage: '1', damageType: 'piercing' };
+    const hero = { ...sampleCharacter(), heroicInspiration: true, attacks: [...sampleCharacter().attacks, blowgun] };
+    for (const playerRollMode of ['auto', 'prompt', 'physical'] as const) {
+      const h = setup({ campaignSettings: { playerRollMode }, character: hero });
+      // Were the dialog opened, it would answer 99.
+      const asked = vi.fn((req: InteractionRequest): InteractionResponse | null =>
+        req.kind === 'roll' ? { kind: 'roll', response: { result: dialogRoll(19, 80), manual: false } } : null,
+      );
+      autoRespond(h.store, asked);
+      const out = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
+      expect(out.content).toMatch(/^Blowgun damage: 1 \[/);
+      expect(asked).not.toHaveBeenCalled();
+      expect(h.s().character?.heroicInspiration).toBe(true);
+    }
+  });
 });
 
 describe('request_player_roll: attacks that are not on the sheet', () => {

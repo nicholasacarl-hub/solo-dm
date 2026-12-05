@@ -142,52 +142,62 @@ function SpellRow({
   const notes = notesText(spell);
   return (
     <li className={cn('py-1', spell.level > 0 && !spell.prepared && !spell.alwaysPrepared && 'opacity-70')}>
-      <div className="flex items-center gap-2">
-        {spell.level > 0 &&
-          (canToggle ? (
-            <input
-              type="checkbox"
-              checked={spell.prepared}
-              onChange={(e) => onEdit((cur) => preparedChange(cur, spell.id, e.target.checked))}
-              aria-label={`Prepared: ${spell.name}`}
-              className="size-4 shrink-0 accent-[var(--arcane)]"
-            />
-          ) : (
-            <span
-              aria-label={spell.alwaysPrepared ? 'Always prepared' : spell.prepared ? 'Prepared' : 'Not prepared'}
-              title={spell.alwaysPrepared ? 'Always prepared' : spell.prepared ? 'Prepared' : 'Not prepared'}
-              className={cn('size-2.5 shrink-0 rounded-full', spell.prepared || spell.alwaysPrepared ? 'bg-arcane' : 'border border-border')}
-            />
-          ))}
-        <button type="button" onClick={() => onOpen(spell)} className="min-w-0 truncate text-left text-sm font-medium hover:text-arcane hover:underline">
-          {spell.name}
-        </button>
-        {spell.concentration && <Badge tone="arcane" className="px-1.5">C</Badge>}
-        {spell.ritual && <Badge className="px-1.5">R</Badge>}
-        {spell.alwaysPrepared && <Badge tone="arcane">Always</Badge>}
-        {spell.ref && <BookBadge title={spell.ref.sourceTitle} />}
-        <span className="ml-auto truncate text-xs text-faint">{spell.source}</span>
-        {editable && spell.concentration && (
-          <button
-            type="button"
-            aria-pressed={concentrating}
-            aria-label={!concentrating ? `Concentrate on ${spell.name}` : asking ? `Confirm ending concentration on ${spell.name}${ac}` : `Stop concentrating on ${spell.name}${ac}`}
-            title={!concentrating ? 'Concentrate on this spell' : asking ? 'Click again to end it' : 'Stop concentrating'}
-            onClick={() => {
-              if (carried && !stop.asking) stop.ask();
-              else onEdit((cur) => concentrationChange(cur, concentrating ? null : spell.name));
-            }}
-            className={cn(
-              'grid h-7 min-w-7 shrink-0 place-items-center rounded-lg transition-colors',
-              asking
-                ? 'bg-danger px-1.5 text-[11px] leading-none font-semibold text-danger-ink'
-                : concentrating
-                  ? 'bg-arcane-soft text-arcane'
-                  : 'text-faint hover:bg-surface-3 hover:text-arcane',
-            )}
-          >
-            {asking ? 'End?' : <Brain className="size-3.5" aria-hidden />}
+      {/* Wraps instead of squeezing the name (as the tracker's rows do, E1): on a line too short for it all (the narrow
+          rail, a phone), C, R, Always, a book's badge, and the source with the Concentrate toggle go to the next line,
+          the last two together at the right. Only a name too long for a line of its own is cut, and it stays beside
+          its checkbox or dot. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          {spell.level > 0 &&
+            (canToggle ? (
+              <input
+                type="checkbox"
+                checked={spell.prepared}
+                onChange={(e) => onEdit((cur) => preparedChange(cur, spell.id, e.target.checked))}
+                aria-label={`Prepared: ${spell.name}`}
+                className="size-4 shrink-0 accent-[var(--arcane)]"
+              />
+            ) : (
+              <span
+                aria-label={spell.alwaysPrepared ? 'Always prepared' : spell.prepared ? 'Prepared' : 'Not prepared'}
+                title={spell.alwaysPrepared ? 'Always prepared' : spell.prepared ? 'Prepared' : 'Not prepared'}
+                className={cn('size-2.5 shrink-0 rounded-full', spell.prepared || spell.alwaysPrepared ? 'bg-arcane' : 'border border-border')}
+              />
+            ))}
+          <button type="button" onClick={() => onOpen(spell)} className="min-w-0 truncate text-left text-sm font-medium hover:text-arcane hover:underline">
+            {spell.name}
           </button>
+        </span>
+        {spell.concentration && <Badge tone="arcane" className="shrink-0 px-1.5">C</Badge>}
+        {spell.ritual && <Badge className="shrink-0 px-1.5">R</Badge>}
+        {spell.alwaysPrepared && <Badge tone="arcane" className="shrink-0">Always</Badge>}
+        {spell.ref && <BookBadge title={spell.ref.sourceTitle} />}
+        {(spell.source || (editable && spell.concentration)) && (
+          <span className="ml-auto flex min-w-0 items-center gap-2">
+            {spell.source && <span className="truncate text-xs text-faint">{spell.source}</span>}
+            {editable && spell.concentration && (
+              <button
+                type="button"
+                aria-pressed={concentrating}
+                aria-label={!concentrating ? `Concentrate on ${spell.name}` : asking ? `Confirm ending concentration on ${spell.name}${ac}` : `Stop concentrating on ${spell.name}${ac}`}
+                title={!concentrating ? 'Concentrate on this spell' : asking ? 'Click again to end it' : 'Stop concentrating'}
+                onClick={() => {
+                  if (carried && !stop.asking) stop.ask();
+                  else onEdit((cur) => concentrationChange(cur, concentrating ? null : spell.name));
+                }}
+                className={cn(
+                  'grid h-7 min-w-7 shrink-0 place-items-center rounded-lg transition-colors',
+                  asking
+                    ? 'bg-danger px-1.5 text-[11px] leading-none font-semibold text-danger-ink'
+                    : concentrating
+                      ? 'bg-arcane-soft text-arcane'
+                      : 'text-faint hover:bg-surface-3 hover:text-arcane',
+                )}
+              >
+                {asking ? 'End?' : <Brain className="size-3.5" aria-hidden />}
+              </button>
+            )}
+          </span>
         )}
       </div>
       {/* The spell's notes (what the DM wrote when it granted it, or the builder's), shown here as they are to the DM. */}

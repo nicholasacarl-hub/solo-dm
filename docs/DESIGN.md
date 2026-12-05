@@ -145,6 +145,20 @@ so no request carries half an emoji, and closes a wrapper it cuts inside. A jour
 characters points to `search_memory`, which puts an entry whose name the query is (case and spacing aside)
 first and whole.
 
+**Attack damage** (`attackDamageExpression`, src/engine/rules.ts) is the one source for an attack's damage: the Combat
+tab, the builder's preview, the DM's sheet lines, the roll dialog and every roll result read it. The ability modifier
+goes in when `addsAbilityToDamage` says so. An attack's own `addAbilityToDamage` decides outright (false for a spell's
+dice, true for a rule that says otherwise); unset, a damage roll adds it and a fixed amount that uses no roll doesn't
+("Unless a rule says otherwise, you don't add your ability modifier to a fixed damage amount that doesn't use a roll,
+such as the damage of a Blowgun", srd:rule:damage-and-healing-damage-rolls), except on an Unarmed Strike by a name
+`isUnarmedStrikeName` reads (1 plus the Strength modifier). It is decided after Martial Arts, since a Monk weapon's die
+makes its fixed 1 a roll and armor takes that die away again. A magic weapon's +N still counts (a +1 Blowgun deals 2;
+a Critical Hit has no dice to double), and the DM's request for a fixed amount resolves without the dialog, as any roll
+with no dice does. The amount is worked out on read, never stored, so a hero made before the rule gets it with no
+migration; a session started before it keeps the old number on its frozen sheet's attack line, while its roll results
+give the new one. A Blowgun found in play has no sheet attack: its damage is the DM's `expression`, which the DM
+instructions say takes no modifier on a fixed amount ("1", or "2" for a +1 Blowgun).
+
 **Ending a session** (player clicks End Session, or the DM suggests it, or the context passes the
 soft limit): the app appends a wrap-up instruction; the DM records any missing journal/quest updates
 via tools, then writes `## Recap` (player-facing) and `## DM Notes` (private plans/secrets). The
@@ -204,6 +218,17 @@ tool_result so Claude can correct itself.
 | `update_clocks` | Upsert progress clocks: threats/fronts that advance off-screen, countdowns, long projects. Filling a clock triggers its consequence. Secret clocks are hidden from the player. |
 | `show_image` | Ask for an illustration (scene, hero, NPC, creature, item, battle). Returns at once; the picture is painted in the background with the player's OpenAI key and appears in the log. Allowed only as the illustrations setting says. |
 | `consult_oracle` | Yes/no oracle with likelihood for questions the DM genuinely can't answer from the fiction. The DM sets the likelihood before rolling. |
+
+Damage rolls: a damage total below 0 counts as 0 (SRD 5.2.1 "Damage Rolls": "it's possible to deal 0 damage but not
+negative damage"). The engine handles it (`rollDamage`, `manualDamageResult`): the result keeps what the dice and
+modifiers came to in `clampedFrom`, and its breakdown ends "→ 0 (damage can't be negative)". The floor applies to the
+expression's whole total, after a Critical Hit's doubled dice, for every roll known to be damage: a
+`request_player_roll` damage roll (rolled by the app, tapped, or entered from physical dice, and a Heroic Inspiration
+reroll of it), a sheet attack's damage button, and `roll_dice` with `critical` (Critical Hit damage). Other rolls keep
+their totals: a Hit Point Die, a custom roll, and `roll_dice` without `critical`, whose purpose is free text. The roll
+dialog and the story log's card show the 0 and add "Damage can't be negative: −2 counts as 0"; the sheet's toast and
+the DM's tool result and notice give the 0 with that breakdown. A physical-dice total is entered as rolled, below 0
+too: a total's input doesn't ask for a phone's numeric keypad, which may have no minus key.
 
 Rulings: when the DM makes a call the rules don't settle, it records it with `update_journal`
 (kind `ruling`) so later calls stay consistent; rulings appear in the Journal as house rules.
@@ -673,8 +698,9 @@ Screens (hash routing, so GitHub Pages refreshes work):
   - Mobile: narrative full-screen with a bottom tab bar (Story · Sheet · Combat · Journal · Rules);
     the composer sits above the tab bar.
   - Log rendering: DM narration in the serif narration style; player turns as right-aligned bubbles;
-    rolls as compact dice cards (d20 face, modifier, total, DC, success/fail/crit styling); tool
-    activity as small icon lines ("❤ HP 23 → 15 (8 slashing)"); session dividers; recaps as cards.
+    rolls as compact dice cards (d20 face, modifier, total, DC, success/fail/crit styling; a damage total counted
+    as 0 adds a line with what the dice came to); tool activity as small icon lines ("❤ HP 23 → 15 (8 slashing)");
+    session dividers; recaps as cards.
   - Composer: textarea (Enter to send, Shift+Enter newline), quick actions (Ask the DM a rules
     question (OOC), Roll a die yourself, Short/Long rest request), and a Stop button while streaming.
   - Interactions: roll prompts are a modal the player can't dismiss accidentally (the DM is waiting);

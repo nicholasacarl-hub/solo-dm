@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBuilderData } from '@/data';
@@ -8,7 +8,8 @@ import { useGame } from '@/state/gameStore';
 import { importedPlaceholder } from '@/lib/importedContent';
 import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
-import type { BuilderData, Character, Feature, KnownSpell, Transformation } from '@/types';
+import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
+import { Toaster } from '@/ui/components/toast';
 import { builderFixture } from '@/ui/builder/testing/builderFixture';
 import { clearRolls, queueRolls } from '@/ui/builder/testing/fakeEngine';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
@@ -160,6 +161,52 @@ describe('CharacterSheet', () => {
     expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
   });
 
+  // srd:rule:damage-and-healing-damage-rolls: "it's possible to deal 0 damage but not negative damage."
+  describe("an attack's damage button with a penalty (srd:rule:damage-and-healing-damage-rolls)", () => {
+    const club = { id: 'atk-club', name: 'Club', ability: 'str' as const, proficient: true, damage: '1d4', damageType: 'bludgeoning' };
+    /** STR 4 (−3): the Club deals 1d4 − 3. */
+    const weakHero = () => {
+      const base = sampleCharacter();
+      return { ...base, abilityScores: { ...base.abilityScores, str: 4 }, attacks: [...base.attacks, club] };
+    };
+    const FLOORED = "1d4-3 = -2 → 0 (damage can't be negative)";
+
+    it('counts a total below 0 as 0 in the log, the toast and the DM notice, and says what it came to', async () => {
+      const user = userEvent.setup();
+      resetFakeGame({ campaign: sampleCampaign(), character: weakHero() });
+      queueRolls(1);
+      render(
+        <>
+          <Harness />
+          <Toaster />
+        </>,
+      );
+      await user.click(screen.getByRole('tab', { name: /Combat/ }));
+      await user.click(screen.getByRole('button', { name: 'Roll Club damage, 1d4-3' }));
+      const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
+      expect(entry.kind === 'roll' && entry.roll).toMatchObject({ total: 0, clampedFrom: -2, breakdown: FLOORED });
+      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (${FLOORED}).`]);
+      expect(screen.getByText(`Club damage: 0 (${FLOORED})`)).toBeInTheDocument();
+    });
+
+    it('takes a physical-dice total below 0 (a keypad with a minus sign) and counts it as 0', async () => {
+      const user = userEvent.setup();
+      const campaign = sampleCampaign();
+      resetFakeGame({ campaign: { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' } }, character: weakHero() });
+      render(<Harness />);
+      await user.click(screen.getByRole('tab', { name: /Combat/ }));
+      await user.click(screen.getByRole('button', { name: 'Roll Club damage, 1d4-3' }));
+      const total = screen.getByLabelText('Total');
+      expect(total).not.toHaveAttribute('inputmode');
+      await user.type(total, '-2');
+      await user.click(screen.getByRole('button', { name: 'Log roll' }));
+      const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
+      expect(entry).toMatchObject({ kind: 'roll', manual: true });
+      expect(entry.kind === 'roll' && entry.roll).toMatchObject({ total: 0, clampedFrom: -2 });
+      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (1d4-3 = -2 (physical dice) → 0 (damage can't be negative)), on physical dice.`]);
+    });
+  });
+
   it('tells the DM about a death save once, through the death-save change', async () => {
     const user = userEvent.setup();
     queueRolls(12);
@@ -211,6 +258,201 @@ describe('CharacterSheet', () => {
     render(<Harness variant="compact" />);
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByRole('list', { name: 'Ability scores' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * What a browser's modal <dialog> does with focus and jsdom's doesn't (jsdom has no showModal() or close(), and the
+ * shared polyfills move no focus): showModal() focuses an [autofocus] control, else the first focusable one (React
+ * renders no autofocus attribute); close() gives focus back to the control that had it when showModal() ran. jsdom
+ * itself already refuses focus inside a closed dialog (display: none), so focus() needs no stand-in.
+ */
+function emulateModalFocus(): () => void {
+  const opener = new WeakMap<HTMLDialogElement, Element | null>();
+  const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
+  const spies = [
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
+      opener.set(this, document.activeElement);
+      this.setAttribute('open', '');
+      (this.querySelector<HTMLElement>('[autofocus]') ?? this.querySelector<HTMLElement>(focusable))?.focus();
+    }),
+    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      const back = opener.get(this);
+      if (back instanceof HTMLElement && back.isConnected) back.focus();
+      this.dispatchEvent(new Event('close'));
+    }),
+  ];
+  return () => spies.forEach((spy) => spy.mockRestore());
+}
+
+describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
+  let restoreFocus = () => {};
+  beforeEach(() => {
+    const campaign = sampleCampaign();
+    resetFakeGame({ campaign: { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' } }, character: sampleCharacter() });
+    restoreFocus = emulateModalFocus();
+  });
+  afterEach(() => restoreFocus());
+
+  it('opens with focus on its number field, by mouse or keyboard, and gives focus back to the roll button on close', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const save = screen.getByRole('button', { name: 'Roll Intelligence saving throw' });
+    await user.click(save);
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus());
+
+    // Escape (the dialog's cancel event) closes it, and focus goes back to the roll button.
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+
+    // Opened again from the keyboard: the field again; Close gives focus back too.
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus());
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+
+    // A damage roll asks for its total, in the same way.
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    const damage = screen.getByRole('button', { name: /^Roll Dagger damage, / });
+    await user.click(damage);
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('Total')).toHaveFocus());
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(damage).toHaveFocus();
+    expect(vi.mocked(useGame.getState().appendLog)).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the field as it opens, not a task later, so no frame shows Close focused', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('tab', { name: /Combat/ }));
+    const attack = screen.getByRole('button', { name: /^Roll Dagger attack, / });
+    attack.focus();
+    // fireEvent runs inside act(), which runs the effects before it returns, as React does after a click or a key press
+    // in a browser; a timer set then would not have fired yet.
+    fireEvent.click(attack);
+    expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus();
+  });
+
+  it('keeps its checks: a number a d20 cannot show, or none, keeps it open with the error line, and focus stays put', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const save = screen.getByRole('button', { name: 'Roll Intelligence saving throw' });
+    await user.click(save);
+    const dialog = screen.getByRole('dialog');
+    const field = within(dialog).getByLabelText('d20 result');
+    await user.type(field, '21{Enter}');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('A d20 shows a number from 1 to 20.');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(field).toHaveFocus();
+
+    // The error line re-renders the dialog: focus stays on the button pressed, not pulled back into the field.
+    await user.clear(field);
+    const logRoll = within(dialog).getByRole('button', { name: 'Log roll' });
+    await user.click(logRoll);
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter a whole number.');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(logRoll).toHaveFocus();
+    expect(vi.mocked(useGame.getState().appendLog)).not.toHaveBeenCalled();
+
+    await user.type(field, '11');
+    await user.click(logRoll);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
+  });
+});
+
+describe('CharacterSheet — names in the narrow rail (E1)', () => {
+  // Invented names; the item is worn and attuned, so its row shows both badges and every control.
+  const mantle: InventoryItem = { id: 'item-mantle', name: 'Mantle of the Starless Tide', quantity: 1, category: 'magic-item', magic: true, requiresAttunement: true, equipped: true, attuned: true };
+  const ward: KnownSpell = { id: 'spell-gloam-ward', name: 'Gloam Ward', level: 1, prepared: true, alwaysPrepared: true, concentration: true, ritual: true, source: 'Ember Warden 3', ref: importedRef({ kind: 'spell', entryName: 'Gloam Ward', part: undefined, level: undefined }) };
+  beforeEach(() => {
+    const hero = sampleCharacter();
+    resetFakeGame({
+      campaign: sampleCampaign(),
+      character: { ...hero, inventory: [...hero.inventory, mantle], spellcasting: { ...hero.spellcasting!, spells: [...hero.spellcasting!.spells, ward] } },
+    });
+  });
+  const openTab = async (name: RegExp) => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name }));
+    return user;
+  };
+  /** A spell's line: the row's first child, holding its name, badges, source and toggle. */
+  const spellLine = (name: string) => screen.getByRole('button', { name }).closest('li')!.firstElementChild as HTMLElement;
+
+  it("keeps an item's name readable beside Equipped and Attuned: a badge that doesn't fit goes under it, and a long name wraps instead of being cut", async () => {
+    await openTab(/Inventory/);
+    const name = screen.getByText('Mantle of the Starless Tide');
+    const line = name.parentElement as HTMLElement;
+    expect(line).toHaveClass('flex-wrap');
+    expect(name).not.toHaveClass('truncate');
+    expect(name).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    expect(within(line).getByText('Equipped')).toHaveClass('shrink-0');
+    expect(within(line).getByText('Attuned')).toHaveClass('shrink-0');
+  });
+
+  it("keeps the item row's controls named, beside the name and out of its line, top-aligned so pressing Remove leaves them in place", async () => {
+    const user = await openTab(/Inventory/);
+    const name = screen.getByText('Mantle of the Starless Tide');
+    const line = name.parentElement as HTMLElement;
+    const row = name.closest('li') as HTMLElement;
+    const remove = within(row).getByRole('button', { name: 'Remove Mantle of the Starless Tide' });
+    const controls = [
+      within(row).getByRole('group', { name: 'Mantle of the Starless Tide quantity' }),
+      within(row).getByRole('button', { name: 'Unequip Mantle of the Starless Tide', pressed: true }),
+      within(row).getByRole('button', { name: 'End attunement to Mantle of the Starless Tide', pressed: true }),
+      remove,
+    ];
+    for (const control of controls) {
+      expect(line.contains(control)).toBe(false);
+      expect(control).toHaveClass('shrink-0');
+    }
+    // "Remove?" is wider than the bin, so the name column narrows and can gain a line: top-aligned, the buttons don't
+    // slide down from under the pointer before the second press.
+    const buttons = remove.parentElement as HTMLElement;
+    expect(buttons).toHaveClass('items-start');
+    expect(buttons).not.toHaveClass('items-center');
+    await user.click(remove);
+    expect(within(buttons).getByRole('button', { name: 'Confirm removing Mantle of the Starless Tide' })).toBe(remove);
+    // The category line stays under the name's line, and the badges keep their words on one line.
+    expect(line.contains(within(row).getByText('Magic item'))).toBe(false);
+    for (const badge of ['Equipped', 'Attuned']) expect(within(line).getByText(badge)).toHaveClass('whitespace-nowrap');
+  });
+
+  it("wraps a book spell's badges under its name instead of squeezing it; the name stays beside its dot and is cut only past a line of its own", async () => {
+    await openTab(/Spells/);
+    const name = screen.getByRole('button', { name: 'Gloam Ward' });
+    const line = spellLine('Gloam Ward');
+    expect(line).toHaveClass('flex-wrap');
+    expect(name).toHaveClass('min-w-0', 'truncate');
+    // The dot (a checkbox for a spell the player prepares) and the name are one item of the line, so a long name never
+    // leaves the dot alone on the line above it.
+    const lead = name.parentElement as HTMLElement;
+    expect(lead.parentElement).toBe(line);
+    expect(lead).toHaveClass('min-w-0');
+    expect(within(lead).getByLabelText('Always prepared')).toBeInTheDocument();
+    for (const badge of ['C', 'R', 'Always']) expect(within(line).getByText(badge)).toHaveClass('shrink-0');
+    expect(within(line).getByText(`From ${GLOAMWOOD_TITLE}`)).toBeInTheDocument();
+  });
+
+  it('keeps the source and the Concentrate toggle together at the right of the line they wrap to', async () => {
+    await openTab(/Spells/);
+    const line = spellLine('Gloam Ward');
+    const source = within(line).getByText('Ember Warden 3');
+    const end = source.parentElement as HTMLElement;
+    expect(end.parentElement).toBe(line);
+    expect(end).toHaveClass('ml-auto', 'min-w-0');
+    expect(source).toHaveClass('truncate');
+    expect(within(end).getByRole('button', { name: 'Concentrate on Gloam Ward', pressed: false })).toHaveClass('shrink-0');
+    // A spell without Concentration keeps its source at the right as well.
+    const missile = spellLine('Magic Missile');
+    expect(within(missile).getByText('Wizard').parentElement).toHaveClass('ml-auto');
+    expect(within(missile).queryByRole('button', { name: /Concentrat/ })).toBeNull();
   });
 });
 

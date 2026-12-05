@@ -80,7 +80,14 @@ describe("weaponMagicBonus: the +N a sheet attack counts", () => {
   it('adds the +N to damage with no dice too (srd:magic-item:weapon-1-2-or-3: "You have a bonus to attack rolls and damage rolls made with this magic weapon.")', () => {
     const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', weaponCategory: 'martial', weaponType: 'ranged' };
     const bg = { ...mira(item('+1 Blowgun', { equipped: true })), attacks: [blowgun] };
-    expect(attackDamageExpression(bg, blowgun)).toBe(String(Number(attackDamageExpression({ ...bg, inventory: [] }, blowgun)) + 1));
+    // srd:rule:damage-and-healing-damage-rolls: its fixed 1 takes no DEX ("you don't add your ability modifier to a
+    // fixed damage amount that doesn't use a roll, such as the damage of a Blowgun"), but the +1 counts, once on a
+    // Critical Hit.
+    expect(attackDamageExpression({ ...bg, inventory: [] }, blowgun)).toBe('1');
+    expect(attackDamageExpression(bg, blowgun)).toBe('2');
+    expect(attackDamageExpression(bg, blowgun, true)).toBe('2');
+    // The attack roll: DEX 2 + Proficiency 2 + the +1.
+    expect(attackBonus(bg, blowgun)).toBe(5);
   });
 
   it('counts it only while wielded: equipped, or attuned and not put away (srd:rule:magic-items-wearing-and-wielding-items: "A weapon must be held.")', () => {
