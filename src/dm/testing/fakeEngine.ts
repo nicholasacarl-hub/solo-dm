@@ -47,6 +47,8 @@ export {
 } from '@/engine/character';
 // Which names are unarmed strikes runs the real rule (pure).
 export { isUnarmedStrikeName } from '@/engine/rules';
+// Whether an expression has a die to roll runs the real rule (pure): a fixed amount, a Blowgun's 1, has none.
+export { rollsADie } from '@/engine/dice';
 // Spell picks run the real rules (pure): removing a sheet spell by id, a class's own spell-level cap and the generic
 // reminder they replace.
 export { removeSpellById } from '@/engine/character';

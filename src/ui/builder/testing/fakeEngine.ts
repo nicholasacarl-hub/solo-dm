@@ -42,6 +42,8 @@ import {
   setConcentration,
 } from '@/engine/character';
 import { conditionKey, matchStandardCondition } from '@/engine/conditions';
+// What a physical-dice total may be (the dice's range) and whether an expression has a die: the real rules (pure).
+import { manualRollResult as realManualRollResult, rollsADie } from '@/engine/dice';
 import { spellReviewReminder } from '@/engine/progression';
 import { AC_SPELLS, acSpellNamed, acSpells, addsAbilityToDamage, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
 import { weaponBonusState, weaponMagicBonus } from '@/engine/magicWeapons';
@@ -102,6 +104,8 @@ function rollDice(expression: string, opts: { rng?: Rng; critical?: boolean } = 
 }
 
 function manualRollResult(expression: string, total: number): RollResult {
+  // A total the dice can't roll is refused with the engine's own message; the result keeps this fake's breakdown.
+  realManualRollResult(expression, total);
   return { expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` };
 }
 
@@ -214,6 +218,7 @@ export const fakeEngine = {
   manualD20Result: (natural: number, modifier: number, opts: { dc?: number } = {}) => d20(natural, modifier, opts.dc),
   manualRollResult,
   manualDamageResult: (expression: string, total: number) => floorFake(manualRollResult(expression, total)),
+  rollsADie,
   averageRoll: (expression: string) => {
     const m = /^(\d*)d(\d+)([+-]\d+)?$/.exec(expression.replace(/\s+/g, ''));
     return m ? Math.floor((Number(m[1] || 1) * (Number(m[2]) + 1)) / 2) + Number(m[3] ?? 0) : Number(expression) || 0;

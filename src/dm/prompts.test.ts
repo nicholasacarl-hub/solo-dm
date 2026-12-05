@@ -242,6 +242,16 @@ describe('buildSystemPrompt', () => {
     expect(DM_INSTRUCTIONS).toContain('if you find one you narrated but never recorded, make the call now and say so in a brief aside');
   });
 
+  it('has the DM deal 0 for a damage total below 0 it rolls itself (srd:rule:damage-and-healing-damage-rolls)', () => {
+    // srd:rule:damage-and-healing-damage-rolls: "If there's a penalty to the damage, it's possible to deal 0 damage but
+    // not negative damage." The app floors only the rolls it knows are damage, so roll_dice's other totals stand (a
+    // monster's 1d4-3 can come to -2), and update_character and update_combat take no amount below 0.
+    const rolls = section(buildSystemPrompt(input()), '## Rolls and rulings');
+    expect(rolls.split('\n').find((line) => line.startsWith('- You roll for NPCs and monsters'))).toBe(
+      '- You roll for NPCs and monsters, random tables and hidden checks with roll_dice; a damage total below 0 deals 0. Use secret: true when the result would spoil something; the app keeps it behind the screen.',
+    );
+  });
+
   it('keeps rulings when homebrew is off', () => {
     const text = buildSystemPrompt(input({ campaign: { ...input().campaign, settings: { ...input().campaign.settings, homebrewFreedom: 'none' } } }));
     expect(text).toContain('never call create_homebrew. Rulings on what the rules leave open are still yours: make them and record them (update_journal, kind "ruling").');

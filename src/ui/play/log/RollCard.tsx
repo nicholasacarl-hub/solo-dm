@@ -51,8 +51,10 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
   const tone = primaryTone(badges);
   const advantage = advantageLabel(roll);
   const isPlayer = entry.actor === 'player';
-  // "20 = 20" says nothing: a lone d20 with no modifier just shows its total.
-  const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length === 1;
+  // "20 = 20" says nothing: a lone d20 with no modifier just shows its total (from physical dice it keeps no die).
+  const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length <= 1;
+  // Nor does "1 = 1": a fixed amount with nothing to roll (a Blowgun's 1) is its own total.
+  const fixedAmount = roll.dice.length === 0 && roll.expression === String(roll.total);
   const floorNote = damageFloorNote(roll);
 
   return (
@@ -71,7 +73,7 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
             <span className="text-xs font-normal text-faint">{isPlayer ? 'You' : 'DM'}</span>
           </p>
           <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted">
-            {!plainD20 && (
+            {!plainD20 && !fixedAmount && (
               <>
                 {natural !== undefined ? <D20Values entry={entry} natural={natural} /> : <DiceValues entry={entry} />}
                 <span aria-hidden>=</span>
@@ -139,7 +141,10 @@ function D20Values({ entry, natural }: { entry: RollLogEntry; natural: number })
   );
 }
 
-/** Non-d20 rolls: "2d6+3 · 4 5 +3". */
+/**
+ * Non-d20 rolls: "2d6+3 · 4 5 +3". With no dice to show (a total entered from physical dice) just the expression,
+ * which has its modifier in it already: "1d8+3", not "1d8+3 +3".
+ */
 function DiceValues({ entry }: { entry: RollLogEntry }) {
   const { roll } = entry;
   return (
@@ -161,7 +166,7 @@ function DiceValues({ entry }: { entry: RollLogEntry }) {
           ))}
         </span>
       )}
-      {roll.modifier !== 0 && <span className="tabular-nums">{signed(roll.modifier)}</span>}
+      {roll.dice.length > 0 && roll.modifier !== 0 && <span className="tabular-nums">{signed(roll.modifier)}</span>}
     </>
   );
 }

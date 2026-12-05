@@ -323,8 +323,18 @@ function combatResolve(ctx: MockContext): Reply {
       }
       return call(ctx, null, { name: 'end_combat', input: { summary: 'The cutpurse fled into the rain.', xp_award: 25 } });
     }
-    case 'update_combat':
-      return call(ctx, null, { name: 'end_combat', input: { summary: 'The cutpurse broke and ran, bleeding.', xp_award: 25 } });
+    case 'update_combat': {
+      // A hit can deal 0 damage (srd:rule:damage-and-healing-damage-rolls): then the cutpurse runs off unhurt. One that
+      // drops it to 0 Hit Points leaves it down (srd:rule:damage-and-healing-dropping-to-0-hit-points).
+      const dealt = inputField(prev, 'amount');
+      const down = ctx.store.combat?.combatants.some((c) => c.name === ENEMY && c.defeated);
+      const summary = down
+        ? 'The cutpurse crumpled to the floor and lay still.'
+        : typeof dealt === 'number' && dealt > 0
+          ? 'The cutpurse broke and ran, bleeding.'
+          : 'The cutpurse broke and ran, unhurt.';
+      return call(ctx, null, { name: 'end_combat', input: { summary, xp_award: 25 } });
+    }
     case 'end_combat':
       return call(ctx, null, {
         name: 'update_quest',
@@ -337,8 +347,9 @@ function combatResolve(ctx: MockContext): Reply {
         },
       });
     default:
+      // Said after every ending (fled, ran off, down), so it doesn't say where the cutpurse is.
       return say(
-        'The kitchen door bangs in the wind. On the floor where the cutpurse stood lies a tin token stamped with a lantern — the mark of a guild that supposedly died out years ago.\n\nWren picks it up and goes pale.',
+        'The kitchen door bangs in the wind. On the floor, dropped in the scuffle, lies a tin token stamped with a lantern — the mark of a guild that supposedly died out years ago.\n\nWren picks it up and goes pale.',
         ['Ask Wren about the token', 'Search the yard', 'Pocket the token and say nothing'],
       );
   }
@@ -433,7 +444,7 @@ function wrapUp(ctx: MockContext): Reply {
     });
   }
   return say(
-    `## Recap\nYou reached the Crooked Lantern Inn chasing a rumor, and found Wren Hollowell waiting for you with news nobody else wanted to hear: the old lantern had lit itself. A hired cutpurse tried to silence you in the common room and fled, leaving behind a tin token stamped with a lantern. That night the lantern burned green for you alone, and something of its light stayed in your hands.\n\n## DM Notes\nThe Lantern Guild hired the cutpurse. They want the lantern dark again and anyone who asks about it gone. Their clock is ticking; next session, a watcher reports back and the guild sends someone more dangerous. Wren knows more than she has said.`,
+    `## Recap\nYou reached the Crooked Lantern Inn chasing a rumor, and found Wren Hollowell waiting for you with news nobody else wanted to hear: the old lantern had lit itself. A hired cutpurse tried to silence you in the common room and failed, leaving behind a tin token stamped with a lantern. That night the lantern burned green for you alone, and something of its light stayed in your hands.\n\n## DM Notes\nThe Lantern Guild hired the cutpurse. They want the lantern dark again and anyone who asks about it gone. Their clock is ticking; next session, a watcher reports back and the guild sends someone more dangerous. Wren knows more than she has said.`,
   );
 }
 

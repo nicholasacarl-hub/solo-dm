@@ -5,7 +5,8 @@ vi.mock('@/data', () => import('./testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('./testing/fakeGameStoreModule'));
 
 import type { BetaContentBlockParam, BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import type { DmLogEntry, LogEntry, TranscriptMessage } from '@/types';
+import { sampleCharacter } from '@/test/fixtures';
+import type { Character, DmLogEntry, LogEntry, RollLogEntry, TranscriptMessage } from '@/types';
 import { resetDmDeps } from './deps';
 import { fakeDice } from './testing/fakeEngine';
 import { answerRolls, setupHarness } from './testing/harness';
@@ -33,6 +34,25 @@ function expectValidTranscript(transcript: TranscriptMessage[]): void {
 
 const lastDm = (log: LogEntry[]) => log.filter((e): e is DmLogEntry => e.kind === 'dm').at(-1);
 const toolNames = (log: LogEntry[]) => log.flatMap((e) => (e.kind === 'tool' ? [e.tool] : []));
+
+/** The demo fight rolled by the app: turn 3's attack d20 shows 15 (a hit on AC 12) and its damage die `face`. */
+async function fightWithDamageDie(character: Character, face: number) {
+  const h = setupHarness({ settings: { mockMode: true }, campaignSettings: { playerRollMode: 'auto' }, character });
+  await h.controller.beginOrResume();
+  await h.controller.sendPlayerMessage('I scan the room.');
+  await h.controller.sendPlayerMessage('I confront the hooded figure.');
+  fakeDice.queue(15, face);
+  await h.controller.sendPlayerMessage('I stab with my dagger.');
+  expect(fakeDice.remaining()).toBe(0);
+  const s = h.s();
+  expectValidTranscript(s.transcript);
+  expect(s.combat).toBeNull();
+  return {
+    damage: s.log.filter((e): e is RollLogEntry => e.kind === 'roll').at(-1),
+    toolLines: s.log.flatMap((e) => (e.kind === 'tool' ? [`${e.tool}: ${e.summary}`] : [])),
+    everything: JSON.stringify([s.log, s.transcript]),
+  };
+}
 
 describe('the offline demo DM', () => {
   it('fights on a battle map; when the cutpurse wins initiative it circles to E3, legal under the turn guard (D66)', async () => {
@@ -173,6 +193,36 @@ describe('the offline demo DM', () => {
     expect(s.character?.transformations).toBeUndefined();
     expectValidTranscript(s.transcript);
     expect(s.dm.phase).toBe('idle');
+  });
+
+  it('ends the fight with no wound after a hit that deals 0 damage (srd:rule:damage-and-healing-damage-rolls)', async () => {
+    // STR and DEX 4: the Dagger deals 1d4 − 3, so a 1 on the die comes to −2, which counts as 0 damage.
+    const f = await fightWithDamageDie(sampleCharacter({ abilityScores: { str: 4, dex: 4, con: 13, int: 17, wis: 12, cha: 10 } }), 1);
+    expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 0, clampedFrom: -2 } });
+    expect(f.toolLines).toContain('update_combat: Cutpurse takes 0 damage (unhurt)');
+    expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse broke and ran, unhurt.');
+    expect(f.everything).not.toContain('bleeding');
+  });
+
+  it('keeps the cutpurse bleeding after a hit that deals damage', async () => {
+    // The sample hero's Dagger deals 1d4 + 2: a 1 on the die is 3 damage.
+    const f = await fightWithDamageDie(sampleCharacter(), 1);
+    expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 3 } });
+    expect(f.toolLines).toContain('update_combat: Cutpurse takes 3 damage (scratched)');
+    expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse broke and ran, bleeding.');
+  });
+
+  it('leaves the cutpurse down after a hit that drops it to 0 Hit Points (srd:rule:damage-and-healing-dropping-to-0-hit-points)', async () => {
+    // "When a creature drops to 0 Hit Points, it either dies outright or falls unconscious". DEX 20: the Dagger deals
+    // 1d4 + 5, so a 4 on the die is 9 damage, all of the cutpurse's 9 Hit Points.
+    const f = await fightWithDamageDie(sampleCharacter({ abilityScores: { str: 10, dex: 20, con: 13, int: 17, wis: 12, cha: 10 } }), 4);
+    expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 9 } });
+    expect(f.toolLines).toContain('update_combat: Cutpurse takes 9 damage — down!');
+    expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse crumpled to the floor and lay still.');
+    expect(f.everything).not.toContain('broke and ran');
+    // The narration after the fight doesn't speak of the cutpurse as gone.
+    expect(f.everything).toContain('On the floor, dropped in the scuffle, lies a tin token');
+    expect(f.everything).not.toContain('where the cutpurse stood');
   });
 });
 

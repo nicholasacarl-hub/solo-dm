@@ -23,6 +23,7 @@ import {
   rollDice,
   rollRequestModifier,
   rollSituation,
+  rollsADie,
   unarmedDamageExpression,
   weaponMagicBonus,
   formatModifier,
@@ -189,14 +190,6 @@ function prepareRequest(c: Character, req: PlayerRollRequest): PlayerRollRequest
   }
 }
 
-function rollsADie(expression: string | undefined): boolean {
-  try {
-    return parseDice(expression ?? '1d20').some((t) => t.kind === 'dice');
-  } catch {
-    return true;
-  }
-}
-
 function rollLocally(ctx: ToolContext, req: PlayerRollRequest, modifier: number): D20TestResult {
   const rng = ctx.deps.rng;
   if (D20_TYPES.has(req.rollType)) {
@@ -305,7 +298,7 @@ export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollReque
   }
 
   // A roll without dice (an Unarmed Strike's flat 1 + STR) has nothing to roll and no die for Heroic Inspiration.
-  const auto = campaign.settings.playerRollMode === 'auto' || (!d20 && !rollsADie(request.expression));
+  const auto = campaign.settings.playerRollMode === 'auto' || (!d20 && !rollsADie(request.expression ?? '1d20'));
   const rolled = auto ? { result: rollLocally(ctx, request, modifier), manual: false } : await rollWithPlayer(ctx, request, modifier, label);
   let result = rolled.result;
 
