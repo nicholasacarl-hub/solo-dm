@@ -58,6 +58,17 @@ const wearing = (c: Character, ...items: Array<Partial<InventoryItem> & { name: 
   ...c,
   inventory: items.map((i, n) => ({ id: `w${n}`, quantity: 1, equipped: true, ...i })),
 });
+/** The SRD magic armor these tests wear whose entry requires attunement. */
+const NEEDS_ATTUNEMENT = new Set(['armor-of-invulnerability', 'dragon-scale-mail', 'shield-of-the-cavalier']);
+/** An item linked to an SRD magic armor or shield as a link copies it (id, magic item, the entry's attunement). */
+const srdArmor = (slug: string, name: string, extra: Partial<InventoryItem> = {}): Partial<InventoryItem> & { name: string } => ({
+  name,
+  compendiumId: `srd:magic-item:${slug}`,
+  category: 'magic-item',
+  magic: true,
+  requiresAttunement: NEEDS_ATTUNEMENT.has(slug),
+  ...extra,
+});
 
 describe('basic numbers', () => {
   it('ability modifiers follow floor((score - 10) / 2)', () => {
@@ -385,6 +396,42 @@ describe('Speed from class features (SRD 5.2.1 srd:rule:monk-unarmored-movement,
     });
   });
 
+  it('SRD magic armor is the armor it is made of: Heavy, its Strength (none for Mithral), or of unknown type (srd:magic-item:dwarven-plate)', () => {
+    const str = (n: number) => ({ ...mira().abilityScores, str: n });
+    // Dwarven Plate as Plate Armor at STR 13: no Fast Movement in Heavy armor, and 10 ft for Plate Armor's Strength 15.
+    expect(speedDetails(wearing(barbarian(5, { abilityScores: str(13) }), srdArmor('dwarven-plate', 'Dwarven Plate (Plate Armor)')))).toMatchObject({
+      speed: 20,
+      raised: 30,
+      off: ['Fast Movement: no +10 ft in Heavy armor'],
+      notes: ['Dwarven Plate (Plate Armor) needs Strength 15: −10 ft'],
+    });
+    // srd:magic-item:mithral-armor: "If the armor … has a Strength requirement, the mithral version of the armor
+    // doesn't."
+    expect(speedDetails(wearing(barbarian(5, { abilityScores: str(10) }), srdArmor('mithral-armor', 'Mithral Armor (Plate Armor)')))).toMatchObject({
+      speed: 30,
+      off: ['Fast Movement: no +10 ft in Heavy armor'],
+      notes: [],
+    });
+    // Read as the AC reads it, whatever category it carries past the ones the armor readers skip: a suit tagged "other"
+    // costs its 10 ft (srd:magic-item:armor-of-invulnerability), as a Plate Armor tagged so does.
+    const invulnerable = srdArmor('armor-of-invulnerability', 'Armor of Invulnerability', { category: 'other', attuned: true });
+    expect(speedDetails(wearing(mira({ abilityScores: str(10) }), invulnerable))).toMatchObject({
+      speed: 20,
+      notes: ['Armor of Invulnerability needs Strength 15: −10 ft'],
+    });
+    expect(effectiveSpeed(wearing(mira({ abilityScores: str(10) }), { name: 'Plate Armor', category: 'other' }))).toBe(20);
+    // A choice entry named without its armor may be Heavy: withheld, as other armor the app can't identify
+    // (srd:rule:ranger-roving).
+    const chain = srdArmor('elven-chain', 'Elven Chain');
+    expect(speedDetails(wearing(barbarian(5), chain))).toMatchObject({ speed: 30, off: ['Fast Movement: no +10 ft (Elven Chain: armor type unknown)'], notes: [] });
+    expect(speedDetails(wearing(ranger(6), chain)).off).toEqual(['Roving: no +10 ft (Elven Chain: armor type unknown)']);
+    // A magic Shield stops Unarmored Movement as a Shield does (srd:rule:monk-unarmored-movement).
+    expect(speedDetails(wearing(monk(2), srdArmor('sentinel-shield', 'Sentinel Shield')))).toMatchObject({
+      speed: 30,
+      off: ['Unarmored Movement: no +10 ft in armor or with a Shield'],
+    });
+  });
+
   it('multiclass bonuses add up, each by its own class level (srd:rule:multiclassing-class-features: "When you gain a new level in a class, you get its features for that level.")', () => {
     // Different features; the multiclass rules name special cases only for "Extra Attack, Spellcasting, and features (such
     // as Unarmored Defense) that give you alternative ways to calculate your Armor Class".
@@ -611,6 +658,116 @@ describe('computeArmorClass', () => {
     expect(isFightingStyle({ name: 'Archery Expert', source: 'feat' }, 'Archery')).toBe(false);
     const ring = wearing(mira(), { name: 'Ring of Protection', category: 'magic-item', attuned: true });
     expect(computeArmorClass(ring, []).ac).toBe(13);
+  });
+});
+
+describe('SRD magic armor and shields count as the armor they are made of (srd:rule:magic-item-categories-armor)', () => {
+  const fighter = mira({ armorTraining: ['Light armor', 'Medium armor', 'Heavy armor', 'Shields'] });
+  const mail = { name: 'Chain Mail', category: 'armor' } as const;
+  const scaleMail = srdArmor('dragon-scale-mail', 'Dragon Scale Mail');
+  const cavalier = srdArmor('shield-of-the-cavalier', 'Shield of the Cavalier');
+
+  it("works out the AC from its armor's numbers plus its own bonus, once attuned when it needs that (srd:magic-item:dragon-scale-mail; srd:rule:magic-items-attunement)", () => {
+    expect(computeArmorClass(wearing(fighter, scaleMail))).toEqual({ ac: 16, formula: 'Dragon Scale Mail 14 + DEX 2' });
+    expect(computeArmorClass(wearing(fighter, { ...scaleMail, attuned: true }))).toEqual({ ac: 17, formula: 'Dragon Scale Mail 14 + DEX 2 + 1 (magic)' });
+    // srd:magic-item:dwarven-plate: "you gain a +2 bonus to Armor Class", no attunement.
+    expect(computeArmorClass(wearing(fighter, srdArmor('dwarven-plate', 'Dwarven Plate (Plate Armor)')))).toEqual({
+      ac: 20,
+      formula: 'Dwarven Plate (Plate Armor) 18 + 2 (magic)',
+    });
+    expect(computeArmorClass(wearing(fighter, srdArmor('mithral-armor', 'Mithral Armor (Plate Armor)')))).toEqual({ ac: 18, formula: 'Mithral Armor (Plate Armor) 18' });
+    // srd:magic-item:shield-of-the-cavalier: "While holding this Shield, you have a +2 bonus to Armor Class", once
+    // attuned.
+    expect(computeArmorClass(wearing(fighter, mail, cavalier))).toEqual({ ac: 18, formula: 'Chain Mail 16 + Shield 2' });
+    expect(computeArmorClass(wearing(fighter, mail, { ...cavalier, attuned: true }))).toEqual({ ac: 20, formula: 'Chain Mail 16 + Shield 4 (+2 magic)' });
+  });
+
+  it('Elven Chain needs no armor training; Mithral Armor needs its armor\'s (srd:magic-item:elven-chain; srd:rule:equipment-armor-training)', () => {
+    // An untrained Wizard: "You are considered trained with this armor even if you lack training with Medium or Heavy
+    // armor."
+    expect(computeArmorClass(wearing(mira(), srdArmor('elven-chain', 'Elven Chain (Chain Shirt)')))).toEqual({
+      ac: 16,
+      formula: 'Elven Chain (Chain Shirt) 13 + DEX 2 + 1 (magic)',
+    });
+    expect(computeArmorClass(wearing(mira(), srdArmor('mithral-armor', 'Mithral Armor (Plate Armor)')))).toEqual({
+      ac: 18,
+      formula: 'Mithral Armor (Plate Armor) 18 (untrained in heavy armor: Disadvantage on STR/DEX D20 Tests and no spellcasting)',
+    });
+  });
+
+  it("counts only the counted suit's own bonus, and nothing for magic armor not worn (srd:rule:magic-items-wearing-and-wielding-items)", () => {
+    expect(computeArmorClass(wearing(fighter, mail, srdArmor('dwarven-plate', 'Dwarven Plate (Plate Armor)')))).toEqual({
+      ac: 20,
+      formula: 'Dwarven Plate (Plate Armor) 18 + 2 (magic) (only one suit of armor counts)',
+    });
+    expect(computeArmorClass(wearing(fighter, { name: 'Plate Armor', category: 'armor' }, srdArmor('glamoured-studded-leather', 'Glamoured Studded Leather')))).toEqual({
+      ac: 18,
+      formula: 'Plate Armor 18 (only one suit of armor counts)',
+    });
+    // Attuned but not worn: "Magic armor must be donned".
+    expect(computeArmorClass(wearing(fighter, mail, { ...cavalier, attuned: true, equipped: false }))).toEqual({ ac: 16, formula: 'Chain Mail 16' });
+    expect(computeArmorClass(wearing(fighter, { ...scaleMail, attuned: true, equipped: false }))).toEqual({ ac: 12, formula: '10 + DEX 2' });
+  });
+
+  it('a magic Shield ends Monk Unarmored Defense as a Shield does (srd:rule:monk-unarmored-defense; srd:magic-item:sentinel-shield)', () => {
+    const monk = mira({ classes: [{ classId: 'srd:class:monk', name: 'Monk', level: 2, hitDie: 8, casterType: 'none' }], spellcasting: undefined });
+    expect(computeArmorClass(monk)).toEqual({ ac: 13, formula: 'Unarmored Defense: 10 + DEX 2 + WIS 1' });
+    expect(computeArmorClass(wearing(monk, srdArmor('sentinel-shield', 'Sentinel Shield')))).toEqual({
+      ac: 12,
+      formula: '10 + DEX 2 (no Shield training: the Shield gives no AC)',
+    });
+  });
+
+  it('keeps the AC for an entry with a choice of armor named without it, as for armor the app can\'t identify (srd:magic-item:elven-chain)', () => {
+    expect(computeArmorClass(wearing(fighter, srdArmor('elven-chain', 'Elven Chain')))).toEqual({ ac: 12, formula: 'Elven Chain (stats unknown — AC kept at 12)' });
+  });
+
+  it('syncArmorClass: a bare choice entry keeps the AC with words saying how to name it; other unknown armor keeps its words', () => {
+    const bare = syncArmorClass(fighter, wearing(fighter, srdArmor('mithral-armor', 'Mithral Armor')));
+    expect(bare.character).toMatchObject({ armorClass: 12, acFormula: 'Mithral Armor (stats unknown — AC kept at 12)' });
+    expect(bare.events).toEqual([
+      {
+        type: 'warning',
+        message:
+          'AC kept at 12: Mithral Armor can be any Medium or Heavy armor but Hide Armor, and its name doesn\'t say which: replace it with one that does, as "Mithral Armor (Plate Armor)", or set the AC by hand.',
+      },
+    ]);
+    const coat = syncArmorClass(fighter, wearing(fighter, { name: 'Dragonhide Coat', category: 'armor' }));
+    expect(coat.events).toEqual([{ type: 'warning', message: "AC kept at 12: Dragonhide Coat's armor stats are unknown, so set the AC by hand." }]);
+  });
+
+  it('syncArmorClass: a hero already wearing one catches up on taking it off and putting it back on', () => {
+    // AC 12 worked out while the app didn't read Dragon Scale Mail.
+    const worn = wearing({ ...fighter, armorClass: 12, acFormula: '10 + DEX 2' }, { ...scaleMail, attuned: true });
+    const off = { ...worn, inventory: worn.inventory.map((i) => ({ ...i, equipped: false })) };
+    const unequipped = syncArmorClass(worn, off);
+    expect(unequipped).toEqual({ character: off, events: [] });
+    const on = syncArmorClass(unequipped.character, worn);
+    expect(on.character).toMatchObject({ armorClass: 17, acFormula: 'Dragon Scale Mail 14 + DEX 2 + 1 (magic)' });
+    expect(on.events).toEqual([{ type: 'combat', message: 'AC 12 → 17 (Dragon Scale Mail 14 + DEX 2 + 1 (magic))' }]);
+  });
+
+  it('syncArmorClass: an AC set by hand is kept, and each step says what gear now gives', () => {
+    const worn = wearing({ ...fighter, armorClass: 16, acFormula: 'set by the DM: a lucky charm' }, { ...scaleMail, attuned: true });
+    const off = { ...worn, inventory: worn.inventory.map((i) => ({ ...i, equipped: false })) };
+    const unequipped = syncArmorClass(worn, off);
+    expect(unequipped.character.armorClass).toBe(16);
+    expect(unequipped.events).toEqual([
+      {
+        type: 'warning',
+        message:
+          "AC kept at 16: it differs from the 17 that gear and features gave, so it may include an effect the app doesn't count or a manual change. Gear and features now give AC 12 (10 + DEX 2); update the AC if that is right.",
+      },
+    ]);
+    const on = syncArmorClass(unequipped.character, worn);
+    expect(on.character.armorClass).toBe(16);
+    expect(on.events).toEqual([
+      {
+        type: 'warning',
+        message:
+          "AC kept at 16: it differs from the 12 that gear and features gave, so it may include an effect the app doesn't count or a manual change. Gear and features now give AC 17 (Dragon Scale Mail 14 + DEX 2 + 1 (magic)); update the AC if that is right.",
+      },
+    ]);
   });
 });
 
@@ -1279,8 +1436,8 @@ describe('AC from spells: Mage Armor and Shield of Faith (srd:spell:mage-armor; 
 
     it('armor the app can\'t identify, newly worn, keeps the parts of the bonus spells the AC counted (E4/S1; srd:spell:shield-of-faith)', () => {
       const faithful = withSpells(mailed({ armorClass: 18, acFormula: 'Chain Mail 16 + Shield of Faith 2' }), 'Shield of Faith');
-      // Chain Mail off, Elven Chain on (srd:magic-item:elven-chain, whose entry gives the engine no armor stats). The
-      // armor's part keeps the AC less the +2 its parts add (E3), so it reads as 18.
+      // Chain Mail off, an "Elven Chain" on that isn't linked to srd:magic-item:elven-chain (no compendium id), so
+      // armor the app can't identify. The armor's part keeps the AC less the +2 its parts add (E3), so it reads as 18.
       const swapped = syncArmorClass(faithful, wearing(faithful, { name: 'Elven Chain', category: 'armor' }));
       expect(swapped.character).toMatchObject({ armorClass: 18, acFormula: 'Elven Chain (stats unknown — AC kept at 16) + Shield of Faith 2' });
       expect(countedAcSpells(swapped.character)).toEqual(['Shield of Faith']);
@@ -1960,6 +2117,14 @@ describe("Martial Arts stops in armor or with a Shield, the builder's attacks to
       // A die that isn't Martial Arts' (a feat's, on a Strength strike) stays.
       expect(attackDamageExpression(c, { ...strike, ability: 'str', scaling: undefined, damage: '1d4' })).toBe('1d4+1');
     }
+  });
+
+  it('a magic Shield stops Martial Arts as a Shield does (srd:rule:monk-martial-arts; srd:magic-item:sentinel-shield)', () => {
+    const sentinel: InventoryItem = { ...srdArmor('sentinel-shield', 'Sentinel Shield'), id: 'ss', quantity: 1, equipped: true };
+    const c = hero([monk5], [sentinel]);
+    expect(numbers(c, strike)).toEqual([4, '2']);
+    expect(numbers(c, spear)).toEqual([4, '1d6+1']);
+    expect(unarmedDamageExpression(c)).toBe('2');
   });
 
   it("prices the app's own Shield, a strike off a sheet without one, low Strength and a Dagger whose properties weren't read", () => {

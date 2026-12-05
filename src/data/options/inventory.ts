@@ -6,6 +6,8 @@
  *
  * Owner: E4. Pure. Used by the sheet's Add item form and the DM's inventory_add.
  */
+import { isSrdMagicArmorId } from '@/engine/armorData';
+import { noteOf, withoutNote } from '@/engine/util';
 import { nameKey } from '@/lib/id';
 import type { CompendiumEntry, EquipmentOption, ImportedRef, InventoryItem, ItemBonuses } from '@/types';
 import { describeOption } from './describe';
@@ -86,9 +88,27 @@ export function inventoryFromEntry(entry: CompendiumEntry, quantity: number, cat
 }
 
 /**
+ * An SRD magic armor or shield named the SRD's way, with one trailing note ("+1 Armor (Plate Armor)",
+ * srd:rule:magic-item-rarity): "Elven Chain (Chain Shirt)" is srd:magic-item:elven-chain, taken by its id with `get`,
+ * never by the by-name ranking, so a book's "Elven Chain" doesn't block it. Its name is the entry's plus the note as
+ * written ("elven chain (chain mail)" → "Elven Chain (chain mail)"). Null for any other name, or an id `get` lacks.
+ */
+export function srdArmorWithNote(
+  name: string,
+  get: (id: string) => CompendiumEntry | undefined,
+): { entry: CompendiumEntry; name: string } | null {
+  const note = noteOf(name);
+  if (note === null) return null;
+  const id = `srd:magic-item:${nameKey(withoutNote(name))}`;
+  const entry = isSrdMagicArmorId(id) ? get(id) : undefined;
+  return entry?.kind === 'magic-item' ? { entry, name: `${entry.name} (${note})` } : null;
+}
+
+/**
  * The inventory item an exact name links to: a catalog option (same book first, then the SRD), else a
- * magic item or item entry the index finds by that name. Null when nothing matches exactly (the item
- * is then added as plain text, as before).
+ * magic item or item entry the index finds by that name, else (with `getEntry`) an SRD magic armor or
+ * shield named with a note (srdArmorWithNote). Null when nothing matches (the item is then added as
+ * plain text, as before).
  */
 export function linkInventoryItem(
   name: string,
@@ -96,10 +116,14 @@ export function linkInventoryItem(
   catalog: readonly EquipmentOption[],
   findEntry?: (name: string) => CompendiumEntry | undefined,
   preferSourceId?: string,
+  getEntry?: (id: string) => CompendiumEntry | undefined,
 ): Omit<InventoryItem, 'id'> | null {
   const option = findCatalogOption(name, catalog, preferSourceId);
   if (option) return inventoryFromOption(option, quantity, catalog);
   const entry = findEntry?.(name);
-  if (!entry || (entry.kind !== 'magic-item' && entry.kind !== 'item') || nameKey(entry.name) !== nameKey(name)) return null;
-  return inventoryFromEntry(entry, quantity, catalog);
+  if (entry && (entry.kind === 'magic-item' || entry.kind === 'item') && nameKey(entry.name) === nameKey(name)) {
+    return inventoryFromEntry(entry, quantity, catalog);
+  }
+  const noted = getEntry ? srdArmorWithNote(name, getEntry) : null;
+  return noted ? { ...inventoryFromEntry(noted.entry, quantity, catalog), name: noted.name } : null;
 }

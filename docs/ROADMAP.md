@@ -296,11 +296,12 @@ The first version of structured imports deliberately leaves these out:
   started before that line keeps its frozen prompt without it, so until the next session its DM may still pass a
   negative total and have it refused. And the floor applies to an expression's whole total: damage of two types given
   as one expression (a weak hit's 1d4-3 with a smite's 2d8) lets the penalty take from the other type's dice.
-- **Magic armor added by name**: an SRD magic armor or shield whose name doesn't name its base item (Mithral Armor,
-  Elven Chain, Sentinel Shield, Animated Shield) is linked as a magic item, not armor: it doesn't change the AC (the DM
-  sets it) and doesn't stop Martial Arts, Unarmored Defense or Unarmored Movement, and a Heavy one (Armor of
-  Invulnerability, Dwarven Plate) doesn't stop Fast Movement or Roving. The link would need the entry's armor category
-  and its base item's numbers, as a book's magic armor gets them.
+- **Magic armor named without its armor**: an SRD magic armor whose entry allows several armors counts as armor of
+  unknown type under its bare name until replaced with "Name (Armor)" (one note; a "(+1)" in it isn't read), meanwhile
+  bringing no untrained Disadvantage; "Elven Chain Shirt" or "Mithral Half Plate" don't link; the "+1, +2, or +3"
+  entries count their armor without the +N (name it "+2 Shield" instead); a bare name a book or homebrew entry also has
+  links to that entry, a plain magic item when its base is a choice (`src/data/structured/merge.ts:377-378`); a hero
+  already wearing one keeps the stored AC until re-equipping it.
 - **Telling a book read again from another book**: a hero's class, subclass, species or background whose book is
   switched off or gone is looked up again by its book's fingerprint, then its source and title, then any book's
   option of its name, so another book's option of that name stands in (a 2014 printing for a 2024 one of the same

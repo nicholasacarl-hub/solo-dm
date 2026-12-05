@@ -1257,6 +1257,74 @@ describe("a feat's numbers when the DM records it (features_add)", () => {
   });
 });
 
+describe('SRD magic armor the DM adds counts as the armor it is made of (srd:rule:magic-item-categories-armor)', () => {
+  // The two SRD entries beside the shared rules, with the compendium's data (neither requires attunement).
+  const rules = [
+    ...RULES,
+    entry('srd:magic-item:elven-chain', 'Elven Chain', 'magic-item', { category: 'armor', rarity: 'rare', attunement: false, baseItem: 'Chain Mail or Chain Shirt' }),
+    entry('srd:magic-item:mithral-armor', 'Mithral Armor', 'magic-item', { category: 'armor', rarity: 'uncommon', attunement: false, baseItem: 'Any Medium or Heavy, Except Hide Armor' }),
+  ];
+  const fighter4 = (extra: Partial<Character> = {}) => hero({ classId: FIGHTER.id, name: 'Fighter', level: 4, hitDie: 10 }, extra);
+
+  it('settles a bare Elven Chain in one call: removed, added with its armor in a note, and worn (srd:magic-item:elven-chain)', async () => {
+    // Worn under its bare name, it is armor of unknown type, and the sheet keeps its AC.
+    const bare = { id: 'ec', name: 'Elven Chain', quantity: 1, equipped: true, category: 'magic-item' as const, magic: true, requiresAttunement: false, compendiumId: 'srd:magic-item:elven-chain' };
+    const h = setup({ rules, character: fighter4({ inventory: [bare], armorClass: 12, acFormula: 'Elven Chain (stats unknown — AC kept at 12)' }) });
+    const out = await h.run('update_character', {
+      inventory_remove: [{ name: 'Elven Chain' }],
+      inventory_add: [{ name: 'Elven Chain (Chain Shirt)', quantity: 1 }],
+      inventory_update: [{ name: 'Elven Chain (Chain Shirt)', equipped: true }],
+    });
+    expect(out.isError).toBeUndefined();
+    // "You gain a +1 bonus to Armor Class while you wear this armor": a Chain Shirt's 13 + DEX 2, and the +1.
+    expect(out.content).toContain('AC 12 → 16 (Elven Chain (Chain Shirt) 13 + DEX 2 + 1 (magic))');
+    expect(h.sheet().armorClass).toBe(16);
+    expect(h.sheet().inventory).toEqual([expect.objectContaining({ name: 'Elven Chain (Chain Shirt)', compendiumId: 'srd:magic-item:elven-chain', equipped: true })]);
+  });
+
+  it("gives the engine's words when the DM dons a bare Elven Chain over an AC the app worked out (srd:magic-item:elven-chain)", async () => {
+    const h = setup({ rules, character: fighter4() });
+    const out = await h.run('update_character', {
+      inventory_add: [{ name: 'Elven Chain', quantity: 1 }],
+      inventory_update: [{ name: 'Elven Chain', equipped: true }],
+    });
+    expect(out.isError).toBeUndefined();
+    expect(h.sheet().armorClass).toBe(12);
+    // The player's equip notice gets these words too; "set armor_class by hand." is for an AC set by hand (below).
+    expect(out.content).toContain(
+      'AC kept at 12: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn\'t say which: replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand.',
+    );
+    expect(out.content).not.toContain('armor_class');
+  });
+
+  it('says how to settle a bare Mithral Armor donned over a hand-set AC (srd:magic-item:mithral-armor)', async () => {
+    const h = setup({ rules, character: fighter4({ armorClass: 15, acFormula: 'set by the DM: Mage Armor' }) });
+    const added = await h.run('update_character', { inventory_add: [{ name: 'Mithral Armor', quantity: 1 }] });
+    expect(added.isError).toBeUndefined();
+    expect(h.sheet().inventory).toEqual([expect.objectContaining({ name: 'Mithral Armor', compendiumId: 'srd:magic-item:mithral-armor' })]);
+    const donned = await h.run('update_character', { inventory_update: [{ name: 'Mithral Armor', equipped: true }] });
+    expect(h.sheet().armorClass).toBe(15);
+    expect(donned.content).toContain(
+      'AC stays 15 (set by hand): Mithral Armor can be any Medium or Heavy armor but Hide Armor, and its name doesn\'t say which: replace it with one that does, as "Mithral Armor (Plate Armor)", or set armor_class by hand.',
+    );
+  });
+
+  it("a book's Elven Chain takes the bare name, and the name with its armor in a note still links to the SRD's", async () => {
+    const h = setup({ rules: [...rules, entry('lib:gloam:910', 'Elven Chain', 'magic-item', { rarity: 'rare', attunement: false })] });
+    const out = await h.run('update_character', {
+      inventory_add: [
+        { name: 'Elven Chain', quantity: 1 },
+        { name: 'Elven Chain (Chain Mail)', quantity: 1 },
+      ],
+    });
+    expect(out.isError).toBeUndefined();
+    const itemOf = (name: string) => h.sheet().inventory.find((i) => i.name === name);
+    expect(itemOf('Elven Chain')).toMatchObject({ compendiumId: 'lib:gloam:910', ref: { entryId: 'lib:gloam:910' } });
+    expect(itemOf('Elven Chain (Chain Mail)')).toMatchObject({ compendiumId: 'srd:magic-item:elven-chain', magic: true, requiresAttunement: false });
+    expect(itemOf('Elven Chain (Chain Mail)')?.ref).toBeUndefined();
+  });
+});
+
 describe('a hand-set AC the new gear only matches: what it may have counted (H1/P1)', () => {
   const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const, armor: { kind: 'armor' as const, armorType: 'heavy' as const, baseAc: 16, dexCap: 0 } };
   const shield = { id: 'sh', name: 'Shield', quantity: 1, equipped: false, category: 'shield' as const, armor: { kind: 'shield' as const, baseAc: 2, dexCap: 0 } };

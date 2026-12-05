@@ -117,9 +117,10 @@ sources the Advantage line lists) and leave the rest to the DM: the Proficiency 
 weapon, cover, a fighting style, a spell such as Bless, and for items a bonus an item's text gives only sometimes, a
 condition that stops a counted one (an attack made with the plain Dagger of a pair), the bonuses tagged "not counted by
 the app", a magic weapon's +N off the sheet's attacks or in its own text, magic ammunition's, and any bonus of an SRD or
-homebrew item (the app reads no text there; it counts only the Ring and Cloak of Protection, Bracers of Defense, and a
-"+N" armor, shield or weapon by name), applied by adjusting the AC or DC it passes (extra damage goes in the damage
-roll's `expression`; a die such as Bless's is rolled first) and told to the player in a line; the order of truth says an
+homebrew item (the app reads no text there; it counts only the Ring and Cloak of Protection, Bracers of Defense, a "+N"
+armor, shield or weapon by name, and an SRD magic armor's or shield's own bonus by its entry), applied by adjusting the
+AC or DC it passes (extra damage goes in the damage roll's `expression`; a die such as Bless's is rolled first) and told
+to the player in a line; the order of truth says an
 item's own text (or a recorded ruling) beats a number the app worked out from it, and the player's inventory says which
 attack counts a weapon's +N or, for a book's numbers no attack is for, that the DM adds it, so nobody adds them twice.
 An AC the DM sets by hand (`armor_class`, for Haste or a homebrew effect; Mage Armor and Shield of Faith are
@@ -144,6 +145,26 @@ lines, cards, memory excerpts, rules excerpts, refused-call previews, the sheet)
 so no request carries half an emoji, and closes a wrapper it cuts inside. A journal line cut at 300
 characters points to `search_memory`, which puts an entry whose name the query is (case and spacing aside)
 first and whole.
+
+**SRD magic armor and shields** (`srdMagicArmor`, src/engine/armorData.ts) count as the armor they are made of. The
+engine's table (`SRD_MAGIC_ARMOR`) holds the 19 SRD 5.2.1 magic items of category Armor by compendium id, each with its
+base item as the SRD writes it ("Scale Mail", "Chain Mail or Chain Shirt", "Any Medium or Heavy, Except Hide Armor")
+and its own AC bonus. An item is read by its `compendiumId` alone, never by its name, and only when it has no armor
+numbers of its own (an item's own `armor` wins, and its own `bonuses` stand in for the table's bonus) and a category
+that may be armor (none, armor, shield, magic item or other); past that, the table says armor or Shield, whatever the
+category, and the sheet's Equip puts away the other suit or Shield by it. An entry with one base is that armor; with
+several, a note naming one picks it, the SRD's way ("Elven Chain (Chain Shirt)"; SRD 5.2.1 Magic Item Rarity: "+1
+Armor (Plate Armor)"), and a name so written links to the entry of the name before the note (`srdArmorWithNote`, in
+the sheet's Add item and `inventory_add`, after the exact links). Otherwise it is armor of unknown type, worn armor
+like any armor the app can't identify (but with no Stealth or untrained Disadvantage): the AC is kept, and the warning
+says how to settle it ("AC kept at 12: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn't say which:
+replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand.";
+over an AC set by hand, the DM's tool result says "AC stays 15 (set by hand): … set armor_class by hand."). The item's
+own bonus ("Dwarven Plate (Plate Armor) 18 + 2 (magic)") counts while it is worn, and attuned if it requires attunement
+(SRD 5.2.1 Attunement). The "Armor, +1, +2, or +3" and "Shield, +1, +2, or +3" entries count their armor without the +N
+(a "+2 Shield" counts its +2 by name, as before). Mithral Armor drops its armor's Strength and Stealth Disadvantage, and
+Elven Chain counts as armor the hero is trained in. It is all worked out on read, with no stored field or migration: a
+hero already wearing one keeps the stored AC until taking it off and putting it back on.
 
 **Attack damage** (`attackDamageExpression`, src/engine/rules.ts) is the one source for an attack's damage: the Combat
 tab, the builder's preview, the DM's sheet lines, the roll dialog and every roll result read it. The ability modifier
@@ -549,8 +570,9 @@ class the builder data lacks) adds neither the spells nor the castings, and a la
 transformation's change, a DM's ruling); the class features that raise it are worked out whenever it is read, never
 stored (`speedDetails`, src/engine/rules.ts). Unarmored Movement gives +10 ft at Monk 2, growing to +30 ft at 18 (the
 Monk Features table), while the Monk wears no armor and wields no Shield (the Martial Arts test: armor the app can't
-identify counts as armor); Fast Movement at Barbarian 5 and Roving at Ranger 6 give +10 ft each out of Heavy armor (a
-Shield doesn't stop them, and armor the app can't identify withholds them, saying so). Class levels count by
+identify counts as armor, as does an SRD magic armor whose name doesn't say which armor it is); Fast Movement at
+Barbarian 5 and Roving at Ranger 6 give +10 ft each out of Heavy armor (a Shield doesn't stop them, and armor the app
+can't identify withholds them, saying so). Class levels count by
 `rulesClassFor` (a 2024 book's class stands in; an older-edition one gets none), and a multiclass hero's bonuses add up.
 Dead, a condition that makes the Speed 0 and a stored Speed of 0 stay 0 ("can't increase"); otherwise the bonuses come
 first, then heavy armor below its Strength and Exhaustion. The app's ruling, not SRD text: a standing bonus raises the
@@ -1189,8 +1211,10 @@ way). Its
 reminders name the Additional Fighting Style choice, and say a subclass feature is still to add unless the level-up
 added this level's (a feature caught up from an earlier level, by its book's level, doesn't count). Items copy numbers, never text: armor
 stats, bonuses and attunement travel on the inventory item, so AC works in the DM's tools and on
-another device. Accepted spells join spell lists and area templates. A template that comes from a spell's text is read
-from the spell's own text, not from a creature's stat block printed inside it (a summoning spell's spirit or steed).
+another device; an SRD magic armor or shield carries only its compendium id, and its numbers come from the engine's
+table by that id (`SRD_MAGIC_ARMOR`). Accepted spells join spell lists and area templates. A template that comes from a
+spell's text is read from the spell's own text, not from a creature's stat block printed inside it (a summoning spell's
+spirit or steed).
 
 Name lookups rank this campaign's homebrew, shared homebrew, **reviewed imports** (and a book's own
 rules text), the SRD, then **unreviewed imported entities** — so a thin unreviewed duplicate never

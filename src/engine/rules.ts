@@ -23,7 +23,7 @@ import {
   type SkillBonus,
 } from '@/types';
 import { nameKey } from '@/lib/id';
-import { resolveArmor, wornArmor, type WornArmor } from './armorData';
+import { unknownArmorWords, wornArmor, type WornArmor } from './armorData';
 import { rulesClassFor } from './classData';
 import { INCAPACITATING_CONDITIONS, SPEED_ZERO_CONDITIONS, conditionKey, conditionName } from './conditions';
 import {
@@ -582,8 +582,9 @@ function unarmoredMovementFeet(monkLevel: number): number {
  * Why Heavy armor withholds Fast Movement and Roving ("while you aren't wearing Heavy armor"): "in Heavy armor" for
  * equipped armor whose type is heavy, or whose stored stats give no type and a DEX cap of 0 (SRD 5.2.1 srd:rule:armor:
  * "Every type of armor falls into a category: Light, Medium, or Heavy"); never a Shield, which neither feature
- * mentions. Armor the app can't identify (category armor, no stats) may be Heavy, so it withholds them too:
- * "(Mithral Coat: armor type unknown)". Null when no such armor is worn.
+ * mentions. Armor the app can't identify (category armor, no stats; or an SRD magic armor whose name doesn't say which
+ * of its entry's armors it is) may be Heavy, so it withholds them too: "(Mithral Coat: armor type unknown)". Null when
+ * no such armor is worn.
  */
 function heavyArmorReason(c: Character): string | null {
   const { known, unknown } = wornArmor(c.inventory);
@@ -634,13 +635,15 @@ function sheetOtherSpeeds(c: Character, roving: boolean, speed: number): Partial
   return other;
 }
 
-/** Heavy armor below its Strength requirement costs 10 ft of Speed (SRD 5.2.1 Armor table). */
+/**
+ * Heavy armor below its Strength requirement costs 10 ft of Speed (SRD 5.2.1 Armor table), read from worn armor as
+ * the AC reads it (wornArmor).
+ */
 function heavyArmorNote(c: Character): string | null {
   const strength = abilityScore(c, 'str');
-  for (const item of c.inventory) {
-    if (!item.equipped) continue;
-    const stats = item.category === undefined || item.category === 'armor' || item.category === 'magic-item' ? resolveArmor(item) : null;
-    if (stats?.strength && strength < stats.strength) return `${stats.name} needs Strength ${stats.strength}: ${MINUS}10 ft`;
+  for (const { stats } of wornArmor(c.inventory).known) {
+    if (stats.kind !== 'armor' || !stats.strength || strength >= stats.strength) continue;
+    return `${stats.name} needs Strength ${stats.strength}: ${MINUS}10 ft`;
   }
   return null;
 }
@@ -941,7 +944,7 @@ export function computeArmorClass(c: Character, catalog: readonly EquipmentOptio
 
   if (armors.length > 1) notes.push('only one suit of armor counts');
   const armorType = base.worn?.stats.armorType;
-  if (armorType && !hasArmorTraining(c, armorType)) {
+  if (armorType && !hasArmorTraining(c, armorType) && !base.worn?.stats.trained) {
     notes.push(`untrained in ${armorType} armor: Disadvantage on STR/DEX D20 Tests and no spellcasting`);
   }
   if (shield) {
@@ -1027,7 +1030,7 @@ function namesStyle(name: string, style: string): boolean {
 export function unknownWornArmor(c: Character, catalog: readonly EquipmentOption[]): InventoryItem | undefined {
   const { known, unknown } = wornArmor(c.inventory, catalog);
   if (known.some((w) => w.stats.kind === 'armor')) return undefined;
-  return unknown.find((i) => i.category === 'armor');
+  return unknown[0];
 }
 
 /** `formula` without the last ` + `-separated part that is exactly `part`. */
@@ -1040,7 +1043,7 @@ function withoutPart(formula: string, part: string): string {
 /** Armor on, known or not (srd:spell:mage-armor: "a willing creature who isn't wearing armor"); a Shield isn't armor. */
 function armorIsWorn(c: Character, catalog: readonly EquipmentOption[]): boolean {
   const { known, unknown } = wornArmor(c.inventory, catalog);
-  return known.some((w) => w.stats.kind === 'armor') || unknown.some((i) => i.category === 'armor');
+  return known.some((w) => w.stats.kind === 'armor') || unknown.length > 0;
 }
 
 type AcSync = { character: Character; events: GameEvent[] };
@@ -1202,7 +1205,7 @@ export function syncArmorClass(before: Character, after: Character, catalog: rea
       const newly = unknown.id !== unknownWornArmor(before, catalog)?.id;
       return done({
         character: { ...after, acFormula: [armor, ...kept.map(acSpellPart)].join(' + ') },
-        events: newly ? [warning(`AC kept at ${stored}: ${unknown.name}'s armor stats are unknown, so set the AC by hand.`)] : [],
+        events: newly ? [warning(`AC kept at ${stored}: ${unknownArmorWords(unknown)} set the AC by hand.`)] : [],
       });
     }
     if (now.ac === stored) return { character: { ...after, acFormula: now.formula }, events: [] };

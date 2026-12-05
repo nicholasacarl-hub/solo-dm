@@ -239,8 +239,8 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
 
 /**
  * Add an item. An exact name that matches a catalog option (the SRD's or a book's) or a magic item in the
- * rules index is linked: its numbers (armor, bonuses, attunement) come with it. Anything else is added
- * as typed, as before.
+ * rules index is linked: its numbers (armor, bonuses, attunement) come with it, as is an SRD magic armor
+ * named with its armor ("Elven Chain (Chain Shirt)"). Anything else is added as typed, as before.
  */
 function AddItemForm({ onEdit, catalog }: { onEdit: Edit; catalog: EquipmentOption[] | null }) {
   const index = useRulesIndex();
@@ -257,7 +257,8 @@ function AddItemForm({ onEdit, catalog }: { onEdit: Edit; catalog: EquipmentOpti
     e.preventDefault();
     if (!valid) return;
     const findEntry = (n: string) => index?.findByName(n, { kind: 'magic-item', campaignId }) ?? index?.findByName(n, { kind: 'item', campaignId });
-    const linked = linkInventoryItem(name.trim(), qty, catalog ?? [], index ? findEntry : undefined);
+    const getEntry = index ? (id: string) => index.get(id) : undefined;
+    const linked = linkInventoryItem(name.trim(), qty, catalog ?? [], index ? findEntry : undefined, undefined, getEntry);
     const chosen = { category, ...(category === 'magic-item' ? { magic: true } : {}) };
     // A link that knows no category (an index-only item, or the catalog still loading) keeps the player's (B9).
     const item: InventoryItem = linked

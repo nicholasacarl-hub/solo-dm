@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as engine from '@/engine';
-import { namesSpell, withoutNote } from './util';
+import { namesSpell, noteOf, withoutNote } from './util';
 
 // A Concentration can be recorded under a sheet copy's noted name ("Hold Person (scroll)", a multiclass sheet's "Shield
 // of Faith (Paladin)") or a casting's ("Hold Person (3rd level)"; srd:spell:hold-person: "Using a Higher-Level Spell
@@ -29,5 +29,19 @@ describe('withoutNote and namesSpell: a noted name is read as its spell (H1; srd
     expect(namesSpell('Shield', 'Shield of Faith (scroll)')).toBe(false);
     expect(namesSpell('set by the DM: Haste', '(scroll)')).toBe(false);
     expect(namesSpell(undefined, 'Haste (scroll)')).toBe(false);
+  });
+});
+
+// The SRD names a magic armor's armor in a note (srd:rule:magic-item-rarity: "+1 Armor (Plate Armor)").
+describe('noteOf: the one trailing note withoutNote leaves off (srd:magic-item:elven-chain)', () => {
+  it('is the note trimmed, or null for a name without one or with an empty one', () => {
+    expect(noteOf('Elven Chain (Chain Shirt)')).toBe('Chain Shirt');
+    expect(noteOf('Dwarven Plate ( Plate )')).toBe('Plate');
+    expect(noteOf('Hold Person (scroll) (3rd level)')).toBe('3rd level');
+    for (const name of ['Elven Chain', 'Elven Chain ( )', 'Elven Chain ()', '(Chain Shirt)', 'Elven Chain (Chain Shirt', '']) {
+      expect(noteOf(name), name).toBeNull();
+    }
+    // The same name split the same way as withoutNote reads it.
+    expect(withoutNote('Elven Chain (Chain Shirt)')).toBe('Elven Chain');
   });
 });

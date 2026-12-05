@@ -59,7 +59,7 @@ export function namesPhrase(text: unknown, name: string): boolean {
 }
 
 /** A name's one trailing parenthetical, as stat blocks, DMs and sheet copies write it: "Hold Person (3rd level)". */
-const NOTED = /^(.*\S)\s*\([^()]*\)\s*$/;
+const NOTED = /^(.*\S)\s*\(([^()]*)\)\s*$/;
 
 /**
  * A name less its one trailing parenthetical note: "Hold Person (3rd level)" and a sheet copy's "Hold Person (scroll)"
@@ -67,6 +67,12 @@ const NOTED = /^(.*\S)\s*\([^()]*\)\s*$/;
  */
 export function withoutNote(name: string): string {
   return (typeof name === 'string' && NOTED.exec(name)?.[1]) || name;
+}
+
+/** That trailing note, trimmed: "Elven Chain (Chain Shirt)" → "Chain Shirt". Null for a name without one or "X ( )". */
+export function noteOf(name: string): string | null {
+  const note = typeof name === 'string' ? NOTED.exec(name)?.[2]?.trim() : undefined;
+  return note || null;
 }
 
 /**

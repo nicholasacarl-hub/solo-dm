@@ -51,6 +51,24 @@ describe('rollSituation', () => {
     expect(rollSituation(untrained, req({ rollType: 'save', ability: 'wis' })).disadvantage).toEqual([]);
   });
 
+  it('SRD magic armor: the Stealth and training of the armor it is made of, less what the item says (srd:magic-item:elven-chain; srd:magic-item:mithral-armor)', () => {
+    const wearing = (name: string, slug: string, armorTraining: string[] = []) =>
+      mira({ armorTraining, inventory: [{ id: 'm', name, quantity: 1, equipped: true, category: 'magic-item', magic: true, compendiumId: `srd:magic-item:${slug}` }] });
+    // "You are considered trained with this armor even if you lack training with Medium or Heavy armor": as Chain Mail
+    // it keeps Chain Mail's Stealth Disadvantage.
+    const chain = wearing('Elven Chain (Chain Mail)', 'elven-chain');
+    expect(rollSituation(chain, req({ skill: 'stealth' })).disadvantage).toEqual(['Elven Chain (Chain Mail) (Stealth)']);
+    expect(rollSituation(chain, req({ rollType: 'attack', attackName: 'Dagger' })).disadvantage).toEqual([]);
+    // "If the armor normally imposes Disadvantage on Dexterity (Stealth) checks …, the mithral version of the armor
+    // doesn't", but its training stays Heavy armor's (srd:rule:equipment-armor-training).
+    expect(rollSituation(wearing('Mithral Armor (Plate Armor)', 'mithral-armor', ['Heavy armor']), req({ skill: 'stealth' })).disadvantage).toEqual([]);
+    const untrained = wearing('Mithral Armor (Plate Armor)', 'mithral-armor');
+    expect(rollSituation(untrained, req({ skill: 'stealth' })).disadvantage).toEqual(['Mithral Armor (Plate Armor) (untrained)']);
+    expect(rollSituation(untrained, req({ rollType: 'save', ability: 'str' })).disadvantage).toEqual(['Mithral Armor (Plate Armor) (untrained)']);
+    // Named without its armor: of unknown type, so neither (srd:rule:magic-item-categories-armor).
+    expect(rollSituation(wearing('Elven Chain', 'elven-chain'), req({ skill: 'stealth' })).disadvantage).toEqual([]);
+  });
+
   it("a Champion's weapon attacks score a Critical Hit on 19–20 (SRD 5.2.1 Champion: Improved Critical)", () => {
     const champion = mira({ classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10, casterType: 'none', subclass: 'Champion' }] });
     expect(rollSituation(champion, req({ rollType: 'attack', attackName: 'Dagger' })).critRange).toBe(19);

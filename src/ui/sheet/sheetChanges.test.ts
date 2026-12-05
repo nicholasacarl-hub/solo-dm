@@ -604,6 +604,58 @@ describe('armor put on while Mage Armor is recorded', () => {
   });
 });
 
+// srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
+// time." An SRD magic armor or shield takes the place of the armor it is made of
+// (srd:rule:magic-item-categories-armor).
+describe('SRD magic armor and shields on the sheet count as the armor they are made of', () => {
+  const SRD = new Map((JSON.parse(compendiumRaw) as CompendiumEntry[]).map((e) => [e.id, e]));
+  const linked = (id: string, slug: string, patch: Partial<InventoryItem> = {}): InventoryItem => {
+    const entry = SRD.get(`srd:magic-item:${slug}`)!;
+    const requiresAttunement = entry.data?.attunement === true;
+    return { id, name: entry.name, quantity: 1, category: 'magic-item', magic: true, compendiumId: entry.id, requiresAttunement, ...patch };
+  };
+  const mail: InventoryItem = { id: 'mail', name: 'Chain Mail', quantity: 1, category: 'armor' };
+  const shield: InventoryItem = { id: 'shield', name: 'Shield', quantity: 1, category: 'shield' };
+  const armorTraining = ['Light armor', 'Medium armor', 'Heavy armor', 'Shields'];
+  const worn = (c: Character) => c.inventory.filter((i) => i.equipped).map((i) => i.name);
+
+  it('Dragon Scale Mail takes off worn Chain Mail, and Chain Mail takes it off again (srd:magic-item:dragon-scale-mail)', () => {
+    const c = sampleCharacter({ armorTraining, inventory: [mail, linked('dsm', 'dragon-scale-mail')] });
+    // Scale Mail's 14 + DEX 2, and "you gain a +1 bonus to Armor Class" once attuned ("Requires Attunement").
+    const scale = itemEquipChange(c, 'dsm', true, null);
+    expect(scale.notice).toBe('Player equipped Dragon Scale Mail (AC 12 → 16)');
+    const attuned = itemAttuneChange(scale.character, 'dsm', true);
+    expect(attuned.notice).toBe('Player attuned to Dragon Scale Mail (AC 16 → 17)');
+    // Chain Mail on: the Dragon Scale Mail comes off (Mira Voss's Strength 8 is below Chain Mail's 13).
+    const chain = itemEquipChange(attuned.character, 'mail', true, null);
+    expect(worn(chain.character)).toEqual(['Chain Mail']);
+    expect(chain.notice).toBe('Player equipped Chain Mail (AC 17 → 16; Speed 30 → 20 ft)');
+    const back = itemEquipChange(chain.character, 'dsm', true, null);
+    expect(worn(back.character)).toEqual(['Dragon Scale Mail']);
+    expect(back.notice).toBe('Player equipped Dragon Scale Mail (AC 16 → 17; Speed 20 → 30 ft)');
+  });
+
+  it('a Sentinel Shield tagged as armor is a Shield: Chain Mail stays on and the worn Shield comes off (srd:magic-item:sentinel-shield)', () => {
+    const sentinel = linked('sentinel', 'sentinel-shield', { category: 'armor' });
+    const c = sampleCharacter({ armorTraining, armorClass: 18, acFormula: 'Chain Mail 16 + Shield 2', inventory: [{ ...mail, equipped: true }, { ...shield, equipped: true }, sentinel] });
+    const taken = itemEquipChange(c, 'sentinel', true, null);
+    expect(worn(taken.character)).toEqual(['Chain Mail', 'Sentinel Shield']);
+    expect(taken.character.armorClass).toBe(18);
+    // And the plain Shield takes the Sentinel Shield's place again.
+    expect(worn(itemEquipChange(taken.character, 'shield', true, null).character)).toEqual(['Chain Mail', 'Shield']);
+  });
+
+  it('a bare Elven Chain put on under Mage Armor is armor of unknown type: both warnings for the DM, the same toast (srd:magic-item:elven-chain)', () => {
+    const mira = withAcSpells(sampleCharacter({ armorTraining, inventory: [linked('ec', 'elven-chain')] }), 'Mage Armor');
+    const r = itemEquipChange(mira, 'ec', true, null);
+    expect(r.character).toMatchObject({ armorClass: 15, acSpells: ['Mage Armor'] });
+    expect(r.notice).toBe(
+      'Player equipped Elven Chain — AC kept at 15: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn\'t say which: replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand. Mage Armor isn\'t counted while Mira Voss wears armor: if Mira Voss really put it on, end it with ac_spells_end ["Mage Armor"].',
+    );
+    expect(r.warning).toBe("Your AC stays 15: your gear alone can't settle it, so your DM will be told with your next message.");
+  });
+});
+
 describe('prepared checkboxes on the Spells tab', () => {
   it('prepares and unprepares a spell by id and tells the DM', () => {
     // The sample Wizard's spellbook holds Sleep unprepared (srd:rule:wizard-spellcasting: prepared "from your spellbook").

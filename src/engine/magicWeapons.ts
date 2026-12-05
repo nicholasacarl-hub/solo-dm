@@ -72,7 +72,7 @@ function wielded(item: InventoryItem): boolean {
 }
 
 /** SRD 5.2.1 Attunement: "you gain only its nonmagical benefits" without attuning to an item that requires it. */
-function needsAttunement(item: InventoryItem): boolean {
+export function needsAttunement(item: InventoryItem): boolean {
   return item.requiresAttunement === true && item.attuned !== true;
 }
 
