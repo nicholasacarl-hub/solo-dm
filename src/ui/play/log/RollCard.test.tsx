@@ -1,6 +1,8 @@
 import '../testing/setup';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { manualDamageResult, manualRollResult, rollDamage } from '@/engine';
+import { sampleLog } from '@/test/fixtures';
 import type { RollLogEntry } from '@/types';
 import { RollCard } from './RollCard';
 
@@ -28,6 +30,16 @@ function cardText(e: RollLogEntry): string {
   const text = container.textContent ?? '';
   unmount();
   return text;
+}
+
+/** The card's dice line word by word, with the words only a screen reader hears: "rolled 12 +2 = total 14 vs DC 10". */
+function diceLine(e: RollLogEntry): string {
+  const { unmount } = render(<RollCard entry={e} />);
+  const walker = document.createTreeWalker(screen.getByText('total').parentElement!, NodeFilter.SHOW_TEXT);
+  const words: string[] = [];
+  while (walker.nextNode()) words.push(walker.currentNode.textContent?.trim() ?? '');
+  unmount();
+  return words.filter(Boolean).join(' ');
 }
 
 // srd:rule:concentration: "If you take damage, you must succeed on a Constitution saving throw to maintain
@@ -79,6 +91,12 @@ describe('RollCard: a damage total floored at 0 (srd:rule:damage-and-healing-dam
     expect(cardText(club())).toMatch(/total0Damage can't be negative: −2 counts as 0$/);
   });
 
+  it('shows a total entered from physical dice as its expression and the 0, without its −3 again, then the note', () => {
+    const entered: RollLogEntry = { ...club(manualDamageResult('1d4-3', -2)), manual: true };
+    expect(diceLine(entered)).toBe('1d4-3 = total 0');
+    expect(cardText(entered)).toMatch(/total0Damage can't be negative: −2 counts as 0Physical dice$/);
+  });
+
   it('says nothing more for a 0 the dice came to, or for a total below 0 logged before the floor', () => {
     expect(cardText(club({ dice: [{ sides: 4, value: 3 }], breakdown: 'd4 (3) − 3 = 0', clampedFrom: undefined }))).not.toMatch(/negative/);
     // An older save: shown as it was logged.
@@ -91,5 +109,45 @@ describe('RollCard: a damage total floored at 0 (srd:rule:damage-and-healing-dam
     const hidden = cardText({ ...club(), actor: 'dm', secret: true, purpose: 'Mudfang club damage' });
     expect(hidden).toMatch(/The DM rolls behind the screen/);
     expect(hidden).not.toMatch(/negative|−2/);
+  });
+});
+
+// A roll with no dice to show: a total entered from physical dice, its modifier already in its expression, or a
+// fixed amount with nothing to roll (srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier
+// to a fixed damage amount that doesn't use a roll, such as the damage of a Blowgun"). The card doesn't add the
+// modifier again.
+describe('RollCard: a roll with no dice to show', () => {
+  it('shows a total entered from physical dice as its expression and the total, without its +3 again', () => {
+    const longsword = entry({ actor: 'player', rollType: 'damage', purpose: 'Longsword damage — A cut across the arm', manual: true, roll: manualDamageResult('1d8+3', 11) });
+    expect(diceLine(longsword)).toBe('1d8+3 = total 11');
+    expect(cardText(longsword)).toMatch(/total11Physical dice$/);
+    const hitDie = entry({ actor: 'player', rollType: 'hit-die', purpose: 'Hit Point Die', manual: true, roll: manualRollResult('1d10+2', 9) });
+    expect(diceLine(hitDie)).toBe('1d10+2 = total 9');
+  });
+
+  it("shows a fixed amount that is its own total as the total alone, like a lone d20's", () => {
+    const blowgun = entry({ actor: 'player', rollType: 'damage', purpose: 'Blowgun damage', roll: rollDamage('1') });
+    expect(diceLine(blowgun)).toBe('total 1');
+    // A fixed amount written as a sum keeps its expression, without its +3 again.
+    expect(diceLine({ ...blowgun, roll: rollDamage('1+2') })).toBe('1+2 = total 3');
+  });
+
+  it('keeps the line of a card with dice: its expression, dice, modifier and total', () => {
+    const greatsword = entry({
+      actor: 'player',
+      rollType: 'damage',
+      purpose: 'Greatsword damage',
+      roll: { expression: '2d6+3', total: 12, dice: [{ sides: 6, value: 4 }, { sides: 6, value: 5 }], modifier: 3, breakdown: '2d6 (4, 5) + 3 = 12' },
+    });
+    expect(diceLine(greatsword)).toBe('2d6+3 4 5 +3 = total 12');
+    render(<RollCard entry={greatsword} />);
+    expect(screen.getByLabelText('dice 4, 5')).toBeInTheDocument();
+  });
+
+  it('keeps the line of a d20 card, and a lone d20 with no modifier as its total alone', () => {
+    const insight = sampleLog().find((e): e is RollLogEntry => e.kind === 'roll' && e.purpose === 'Insight check');
+    expect(diceLine(insight!)).toBe('rolled 14 +1 = total 15 vs DC 12');
+    const d20: RollLogEntry['roll'] = { expression: '1d20', total: 20, dice: [{ sides: 20, value: 20 }], modifier: 0, breakdown: 'd20 (20) = 20', natural: 20, isCritical: true };
+    expect(diceLine(entry({ actor: 'player', purpose: 'Rolled 1d20', roll: d20 }))).toBe('total 20');
   });
 });
