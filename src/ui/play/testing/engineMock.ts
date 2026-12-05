@@ -17,6 +17,7 @@ import type {
   HitPoints,
   RollResult,
 } from '@/types';
+import { manualRollResult as realManualRollResult } from '@/engine/dice';
 import { addsAbilityToDamage } from '@/engine/rules';
 
 // The battle-map modules are the real engine (pure, deterministic): playerView, playerTurnIndex, mapSnapshot,
@@ -144,6 +145,8 @@ function rollPool(expression: string, opts: { critical?: boolean; rng?: Rng } = 
 
 function manualPool(expression: string, total: number): RollResult {
   parseDice(expression);
+  // The real check (pure): a total the dice can't roll is refused with the engine's own message.
+  realManualRollResult(expression, total);
   return { expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` };
 }
 

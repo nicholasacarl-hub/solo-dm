@@ -363,6 +363,63 @@ describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
     expect(save).toHaveFocus();
     expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
   });
+
+  it('refuses a total the dice cannot roll, says what they can total, and stays open for one they can', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: 'Roll Dagger damage, 1d4+2' }));
+    const dialog = screen.getByRole('dialog');
+    const field = within(dialog).getByLabelText('Total');
+    await user.type(field, '99{Enter}');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('1d4+2 can total 3 to 6.');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(field).toHaveFocus();
+    expect(vi.mocked(useGame.getState().appendLog)).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, '6{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).toMatchObject({ kind: 'roll', manual: true });
+    expect(notices()).toEqual(['The player rolled Dagger damage on their own: 6 (1d4+2 = 6 (physical dice)), on physical dice.']);
+  });
+
+  // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+  // doesn't use a roll, such as the damage of a Blowgun."
+  it('gives a fixed amount at once, not as physical dice, and still asks for a roll with dice (srd:rule:damage-and-healing-damage-rolls)', async () => {
+    const user = userEvent.setup();
+    const blowgun = { id: 'atk-bg', name: 'Blowgun', ability: 'dex' as const, proficient: true, damage: '1', damageType: 'piercing' };
+    const fist = { id: 'atk-us', name: 'Unarmed Strike', ability: 'str' as const, proficient: true, damage: '1', damageType: 'bludgeoning' };
+    const base = sampleCharacter();
+    const campaign = sampleCampaign();
+    resetFakeGame({
+      campaign: { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' } },
+      character: { ...base, abilityScores: { ...base.abilityScores, str: 14 }, attacks: [...base.attacks, blowgun, fist] },
+    });
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    const appendLog = vi.mocked(useGame.getState().appendLog);
+
+    // A Blowgun's 1, and an Unarmed Strike's 1 + Strength: nothing to roll, so no dialog asks for a total.
+    await user.click(screen.getByRole('button', { name: 'Roll Blowgun damage, 1' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Roll Unarmed Strike damage, 1+2' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(appendLog.mock.calls.map(([entry]) => entry)).toEqual([
+      expect.objectContaining({ kind: 'roll', purpose: 'Blowgun damage (unprompted)', roll: expect.objectContaining({ total: 1 }) }),
+      expect.objectContaining({ kind: 'roll', purpose: 'Unarmed Strike damage (unprompted)', roll: expect.objectContaining({ total: 3 }) }),
+    ]);
+    expect(appendLog.mock.calls.some(([entry]) => 'manual' in entry)).toBe(false);
+    expect(notices()).toEqual([
+      'The player rolled Blowgun damage on their own: 1 (1 = 1).',
+      'The player rolled Unarmed Strike damage on their own: 3 (1+2 = 3).',
+    ]);
+
+    // The Dagger's damage has a die: the dialog asks for its total.
+    await user.click(screen.getByRole('button', { name: 'Roll Dagger damage, 1d4+2' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Total')).toBeInTheDocument();
+    expect(appendLog).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('CharacterSheet — names in the narrow rail (E1)', () => {

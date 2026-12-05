@@ -19,6 +19,7 @@ import {
   rollDamage,
   rollDice,
   rollDie,
+  rollsADie,
   seededRng,
   type Rng,
 } from './dice';
@@ -311,6 +312,86 @@ describe('manual (physical dice) results', () => {
     expect(manualRollResult('1d20+2', 22).natural).toBe(20);
     expect(() => manualRollResult('2d6', Number.NaN)).toThrow(DiceError);
     expect(() => manualRollResult('2dd6', 4)).toThrow(DiceError);
+  });
+});
+
+/** The message of the DiceError a call throws: the line the dice dialogs show. Fails when it throws none. */
+function refusal(call: () => unknown): string {
+  try {
+    call();
+  } catch (err) {
+    if (err instanceof DiceError) return err.message;
+    throw err;
+  }
+  throw new Error('Expected a DiceError, but nothing was thrown');
+}
+
+// srd:rule:damage-and-healing-damage-rolls — "You roll the damage dice, add any modifiers, and deal the damage to your
+// target." A total entered from physical dice is what those dice and modifiers came to, so the dice must be able to
+// roll it (diceRange): from every die showing 1 to every die showing its highest face.
+describe('a physical-dice total is one the dice can roll (srd:rule:damage-and-healing-damage-rolls)', () => {
+  it('takes the lowest and highest totals and refuses one below or above, naming the expression and its range', () => {
+    expect(manualRollResult('2d6+3', 5)).toMatchObject({ total: 5, breakdown: '2d6+3 = 5 (physical dice)' });
+    expect(manualRollResult('2d6 + 3', 15)).toMatchObject({ total: 15, breakdown: '2d6+3 = 15 (physical dice)' });
+    expect(refusal(() => manualRollResult('2d6+3', 4))).toBe('2d6+3 can total 5 to 15.');
+    expect(refusal(() => manualRollResult('2d6 + 3', 16))).toBe('2d6+3 can total 5 to 15.');
+  });
+
+  it('writes a total below 0 with a real minus sign: 1d4-3 totals −2 to 1, so 99 is refused', () => {
+    expect(manualRollResult('1d4-3', -2).total).toBe(-2);
+    expect(manualRollResult('1d4-3', 1).total).toBe(1);
+    expect(refusal(() => manualRollResult('1d4-3', -3))).toBe('1d4-3 can total −2 to 1.');
+    expect(refusal(() => manualRollResult('1d4-3', 2))).toBe('1d4-3 can total −2 to 1.');
+    expect(refusal(() => manualRollResult('1d4-3', 99))).toBe('1d4-3 can total −2 to 1.');
+    expect(refusal(() => manualRollResult('1d4-6', 0))).toBe('1d4-6 can total −5 to −2.');
+  });
+
+  // srd:rule:step-3-ability-scores-generate-your-scores — "Roll four d6s and record the total of the highest three
+  // dice."
+  it('counts only the dice kept: 4d6kh3 totals 3 to 18 (srd:rule:step-3-ability-scores-generate-your-scores)', () => {
+    expect(manualRollResult('4d6kh3', 3).total).toBe(3);
+    expect(manualRollResult('4d6kh3', 18).total).toBe(18);
+    expect(refusal(() => manualRollResult('4d6kh3', 2))).toBe('4d6kh3 can total 3 to 18.');
+    expect(refusal(() => manualRollResult('4d6kh3', 19))).toBe('4d6kh3 can total 3 to 18.');
+    // Dropping the lowest is the same roll.
+    expect(refusal(() => manualRollResult('4d6dl1', 24))).toBe('4d6kh3 can total 3 to 18.');
+    expect(refusal(() => manualRollResult('2d20kl1+1', 22))).toBe('2d20kl1+1 can total 2 to 21.');
+  });
+
+  it('says so plainly when the dice can roll only one total', () => {
+    expect(manualRollResult('1d1+2', 3).total).toBe(3);
+    expect(refusal(() => manualRollResult('1d1+2', 4))).toBe('1d1+2 can only total 3.');
+    expect(refusal(() => manualRollResult('1d1-4', 0))).toBe('1d1-4 can only total −3.');
+  });
+
+  it('takes a damage total below 0 that the dice can roll and then counts it as 0; one they cannot roll is refused', () => {
+    expect(manualDamageResult('1d4-3', -2)).toMatchObject({ total: 0, clampedFrom: -2 });
+    expect(refusal(() => manualDamageResult('1d4-3', -3))).toBe('1d4-3 can total −2 to 1.');
+    expect(refusal(() => manualDamageResult('1d4-3', 5))).toBe('1d4-3 can total −2 to 1.');
+  });
+
+  // srd:rule:damage-and-healing-critical-hits — "Roll the attack's damage dice twice, add them together, and add any
+  // relevant modifiers as normal."
+  it("checks a Critical Hit's total against its doubled dice (srd:rule:damage-and-healing-critical-hits)", () => {
+    const doubled = criticalDice('1d6-3');
+    expect(doubled).toBe('2d6-3');
+    // 9 is more than 1d6-3 can total, and within what the doubled dice can.
+    expect(refusal(() => manualDamageResult('1d6-3', 9))).toBe('1d6-3 can total −2 to 3.');
+    expect(manualDamageResult(doubled, 9)).toMatchObject({ total: 9, breakdown: '2d6-3 = 9 (physical dice)' });
+    expect(manualDamageResult(doubled, -1)).toMatchObject({ total: 0, clampedFrom: -1 });
+    expect(refusal(() => manualDamageResult(doubled, 10))).toBe('2d6-3 can total −1 to 9.');
+    expect(refusal(() => manualDamageResult(doubled, -2))).toBe('2d6-3 can total −1 to 9.');
+  });
+
+  // srd:rule:damage-and-healing-damage-rolls — "you don't add your ability modifier to a fixed damage amount that
+  // doesn't use a roll, such as the damage of a Blowgun."
+  it('tells a fixed amount, which has nothing to roll, from dice (srd:rule:damage-and-healing-damage-rolls)', () => {
+    expect(rollsADie('1')).toBe(false);
+    expect(rollsADie('1+3')).toBe(false);
+    expect(rollsADie('1d4+2')).toBe(true);
+    expect(rollsADie('3-1d4')).toBe(true);
+    // One that can't be read counts as dice, so the roll asked for reports the problem.
+    expect(rollsADie('2dd6')).toBe(true);
   });
 });
 

@@ -177,6 +177,44 @@ describe('RollPromptDialog — physical dice', () => {
     expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 14 }), manual: true });
   });
 
+  it('refuses a total the dice cannot roll, says what they can total, and waits for one they can', async () => {
+    const { onResolve, user } = renderPrompt(
+      interaction({ rollType: 'damage', expression: '1d4-3', dc: undefined, revealDc: false }, 0, 'Club damage'),
+    );
+    const total = screen.getByLabelText('Your total');
+    await user.type(total, '99');
+    await user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('1d4-3 can total −2 to 1.');
+    expect(screen.getByLabelText('Your total')).toBe(total);
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+    await user.clear(total);
+    await user.type(total, '1');
+    await user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 1 }), manual: true });
+  });
+
+  it("checks a critical hit's total against the doubled dice the player is asked to roll", async () => {
+    const { onResolve, user } = renderPrompt(
+      interaction({ rollType: 'damage', expression: '1d6+2', critical: true, dc: undefined, revealDc: false }, 0, 'Dagger damage'),
+    );
+    expect(screen.getByText('Critical hit: roll 2d6+2 (the dice are doubled) and enter the total, including the +2.')).toBeInTheDocument();
+    const total = screen.getByLabelText('Your total');
+    await user.type(total, '15');
+    await user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('2d6+2 can total 4 to 14.');
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+    // 14 is more than 1d6+2 can total, and one the doubled dice can.
+    await user.clear(total);
+    await user.type(total, '14');
+    await user.click(screen.getByRole('button', { name: 'Use this roll' }));
+    expect(manualDamageResult).toHaveBeenLastCalledWith('2d6+2', 14);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onResolve).toHaveBeenCalledWith({ result: expect.objectContaining({ total: 14 }), manual: true });
+  });
+
   it("asks for the DM's own dice given with a sheet attack's name, as given (srd:rule:weapons-properties-light: \"you don't add your ability modifier to the extra attack's damage unless that modifier is negative\")", () => {
     // The Light extra attack with Mira's other Dagger: 1d4, not the Dagger attack's 1d4+2.
     renderPrompt(interaction({ rollType: 'damage', attackName: 'Dagger', expression: '1d4', dc: undefined, revealDc: false }, 0, 'Dagger damage'));

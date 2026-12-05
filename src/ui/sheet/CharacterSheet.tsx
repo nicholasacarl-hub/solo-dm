@@ -8,6 +8,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Backpack, BookOpen, NotebookPen, Sparkles, Swords, UserRound } from 'lucide-react';
+import { rollsADie } from '@/engine';
 import { useGame } from '@/state/gameStore';
 import type { Character, D20TestResult } from '@/types';
 import { toast } from '@/ui/components/toast';
@@ -148,7 +149,9 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
 
   const onRoll = editable
     ? (roll: SheetRoll) => {
-        if (rollMode === 'physical') {
+        // Physical dice only for a roll with dice: a fixed amount (a Blowgun's 1) has nothing to roll, so the app gives
+        // it, logged as not rolled on physical dice.
+        if (rollMode === 'physical' && (roll.kind === 'd20' || rollsADie(roll.expression ?? '1d20'))) {
           setManualRoll(roll);
           return;
         }

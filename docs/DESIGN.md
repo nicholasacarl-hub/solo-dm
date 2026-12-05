@@ -228,7 +228,10 @@ reroll of it), a sheet attack's damage button, and `roll_dice` with `critical` (
 their totals: a Hit Point Die, a custom roll, and `roll_dice` without `critical`, whose purpose is free text. The roll
 dialog and the story log's card show the 0 and add "Damage can't be negative: −2 counts as 0"; the sheet's toast and
 the DM's tool result and notice give the 0 with that breakdown. A physical-dice total is entered as rolled, below 0
-too: a total's input doesn't ask for a phone's numeric keypad, which may have no minus key.
+too: a total's input doesn't ask for a phone's numeric keypad, which may have no minus key. It must be a total the
+dice can roll, checked before the floor: `manualRollResult` refuses one outside `diceRange` of the expression asked
+for, a Critical Hit's with its doubled dice, so 99 for 1d4-3 gets "1d4-3 can total −2 to 1." and the dialog stays
+open, while −2 is taken and counts as 0.
 
 Rulings: when the DM makes a call the rules don't settle, it records it with `update_journal`
 (kind `ruling`) so later calls stay consistent; rulings appear in the Journal as house rules.
@@ -705,7 +708,10 @@ Screens (hash routing, so GitHub Pages refreshes work):
     question (OOC), Roll a die yourself, Short/Long rest request), and a Stop button while streaming.
   - Interactions: roll prompts are a modal the player can't dismiss accidentally (the DM is waiting);
     they show the reason, modifier breakdown, advantage, DC if revealed, and "Roll" or a number input
-    in physical mode.
+    in physical mode. The input takes a d20 from 1 to 20 or a total the dice can roll; anything else is refused with
+    a line saying what the dice show or can total, and the modal stays open. The sheet's own roll buttons ask the
+    same way, except for a fixed amount with no dice (a Blowgun's 1, an Unarmed Strike's 1 + STR): the app gives it at
+    once, logged as not rolled on physical dice, as `request_player_roll` does.
   - Status: a slim activity bar ("The DM is thinking…", "Rolling for the goblins…").
   - Header: campaign name, session number, End session, context meter, cost estimate, settings.
 - `#/library` **Library** — Browse SRD (by kind, search), My imports (paste/upload, enable/disable,

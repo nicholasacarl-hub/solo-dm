@@ -151,6 +151,19 @@ export function isValidDice(expression: string): boolean {
   }
 }
 
+/**
+ * Whether an expression rolls any dice: "1d4+2" does; a fixed amount ("1", "1+3") has nothing to roll. One that can't
+ * be read counts as rolling dice, so the roll asked for still reports the problem.
+ */
+export function rollsADie(expression: string): boolean {
+  try {
+    return parseDice(expression).some((t) => t.kind === 'dice');
+  } catch (err) {
+    if (err instanceof DiceError) return true;
+    throw err;
+  }
+}
+
 /** Format parsed terms back into a normalized expression string. */
 export function formatDice(terms: readonly DiceTerm[]): string {
   return terms
@@ -362,11 +375,20 @@ export function manualD20Result(
   return withDc(result, opts.dc);
 }
 
-/** Build a RollResult from a total the player rolled on physical dice for a non-d20 expression. */
+/**
+ * Build a RollResult from a total the player rolled on physical dice for a non-d20 expression. The total must be one
+ * the dice can roll (diceRange of the expression as asked, a Critical Hit's with its doubled dice), else a DiceError
+ * says what they can total ("1d4-3 can total −2 to 1.").
+ */
 export function manualRollResult(expression: string, total: number): RollResult {
   const terms = parseDice(expression);
   if (!Number.isInteger(total)) throw new DiceError(`Enter the total you rolled as a whole number — got ${String(total)}`);
   const normalized = formatDice(terms);
+  const { min, max } = diceRange(expression);
+  if (total < min || total > max) {
+    const can = min === max ? `can only total ${formatSigned(min)}` : `can total ${formatSigned(min)} to ${formatSigned(max)}`;
+    throw new DiceError(`${normalized} ${can}.`);
+  }
   const modifier = terms.reduce((sum, t) => (t.kind === 'flat' ? sum + t.sign * t.value : sum), 0);
   const result: RollResult = {
     expression: normalized,
@@ -383,7 +405,10 @@ export function manualRollResult(expression: string, total: number): RollResult 
   return result;
 }
 
-/** A damage total entered from physical dice, floored at 0 like rolled damage (SRD 5.2.1 "Damage Rolls"). */
+/**
+ * A damage total entered from physical dice, floored at 0 like rolled damage (SRD 5.2.1 "Damage Rolls"). The floor
+ * comes after manualRollResult's check, so −2 for "1d4-3" is a total the dice can roll, and counts as 0.
+ */
 export function manualDamageResult(expression: string, total: number): RollResult {
   return floorDamage(manualRollResult(expression, total));
 }

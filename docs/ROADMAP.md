@@ -287,8 +287,7 @@ The first version of structured imports deliberately leaves these out:
   sheet attack, so its damage is the DM's `expression`, which the DM instructions say takes no modifier on a fixed
   amount. A session started before this rule keeps its frozen sheet's old number and the old instructions, so its DM
   may still give a damage `expression` with the modifier ("3+2d6" with Sneak Attack, "1+2" for a found Blowgun) until
-  the next session; the roll results of a sheet attack give the new number. In physical-dice mode the sheet's own roll
-  of a fixed amount still asks the player to roll it ("Roll 1 and enter the total.").
+  the next session; the roll results of a sheet attack give the new number.
 - **Damage the app doesn't know is damage**: a damage total below 0 counts as 0 only on a roll known to be damage (the
   hero's damage rolls, the sheet's damage buttons, the DM's roll_dice with `critical`). The DM's other roll_dice calls
   keep their totals, since their purpose is free text, so a monster's 1d4-3 can come to −2: the tools refuse a negative
