@@ -8,7 +8,7 @@ import { useGame } from '@/state/gameStore';
 import { importedPlaceholder } from '@/lib/importedContent';
 import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
-import type { BuilderData, Character, Feature, KnownSpell, Transformation } from '@/types';
+import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
 import { builderFixture } from '@/ui/builder/testing/builderFixture';
 import { clearRolls, queueRolls } from '@/ui/builder/testing/fakeEngine';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
@@ -315,6 +315,97 @@ describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(save).toHaveFocus();
     expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
+  });
+});
+
+describe('CharacterSheet — names in the narrow rail (E1)', () => {
+  // Invented names; the item is worn and attuned, so its row shows both badges and every control.
+  const mantle: InventoryItem = { id: 'item-mantle', name: 'Mantle of the Starless Tide', quantity: 1, category: 'magic-item', magic: true, requiresAttunement: true, equipped: true, attuned: true };
+  const ward: KnownSpell = { id: 'spell-gloam-ward', name: 'Gloam Ward', level: 1, prepared: true, alwaysPrepared: true, concentration: true, ritual: true, source: 'Ember Warden 3', ref: importedRef({ kind: 'spell', entryName: 'Gloam Ward', part: undefined, level: undefined }) };
+  beforeEach(() => {
+    const hero = sampleCharacter();
+    resetFakeGame({
+      campaign: sampleCampaign(),
+      character: { ...hero, inventory: [...hero.inventory, mantle], spellcasting: { ...hero.spellcasting!, spells: [...hero.spellcasting!.spells, ward] } },
+    });
+  });
+  const openTab = async (name: RegExp) => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name }));
+    return user;
+  };
+  /** A spell's line: the row's first child, holding its name, badges, source and toggle. */
+  const spellLine = (name: string) => screen.getByRole('button', { name }).closest('li')!.firstElementChild as HTMLElement;
+
+  it("keeps an item's name readable beside Equipped and Attuned: a badge that doesn't fit goes under it, and a long name wraps instead of being cut", async () => {
+    await openTab(/Inventory/);
+    const name = screen.getByText('Mantle of the Starless Tide');
+    const line = name.parentElement as HTMLElement;
+    expect(line).toHaveClass('flex-wrap');
+    expect(name).not.toHaveClass('truncate');
+    expect(name).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    expect(within(line).getByText('Equipped')).toHaveClass('shrink-0');
+    expect(within(line).getByText('Attuned')).toHaveClass('shrink-0');
+  });
+
+  it("keeps the item row's controls named, beside the name and out of its line, top-aligned so pressing Remove leaves them in place", async () => {
+    const user = await openTab(/Inventory/);
+    const name = screen.getByText('Mantle of the Starless Tide');
+    const line = name.parentElement as HTMLElement;
+    const row = name.closest('li') as HTMLElement;
+    const remove = within(row).getByRole('button', { name: 'Remove Mantle of the Starless Tide' });
+    const controls = [
+      within(row).getByRole('group', { name: 'Mantle of the Starless Tide quantity' }),
+      within(row).getByRole('button', { name: 'Unequip Mantle of the Starless Tide', pressed: true }),
+      within(row).getByRole('button', { name: 'End attunement to Mantle of the Starless Tide', pressed: true }),
+      remove,
+    ];
+    for (const control of controls) {
+      expect(line.contains(control)).toBe(false);
+      expect(control).toHaveClass('shrink-0');
+    }
+    // "Remove?" is wider than the bin, so the name column narrows and can gain a line: top-aligned, the buttons don't
+    // slide down from under the pointer before the second press.
+    const buttons = remove.parentElement as HTMLElement;
+    expect(buttons).toHaveClass('items-start');
+    expect(buttons).not.toHaveClass('items-center');
+    await user.click(remove);
+    expect(within(buttons).getByRole('button', { name: 'Confirm removing Mantle of the Starless Tide' })).toBe(remove);
+    // The category line stays under the name's line, and the badges keep their words on one line.
+    expect(line.contains(within(row).getByText('Magic item'))).toBe(false);
+    for (const badge of ['Equipped', 'Attuned']) expect(within(line).getByText(badge)).toHaveClass('whitespace-nowrap');
+  });
+
+  it("wraps a book spell's badges under its name instead of squeezing it; the name stays beside its dot and is cut only past a line of its own", async () => {
+    await openTab(/Spells/);
+    const name = screen.getByRole('button', { name: 'Gloam Ward' });
+    const line = spellLine('Gloam Ward');
+    expect(line).toHaveClass('flex-wrap');
+    expect(name).toHaveClass('min-w-0', 'truncate');
+    // The dot (a checkbox for a spell the player prepares) and the name are one item of the line, so a long name never
+    // leaves the dot alone on the line above it.
+    const lead = name.parentElement as HTMLElement;
+    expect(lead.parentElement).toBe(line);
+    expect(lead).toHaveClass('min-w-0');
+    expect(within(lead).getByLabelText('Always prepared')).toBeInTheDocument();
+    for (const badge of ['C', 'R', 'Always']) expect(within(line).getByText(badge)).toHaveClass('shrink-0');
+    expect(within(line).getByText(`From ${GLOAMWOOD_TITLE}`)).toBeInTheDocument();
+  });
+
+  it('keeps the source and the Concentrate toggle together at the right of the line they wrap to', async () => {
+    await openTab(/Spells/);
+    const line = spellLine('Gloam Ward');
+    const source = within(line).getByText('Ember Warden 3');
+    const end = source.parentElement as HTMLElement;
+    expect(end.parentElement).toBe(line);
+    expect(end).toHaveClass('ml-auto', 'min-w-0');
+    expect(source).toHaveClass('truncate');
+    expect(within(end).getByRole('button', { name: 'Concentrate on Gloam Ward', pressed: false })).toHaveClass('shrink-0');
+    // A spell without Concentration keeps its source at the right as well.
+    const missile = spellLine('Magic Missile');
+    expect(within(missile).getByText('Wizard').parentElement).toHaveClass('ml-auto');
+    expect(within(missile).queryByRole('button', { name: /Concentrat/ })).toBeNull();
   });
 });
 

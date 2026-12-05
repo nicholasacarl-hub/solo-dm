@@ -148,12 +148,17 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
   const weight = item.weight ? `${+(item.weight * item.quantity).toFixed(2)} lb.` : null;
   return (
     <li className="flex flex-col gap-1 py-2">
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className={cn('truncate text-sm font-medium', item.magic && 'text-arcane')}>{item.name}</span>
-            {item.equipped && <Badge tone="accent">Equipped</Badge>}
-            {item.attuned && <Badge tone="arcane">Attuned</Badge>}
+      {/* Top-aligned, as the tracker's rows are: "Remove?" is wider than the bin, so the name column narrows and can
+          gain a line, and centred buttons would slide out from under the pointer before the second press. */}
+      <div className="flex items-start gap-2">
+        {/* The padding sets the name's first line level with the buttons beside it. */}
+        <div className={cn('min-w-0 flex-1', editable && 'pt-1.5')}>
+          {/* Wraps instead of squeezing the name (as the tracker's rows do, E1): a badge that doesn't fit beside the
+              name goes under it, and a name too long for the column beside the buttons wraps instead of being cut. */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <span className={cn('min-w-0 text-sm font-medium [overflow-wrap:anywhere]', item.magic && 'text-arcane')}>{item.name}</span>
+            {item.equipped && <Badge tone="accent" className="shrink-0">Equipped</Badge>}
+            {item.attuned && <Badge tone="arcane" className="shrink-0">Attuned</Badge>}
           </div>
           <span className="flex flex-wrap items-center gap-1.5 text-xs text-faint">
             {[item.category ? CATEGORY_LABELS[item.category] : null, weight].filter(Boolean).join(' · ')}
