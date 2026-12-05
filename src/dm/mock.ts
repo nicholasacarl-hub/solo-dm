@@ -347,8 +347,9 @@ function combatResolve(ctx: MockContext): Reply {
         },
       });
     default:
+      // Said after every ending (fled, ran off, down), so it doesn't say where the cutpurse is.
       return say(
-        'The kitchen door bangs in the wind. On the floor where the cutpurse stood lies a tin token stamped with a lantern — the mark of a guild that supposedly died out years ago.\n\nWren picks it up and goes pale.',
+        'The kitchen door bangs in the wind. On the floor, dropped in the scuffle, lies a tin token stamped with a lantern — the mark of a guild that supposedly died out years ago.\n\nWren picks it up and goes pale.',
         ['Ask Wren about the token', 'Search the yard', 'Pocket the token and say nothing'],
       );
   }

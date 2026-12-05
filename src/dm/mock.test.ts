@@ -220,6 +220,9 @@ describe('the offline demo DM', () => {
     expect(f.toolLines).toContain('update_combat: Cutpurse takes 9 damage — down!');
     expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse crumpled to the floor and lay still.');
     expect(f.everything).not.toContain('broke and ran');
+    // The narration after the fight doesn't speak of the cutpurse as gone.
+    expect(f.everything).toContain('On the floor, dropped in the scuffle, lies a tin token');
+    expect(f.everything).not.toContain('where the cutpurse stood');
   });
 });
 
