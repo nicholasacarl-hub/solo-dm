@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBuilderData } from '@/data';
@@ -211,6 +211,110 @@ describe('CharacterSheet', () => {
     render(<Harness variant="compact" />);
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByRole('list', { name: 'Ability scores' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * What a browser's modal <dialog> does with focus and jsdom's doesn't (jsdom has no showModal() or close(), and the
+ * shared polyfills move no focus): showModal() focuses an [autofocus] control, else the first focusable one (React
+ * renders no autofocus attribute); close() gives focus back to the control that had it when showModal() ran. jsdom
+ * itself already refuses focus inside a closed dialog (display: none), so focus() needs no stand-in.
+ */
+function emulateModalFocus(): () => void {
+  const opener = new WeakMap<HTMLDialogElement, Element | null>();
+  const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
+  const spies = [
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
+      opener.set(this, document.activeElement);
+      this.setAttribute('open', '');
+      (this.querySelector<HTMLElement>('[autofocus]') ?? this.querySelector<HTMLElement>(focusable))?.focus();
+    }),
+    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      const back = opener.get(this);
+      if (back instanceof HTMLElement && back.isConnected) back.focus();
+      this.dispatchEvent(new Event('close'));
+    }),
+  ];
+  return () => spies.forEach((spy) => spy.mockRestore());
+}
+
+describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
+  let restoreFocus = () => {};
+  beforeEach(() => {
+    const campaign = sampleCampaign();
+    resetFakeGame({ campaign: { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' } }, character: sampleCharacter() });
+    restoreFocus = emulateModalFocus();
+  });
+  afterEach(() => restoreFocus());
+
+  it('opens with focus on its number field, by mouse or keyboard, and gives focus back to the roll button on close', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const save = screen.getByRole('button', { name: 'Roll Intelligence saving throw' });
+    await user.click(save);
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus());
+
+    // Escape (the dialog's cancel event) closes it, and focus goes back to the roll button.
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+
+    // Opened again from the keyboard: the field again; Close gives focus back too.
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus());
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+
+    // A damage roll asks for its total, in the same way.
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    const damage = screen.getByRole('button', { name: /^Roll Dagger damage, / });
+    await user.click(damage);
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText('Total')).toHaveFocus());
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(damage).toHaveFocus();
+    expect(vi.mocked(useGame.getState().appendLog)).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the field as it opens, not a task later, so no frame shows Close focused', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('tab', { name: /Combat/ }));
+    const attack = screen.getByRole('button', { name: /^Roll Dagger attack, / });
+    attack.focus();
+    // fireEvent runs inside act(), which runs the effects before it returns, as React does after a click or a key press
+    // in a browser; a timer set then would not have fired yet.
+    fireEvent.click(attack);
+    expect(within(screen.getByRole('dialog')).getByLabelText('d20 result')).toHaveFocus();
+  });
+
+  it('keeps its checks: a number a d20 cannot show, or none, keeps it open with the error line, and focus stays put', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const save = screen.getByRole('button', { name: 'Roll Intelligence saving throw' });
+    await user.click(save);
+    const dialog = screen.getByRole('dialog');
+    const field = within(dialog).getByLabelText('d20 result');
+    await user.type(field, '21{Enter}');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('A d20 shows a number from 1 to 20.');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(field).toHaveFocus();
+
+    // The error line re-renders the dialog: focus stays on the button pressed, not pulled back into the field.
+    await user.clear(field);
+    const logRoll = within(dialog).getByRole('button', { name: 'Log roll' });
+    await user.click(logRoll);
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter a whole number.');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(logRoll).toHaveFocus();
+    expect(vi.mocked(useGame.getState().appendLog)).not.toHaveBeenCalled();
+
+    await user.type(field, '11');
+    await user.click(logRoll);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(save).toHaveFocus();
+    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
   });
 });
 

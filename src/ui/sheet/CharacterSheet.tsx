@@ -47,7 +47,16 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const open = roll !== null;
   const d20 = roll?.kind === 'd20';
+  // Focus the field once the modal is showing. autoFocus can't: it runs while the shared Dialog is still closed (its
+  // children mount before its showModal()), where focus() does nothing, and showModal() then focuses Close. This effect
+  // runs after that, in the same task as the click or key press that opened it, so no frame shows Close focused. Keyed
+  // on `open` alone: a re-render while it is open (typing, an error line) leaves focus where the player put it.
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const n = Number(value.trim());
@@ -65,7 +74,7 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
   };
   return (
     <Dialog
-      open={roll !== null}
+      open={open}
       onClose={close}
       size="sm"
       title={roll?.label ?? ''}
@@ -76,7 +85,7 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
           <label htmlFor={inputId} className="text-sm font-medium">
             {d20 ? 'd20 result' : 'Total'}
           </label>
-          <Input id={inputId} type="number" inputMode="numeric" autoFocus value={value} onChange={(e) => setValue(e.target.value)} className="tabular-nums" />
+          <Input ref={inputRef} id={inputId} type="number" inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} className="tabular-nums" />
         </div>
         <Button type="submit" variant="primary">
           Log roll
