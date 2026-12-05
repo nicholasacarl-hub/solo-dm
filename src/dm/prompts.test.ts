@@ -226,7 +226,12 @@ describe('buildSystemPrompt', () => {
     expect(rolls).toContain("Graze's damage (the ability modifier) and Topple's DC (8 + the ability modifier + the Proficiency Bonus) never add a magic weapon's +N; True Strike rolls as a spell attack, so add its weapon's +N yourself.");
     expect(rolls).toContain("the app applies the Defenses line's resistances, immunities and vulnerabilities and says so, so pass the damage before them; halve for any other resistance, such as Rage, yourself");
     expect(rolls).toContain("a Light weapon's extra attack adds no ability modifier unless it's negative or the hero has Two-Weapon Fighting");
-    expect(rolls).toContain("(the app adds ability and proficiency, never a magic weapon's +N: raise the dc by the Proficiency Bonus if the hero isn't proficient with it, lower it by a magic weapon's +N, and give its damage, modifier and +N included, in `expression`)");
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun". The engine prices a sheet attack so; a Blowgun found in
+    // play has no sheet attack (only the builder makes them), so its damage is the DM's `expression`.
+    expect(rolls).toContain(
+      "(the app adds ability and proficiency, never a magic weapon's +N: raise the dc by the Proficiency Bonus if the hero isn't proficient with it, lower it by a magic weapon's +N, and give its damage, modifier and +N included, in `expression` (no modifier on a fixed amount that uses no roll: \"1\" for a Blowgun, \"2\" for a +1 Blowgun)) — and dc = the target's AC.",
+    );
     expect(rolls).toContain('a hit of two damage types is still one call: apply the Defenses line to each part yourself, pass the total without damage_type, and say what you halved');
     expect(rolls).toContain('unless the sheet gives a free casting they use (Magic Initiate, a lineage spell, Favored Enemy');
     expect(rolls).toContain("they cast it as a Ritual, or it comes from a scroll or an item's charges");

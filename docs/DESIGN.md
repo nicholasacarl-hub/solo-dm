@@ -145,6 +145,20 @@ so no request carries half an emoji, and closes a wrapper it cuts inside. A jour
 characters points to `search_memory`, which puts an entry whose name the query is (case and spacing aside)
 first and whole.
 
+**Attack damage** (`attackDamageExpression`, src/engine/rules.ts) is the one source for an attack's damage: the Combat
+tab, the builder's preview, the DM's sheet lines, the roll dialog and every roll result read it. The ability modifier
+goes in when `addsAbilityToDamage` says so. An attack's own `addAbilityToDamage` decides outright (false for a spell's
+dice, true for a rule that says otherwise); unset, a damage roll adds it and a fixed amount that uses no roll doesn't
+("Unless a rule says otherwise, you don't add your ability modifier to a fixed damage amount that doesn't use a roll,
+such as the damage of a Blowgun", srd:rule:damage-and-healing-damage-rolls), except on an Unarmed Strike by a name
+`isUnarmedStrikeName` reads (1 plus the Strength modifier). It is decided after Martial Arts, since a Monk weapon's die
+makes its fixed 1 a roll and armor takes that die away again. A magic weapon's +N still counts (a +1 Blowgun deals 2;
+a Critical Hit has no dice to double), and the DM's request for a fixed amount resolves without the dialog, as any roll
+with no dice does. The amount is worked out on read, never stored, so a hero made before the rule gets it with no
+migration; a session started before it keeps the old number on its frozen sheet's attack line, while its roll results
+give the new one. A Blowgun found in play has no sheet attack: its damage is the DM's `expression`, which the DM
+instructions say takes no modifier on a fixed amount ("1", or "2" for a +1 Blowgun).
+
 **Ending a session** (player clicks End Session, or the DM suggests it, or the context passes the
 soft limit): the app appends a wrap-up instruction; the DM records any missing journal/quest updates
 via tools, then writes `## Recap` (player-facing) and `## DM Notes` (private plans/secrets). The

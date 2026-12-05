@@ -17,6 +17,7 @@ import type {
   HitPoints,
   RollResult,
 } from '@/types';
+import { addsAbilityToDamage } from '@/engine/rules';
 
 // The battle-map modules are the real engine (pure, deterministic): playerView, playerTurnIndex, mapSnapshot,
 // reachableSquares, planMove, resolveArea, labels and parsers. Vitest throws on a missing mock export.
@@ -180,7 +181,8 @@ export function attackAbilityModifier(c: Character, attack: Attack): number {
 /** The real rule (src/engine/magicWeapons.ts): the roll dialog names a counted magic weapon's +N. */
 export { weaponMagicBonus } from '@/engine/magicWeapons';
 
+/** The real rule says whether the modifier counts (not on a fixed amount, a Blowgun's 1); no dice scaling here. */
 export function attackDamageExpression(c: Character, attack: Attack): string {
-  const bonus = attack.addAbilityToDamage === false ? 0 : attackAbilityModifier(c, attack);
+  const bonus = addsAbilityToDamage(attack, /\d*d\d+/i.test(attack.damage)) ? attackAbilityModifier(c, attack) : 0;
   return bonus ? `${attack.damage}${bonus > 0 ? '+' : ''}${bonus}` : attack.damage;
 }

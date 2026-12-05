@@ -350,12 +350,16 @@ export interface Attack {
   /** Ability used for attack and damage rolls; 'finesse' uses the higher of STR/DEX; 'spell' uses the spellcasting ability. */
   ability: Ability | 'finesse' | 'spell';
   proficient: boolean;
-  /** Damage dice plus any flat bonus beyond the ability modifier, e.g. "1d8" or "2d6+1". */
+  /** Damage dice plus any flat bonus beyond the ability modifier ("1d8", "2d6+1"), or a fixed amount ("1"). */
   damage: string;
   damageType: string;
   /** Another attack-roll bonus the sheet records (a magic weapon's +N comes from the inventory: weaponMagicBonus). */
   attackBonusExtra?: number;
-  /** When false the ability modifier is NOT added to damage (e.g. off-hand attacks). Default true. */
+  /**
+   * Whether damage adds the ability modifier: false never (a spell's dice), true always (a rule says it does).
+   * Unset: a damage roll adds it; a fixed amount (a Blowgun's 1) doesn't, unless the attack is an Unarmed Strike by a
+   * name the engine reads (engine addsAbilityToDamage, srd:rule:damage-and-healing-damage-rolls).
+   */
   addAbilityToDamage?: boolean;
   /** "5 ft." or "80/320 ft." */
   range?: string;

@@ -43,7 +43,7 @@ import {
 } from '@/engine/character';
 import { conditionKey, matchStandardCondition } from '@/engine/conditions';
 import { spellReviewReminder } from '@/engine/progression';
-import { AC_SPELLS, acSpellNamed, acSpells, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
+import { AC_SPELLS, acSpellNamed, acSpells, addsAbilityToDamage, countedAcSpells, isFightingStyle, speedChangeText, speedDetails } from '@/engine/rules';
 import { weaponBonusState, weaponMagicBonus } from '@/engine/magicWeapons';
 import { classSpellLevelCap } from '@/engine/spellcasting';
 import { conditionsNaming } from '@/engine/spellEffects';
@@ -232,7 +232,8 @@ export const fakeEngine = {
   attackBonus: (c: Character, a: Attack) => attackMod(c, a) + (a.proficient ? pb(level(c)) : 0) + (a.attackBonusExtra ?? 0),
   attackDamageExpression: (c: Character, a: Attack, critical?: boolean) => {
     const dice = critical ? a.damage.replace(/(\d*)d(\d+)/g, (_m, n: string, s: string) => `${Number(n || 1) * 2}d${s}`) : a.damage;
-    if (a.addAbilityToDamage === false) return dice;
+    // The real rule: no modifier on a fixed amount such as a Blowgun's 1 (no dice scaling here).
+    if (!addsAbilityToDamage(a, /\d*d\d+/i.test(a.damage))) return dice;
     const m = attackMod(c, a);
     return m === 0 ? dice : `${dice}${m > 0 ? '+' : '-'}${Math.abs(m)}`;
   },

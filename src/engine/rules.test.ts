@@ -178,6 +178,89 @@ describe('attacks', () => {
   });
 });
 
+describe('fixed damage adds no ability modifier unless a rule says otherwise (srd:rule:damage-and-healing-damage-rolls)', () => {
+  // "Unless a rule says otherwise, you don't add your ability modifier to a fixed damage amount that doesn't use a
+  // roll, such as the damage of a Blowgun." srd:item:blowgun: "Damage: 1 Piercing".
+  const blowgun: Attack = {
+    id: 'bg',
+    name: 'Blowgun',
+    ability: 'dex',
+    proficient: true,
+    damage: '1',
+    damageType: 'piercing',
+    range: '25/100 ft.',
+    properties: ['Ammunition (Range 25/100; Needle)', 'Loading'],
+    weaponCategory: 'martial',
+    weaponType: 'ranged',
+    mastery: 'Vex',
+  };
+  const fighter = (str: number, attacks: Attack[] = []) =>
+    mira({ abilityScores: { ...mira().abilityScores, str }, classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 1, hitDie: 10, casterType: 'none' }], spellcasting: undefined, attacks });
+  /** A Monk 5 (STR 14, DEX 16): Martial Arts die d8, unarmored unless `inventory` holds armor. */
+  const monk = (attacks: Attack[], inventory: InventoryItem[] = []) =>
+    mira({
+      abilityScores: { str: 14, dex: 16, con: 12, int: 8, wis: 14, cha: 10 },
+      classes: [{ classId: 'srd:class:monk', name: 'Monk', level: 5, hitDie: 8, casterType: 'none' }],
+      spellcasting: undefined,
+      attacks,
+      inventory,
+      features: [],
+    });
+  const leather: InventoryItem = { id: 'la', name: 'Leather Armor', quantity: 1, equipped: true, category: 'armor' };
+  // An invented Monk weapon (Simple Melee) whose normal damage is a fixed 1.
+  const stick: Attack = { id: 'ps', name: 'Practice Stick', ability: 'str', proficient: true, damage: '1', damageType: 'bludgeoning', weaponCategory: 'simple', weaponType: 'melee' };
+
+  it("deals a Blowgun's 1 whatever the hero's DEX, which still goes on the attack roll, on a sheet of any age", () => {
+    const c = mira({ attacks: [...mira().attacks, blowgun] }); // DEX 14, STR 8
+    expect(attackDamageExpression(c, blowgun)).toBe('1');
+    expect(attackDamageExpression(c, blowgun, true)).toBe('1');
+    // "the same modifier used for the attack roll": the attack roll keeps DEX 2, plus the Proficiency Bonus 2.
+    expect(attackBonus(c, blowgun)).toBe(4);
+    expect(rollRequestExpression(c, request({ rollType: 'damage', attackName: 'Blowgun' }))).toBe('1');
+    expect(rollRequestExpression(c, request({ rollType: 'damage', attackName: 'Blowgun', critical: true }))).toBe('1');
+    // Saved before attacks recorded their weapon's category and type, or with a backup's null flag: the same 1.
+    const older: Attack = { id: 'bg2', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing' };
+    expect(attackDamageExpression(mira({ attacks: [older] }), older)).toBe('1');
+    expect(attackDamageExpression(c, { ...blowgun, addAbilityToDamage: null as unknown as boolean })).toBe('1');
+    // A book's weapons with a fixed amount (invented names), and a penalty (STR 8) that no longer lowers one.
+    expect(attackDamageExpression(c, { ...blowgun, name: 'Glass Pellet Tube', damage: '2' })).toBe('2');
+    expect(attackDamageExpression(c, { ...blowgun, name: 'Glass Pellet Tube', damage: '2+1' })).toBe('3');
+    expect(attackDamageExpression(c, { ...blowgun, name: 'Weighted Cord', damage: '0' })).toBe('0');
+    expect(attackDamageExpression(c, { ...blowgun, name: 'Cord Whip', ability: 'str' })).toBe('1');
+    // The attack's own flag decides it outright: true for a rule that says otherwise, false as on a spell's dice.
+    expect(attackDamageExpression(c, { ...blowgun, addAbilityToDamage: true })).toBe('3');
+    expect(attackDamageExpression(c, { ...blowgun, addAbilityToDamage: false })).toBe('1');
+    // In armor, Martial Arts gives no die (srd:rule:monk-martial-arts): a Monk weapon's normal fixed 1, no STR 2.
+    expect(attackDamageExpression(monk([stick], [leather]), stick)).toBe('1');
+  });
+
+  it('keeps an Unarmed Strike\'s 1 plus STR by the names the engine reads, and adds the modifier to a Martial Arts die (srd:rule:unarmed-strike; srd:rule:monk-martial-arts)', () => {
+    // srd:rule:unarmed-strike: "the target takes Bludgeoning damage equal to 1 plus your Strength modifier".
+    const strike: Attack = { id: 'us', name: 'Unarmed Strike', ability: 'str', proficient: true, damage: '1', damageType: 'bludgeoning' };
+    expect(attackDamageExpression(fighter(16, [strike]), strike)).toBe('4');
+    expect(attackDamageExpression(fighter(16, [strike]), strike, true)).toBe('4');
+    expect(attackDamageExpression(fighter(6, [strike]), strike)).toBe('0'); // 1 - 2, never below 0
+    for (const name of ['Punch', 'Kick', 'Headbutt', 'Unarmed Strike (Bonus Action)', 'Bare Fists', 'Unarmed strike']) {
+      const renamed = { ...strike, name };
+      expect(attackDamageExpression(fighter(16, [renamed]), renamed), name).toBe('4');
+    }
+    expect(unarmedDamageExpression(fighter(16))).toBe('4');
+    expect(rollRequestExpression(fighter(16, [{ ...strike, name: 'Punch' }]), request({ rollType: 'damage', attackName: 'Punch' }))).toBe('4');
+    // "You can roll 1d6 in place of the normal damage of your Unarmed Strike or Monk weapons": a roll, so DEX 3 counts.
+    expect(attackDamageExpression(monk([stick]), stick)).toBe('1d8+3');
+    expect(attackDamageExpression(monk([stick]), stick, true)).toBe('2d8+3');
+    // The builder's Monk strike: its die unarmored; in armor its normal 1 plus STR 2 (no Dexterous Attacks there).
+    const martial: Attack = { id: 'us2', name: 'Unarmed Strike', ability: 'finesse', proficient: true, damage: '1d6', damageType: 'bludgeoning', scaling: 'martial-arts' };
+    expect(attackDamageExpression(monk([martial]), martial)).toBe('1d8+3');
+    expect(attackDamageExpression(monk([martial], [leather]), martial)).toBe('3');
+    // Damage rolls as before: a Dagger's 1d4 adds DEX 2 (a null flag counts as unset), Fire Bolt's flag keeps INT out.
+    const c = mira();
+    expect(attackDamageExpression(c, dagger(c))).toBe('1d4+2');
+    expect(attackDamageExpression(c, { ...dagger(c), addAbilityToDamage: null as unknown as boolean })).toBe('1d4+2');
+    expect(attackDamageExpression(c, fireBolt(c))).toBe('1d10');
+  });
+});
+
 describe('speed', () => {
   it('applies exhaustion and speed-zeroing conditions (2024)', () => {
     expect(effectiveSpeed(mira())).toBe(30);

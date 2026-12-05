@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import builderRaw from '../../public/srd/builder.json?raw';
-import type { BuilderData, Character, Feature, ImportedRef } from '@/types';
+import type { Attack, BuilderData, Character, Feature, ImportedRef } from '@/types';
 import { importedPlaceholder, redactImported, wrapImported } from '@/lib/importedContent';
 import { sampleCharacter } from '@/test/fixtures';
 import { GLOAMWOOD_MARKERS, GLOAMWOOD_TITLE, importedRef, TEXT } from '@/test/structuredFixtures';
@@ -707,5 +707,31 @@ describe("a magic weapon's +N on the DM sheet (srd:magic-item:weapon-1-2-or-3: \
     const pair = (extra: Record<string, unknown>) => mira({ attacks: [...mira().attacks, shortsword], inventory: [weapon('+1 Dagger', extra), weapon('+1 Shortsword', extra)] });
     expect(weaponBonusChangeText(pair({}), pair({ equipped: true }))).toBe('Dagger attacks now include +1 from +1 Dagger: +5 to hit, 1d4+3 piercing; Shortsword attacks now include +1 from +1 Shortsword: +5 to hit, 1d6+3 piercing');
     expect(magicWeaponAttackLines(pair({ equipped: true }))).toEqual(['Dagger +5 to hit, 1d4+3 piercing (each includes +1 from +1 Dagger)', 'Shortsword +5 to hit, 1d6+3 piercing (each includes +1 from +1 Shortsword)']);
+  });
+
+  it("gives a Blowgun's line its fixed 1, and 2 with a +1 Blowgun (srd:rule:damage-and-healing-damage-rolls: \"you don't add your ability modifier to a fixed damage amount that doesn't use a roll, such as the damage of a Blowgun\")", () => {
+    const blowgun: Attack = {
+      id: 'bg',
+      name: 'Blowgun',
+      ability: 'dex',
+      proficient: true,
+      damage: '1',
+      damageType: 'piercing',
+      range: '25/100 ft.',
+      properties: ['Ammunition (Range 25/100; Needle)', 'Loading'],
+      weaponCategory: 'martial',
+      weaponType: 'ranged',
+      mastery: 'Vex',
+    };
+    const plain = mira({ attacks: [...mira().attacks, blowgun], inventory: [weapon('+1 Blowgun')] });
+    const held = mira({ attacks: [...mira().attacks, blowgun], inventory: [weapon('+1 Blowgun', { equipped: true })] });
+    const sheet = characterSheetText(plain);
+    // DEX 2 + Proficiency 2 to hit; the damage 1, no DEX. The Dagger's roll keeps it.
+    expect(sheet).toContain('- **Blowgun** +4 to hit, 1 piercing · 25/100 ft. · Ammunition (Range 25/100; Needle), Loading · Mastery: Vex');
+    expect(sheet).toContain('- **Dagger** +4 to hit, 1d4+2 piercing');
+    expect(characterSheetText(held)).toContain('- **Blowgun** +5 to hit, 2 piercing (each includes +1 from +1 Blowgun) · 25/100 ft.');
+    expect(weaponBonusChangeText(plain, held)).toBe('Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing');
+    expect(weaponBonusChangeText(held, plain)).toBe('Blowgun attacks no longer include +1 from +1 Blowgun: +4 to hit, 1 piercing');
+    expect(magicWeaponAttackLines(held)).toEqual(['Blowgun +5 to hit, 2 piercing (each includes +1 from +1 Blowgun)']);
   });
 });

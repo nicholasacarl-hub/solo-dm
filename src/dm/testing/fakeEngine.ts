@@ -20,6 +20,8 @@ import {
   type PlayerRollRequest,
   type RollResult,
 } from '@/types';
+// Whether damage adds the ability modifier runs the real rule (pure): none on a fixed amount, a Blowgun's 1.
+import { addsAbilityToDamage } from '@/engine/rules';
 
 export type Rng = Engine.Rng;
 export type EngineResult = Engine.EngineResult;
@@ -299,7 +301,7 @@ function attackMod(c: Character, attack: Attack): number {
 }
 
 export const attackDamageExpression: typeof Engine.attackDamageExpression = (c, attack) => {
-  const bonus = attack.addAbilityToDamage === false ? 0 : attackMod(c, attack);
+  const bonus = addsAbilityToDamage(attack, /\d*d\d+/i.test(attack.damage)) ? attackMod(c, attack) : 0;
   return bonus === 0 ? attack.damage : `${attack.damage}${bonus > 0 ? '+' : '-'}${Math.abs(bonus)}`;
 };
 

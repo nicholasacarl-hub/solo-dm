@@ -472,6 +472,17 @@ describe('building a level 1 character', () => {
     expect(stats.spell).toEqual({ ability: 'int', saveDc: 13, attackBonus: 5 });
     expect(stats.attacks.find((a) => a.name === 'Fire Bolt')).toMatchObject({ bonus: 5, damage: '1d10' });
   });
+
+  it("previews a Blowgun's fixed 1 without DEX, and the Unarmed Strike's 1 with STR", () => {
+    // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that
+    // doesn't use a roll, such as the damage of a Blowgun." srd:rule:unarmed-strike: "1 plus your Strength modifier".
+    const built = buildCharacter(fighterDraft(), ctx, { campaignId: 'camp-1' });
+    const blowgun = { id: 'atk-bg', name: 'Blowgun', ability: 'dex' as const, proficient: true, damage: '1', damageType: 'piercing' };
+    const stats = previewStats({ ...built, attacks: [...built.attacks, blowgun] });
+    // STR 17 (15 + 2), DEX 14.
+    expect(stats.attacks.find((a) => a.name === 'Blowgun')).toMatchObject({ damage: '1' });
+    expect(stats.attacks.find((a) => a.name === 'Unarmed Strike')).toMatchObject({ damage: '1+3' });
+  });
 });
 
 describe('step validation', () => {

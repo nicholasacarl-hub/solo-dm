@@ -24,6 +24,7 @@ import { sampleCharacter, sampleCombat, sampleMappedCombat } from '@/test/fixtur
 import { EXPECTED_MERGED, GLOAMWOOD_MARKERS, GLOAMWOOD_TITLE, gloamwoodEntryId, importedRef, SRD_BUILDER_DATA, TEXT } from '@/test/structuredFixtures';
 import {
   HOMEBREW_SOURCE_ID,
+  type Attack,
   type BuilderData,
   type Character,
   type ClassFeatureDef,
@@ -5161,5 +5162,25 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
       'Dagger: Dagger +2 · Proficiency +2 · Magic weapon +1',
       '+1 Dagger: Modifier +4',
     ]);
+  });
+
+  it("rolls a Blowgun's fixed 1 without DEX, and 2 with a +1 Blowgun (srd:rule:damage-and-healing-damage-rolls: \"you don't add your ability modifier to a fixed damage amount that doesn't use a roll, such as the damage of a Blowgun\")", async () => {
+    // Mira Voss (Wizard 3, DEX 14) with the catalog's Blowgun on her sheet (srd:item:blowgun: "Damage: 1 Piercing").
+    const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', range: '25/100 ft.', weaponCategory: 'martial', weaponType: 'ranged' };
+    const h = setup({ character: sampleCharacter({ attacks: [...sampleCharacter().attacks, blowgun] }), campaignSettings: { playerRollMode: 'auto' } });
+    const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
+    expect(damage.content).toMatch(/^Blowgun damage: 1 \[/);
+    const critical = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', critical: true, reason: 'The needle finds the eye' });
+    expect(critical.content).toMatch(/^Blowgun damage \(critical\): 1 \[/);
+    const added = await h.run('update_character', {
+      inventory_add: [{ name: '+1 Blowgun', quantity: 1 }],
+      inventory_update: [{ name: '+1 Blowgun', equipped: true }],
+    });
+    expect(added.content).toContain('Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing.');
+    const magic = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
+    expect(magic.content).toMatch(/^Blowgun damage: 2 \[/);
+    expect(magic.content).toContain('The damage includes +1 from +1 Blowgun (1 without it).');
+    const sheet = await h.run('get_character_sheet', {});
+    expect(sheet.content).toContain('- **Blowgun** +5 to hit, 2 piercing (each includes +1 from +1 Blowgun)');
   });
 });
