@@ -150,4 +150,11 @@ describe('RollCard: a roll with no dice to show', () => {
     const d20: RollLogEntry['roll'] = { expression: '1d20', total: 20, dice: [{ sides: 20, value: 20 }], modifier: 0, breakdown: 'd20 (20) = 20', natural: 20, isCritical: true };
     expect(diceLine(entry({ actor: 'player', purpose: 'Rolled 1d20', roll: d20 }))).toBe('total 20');
   });
+
+  it('shows a lone d20 entered from physical dice, which keeps no die, as its total alone too', () => {
+    const custom = (expression: string, total: number) =>
+      entry({ actor: 'player', rollType: 'custom', purpose: 'Rolled ' + expression, manual: true, roll: manualRollResult(expression, total) });
+    expect(diceLine(custom('1d20', 12))).toBe('total 12');
+    expect(diceLine(custom('1d20+3', 15))).toBe('rolled 12 +3 = total 15');
+  });
 });

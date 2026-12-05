@@ -328,13 +328,14 @@ function refusal(call: () => unknown): string {
 
 // srd:rule:damage-and-healing-damage-rolls — "You roll the damage dice, add any modifiers, and deal the damage to your
 // target." A total entered from physical dice is what those dice and modifiers came to, so the dice must be able to
-// roll it (diceRange): from every die showing 1 to every die showing its highest face.
+// roll it: diceRange gives the lowest and highest totals they can come to.
 describe('a physical-dice total is one the dice can roll (srd:rule:damage-and-healing-damage-rolls)', () => {
   it('takes the lowest and highest totals and refuses one below or above, naming the expression and its range', () => {
     expect(manualRollResult('2d6+3', 5)).toMatchObject({ total: 5, breakdown: '2d6+3 = 5 (physical dice)' });
     expect(manualRollResult('2d6 + 3', 15)).toMatchObject({ total: 15, breakdown: '2d6+3 = 15 (physical dice)' });
     expect(refusal(() => manualRollResult('2d6+3', 4))).toBe('2d6+3 can total 5 to 15.');
-    expect(refusal(() => manualRollResult('2d6 + 3', 16))).toBe('2d6+3 can total 5 to 15.');
+    // The message names the expression as the player was asked to roll it.
+    expect(refusal(() => manualRollResult('2d6 + 3', 16))).toBe('2d6 + 3 can total 5 to 15.');
   });
 
   it('writes a total below 0 with a real minus sign: 1d4-3 totals −2 to 1, so 99 is refused', () => {
@@ -353,8 +354,8 @@ describe('a physical-dice total is one the dice can roll (srd:rule:damage-and-he
     expect(manualRollResult('4d6kh3', 18).total).toBe(18);
     expect(refusal(() => manualRollResult('4d6kh3', 2))).toBe('4d6kh3 can total 3 to 18.');
     expect(refusal(() => manualRollResult('4d6kh3', 19))).toBe('4d6kh3 can total 3 to 18.');
-    // Dropping the lowest is the same roll.
-    expect(refusal(() => manualRollResult('4d6dl1', 24))).toBe('4d6kh3 can total 3 to 18.');
+    // Dropping the lowest is the same roll, named as asked.
+    expect(refusal(() => manualRollResult('4d6dl1', 24))).toBe('4d6dl1 can total 3 to 18.');
     expect(refusal(() => manualRollResult('2d20kl1+1', 22))).toBe('2d20kl1+1 can total 2 to 21.');
   });
 

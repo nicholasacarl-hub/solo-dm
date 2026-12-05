@@ -35,13 +35,13 @@ function expectValidTranscript(transcript: TranscriptMessage[]): void {
 const lastDm = (log: LogEntry[]) => log.filter((e): e is DmLogEntry => e.kind === 'dm').at(-1);
 const toolNames = (log: LogEntry[]) => log.flatMap((e) => (e.kind === 'tool' ? [e.tool] : []));
 
-/** The demo fight rolled by the app: turn 3's attack d20 shows 15 (a hit on AC 12) and its damage die a 1. */
-async function fightWithDamageDieOf1(character: Character) {
+/** The demo fight rolled by the app: turn 3's attack d20 shows 15 (a hit on AC 12) and its damage die `face`. */
+async function fightWithDamageDie(character: Character, face: number) {
   const h = setupHarness({ settings: { mockMode: true }, campaignSettings: { playerRollMode: 'auto' }, character });
   await h.controller.beginOrResume();
   await h.controller.sendPlayerMessage('I scan the room.');
   await h.controller.sendPlayerMessage('I confront the hooded figure.');
-  fakeDice.queue(15, 1);
+  fakeDice.queue(15, face);
   await h.controller.sendPlayerMessage('I stab with my dagger.');
   expect(fakeDice.remaining()).toBe(0);
   const s = h.s();
@@ -197,7 +197,7 @@ describe('the offline demo DM', () => {
 
   it('ends the fight with no wound after a hit that deals 0 damage (srd:rule:damage-and-healing-damage-rolls)', async () => {
     // STR and DEX 4: the Dagger deals 1d4 − 3, so a 1 on the die comes to −2, which counts as 0 damage.
-    const f = await fightWithDamageDieOf1(sampleCharacter({ abilityScores: { str: 4, dex: 4, con: 13, int: 17, wis: 12, cha: 10 } }));
+    const f = await fightWithDamageDie(sampleCharacter({ abilityScores: { str: 4, dex: 4, con: 13, int: 17, wis: 12, cha: 10 } }), 1);
     expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 0, clampedFrom: -2 } });
     expect(f.toolLines).toContain('update_combat: Cutpurse takes 0 damage (unhurt)');
     expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse broke and ran, unhurt.');
@@ -206,10 +206,20 @@ describe('the offline demo DM', () => {
 
   it('keeps the cutpurse bleeding after a hit that deals damage', async () => {
     // The sample hero's Dagger deals 1d4 + 2: a 1 on the die is 3 damage.
-    const f = await fightWithDamageDieOf1(sampleCharacter());
+    const f = await fightWithDamageDie(sampleCharacter(), 1);
     expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 3 } });
     expect(f.toolLines).toContain('update_combat: Cutpurse takes 3 damage (scratched)');
     expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse broke and ran, bleeding.');
+  });
+
+  it('leaves the cutpurse down after a hit that drops it to 0 Hit Points (srd:rule:damage-and-healing-dropping-to-0-hit-points)', async () => {
+    // "When a creature drops to 0 Hit Points, it either dies outright or falls unconscious". DEX 20: the Dagger deals
+    // 1d4 + 5, so a 4 on the die is 9 damage, all of the cutpurse's 9 Hit Points.
+    const f = await fightWithDamageDie(sampleCharacter({ abilityScores: { str: 10, dex: 20, con: 13, int: 17, wis: 12, cha: 10 } }), 4);
+    expect(f.damage).toMatchObject({ actor: 'player', rollType: 'damage', roll: { total: 9 } });
+    expect(f.toolLines).toContain('update_combat: Cutpurse takes 9 damage — down!');
+    expect(f.toolLines).toContain('end_combat: Combat ended: The cutpurse crumpled to the floor and lay still.');
+    expect(f.everything).not.toContain('broke and ran');
   });
 });
 

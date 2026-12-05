@@ -51,8 +51,8 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
   const tone = primaryTone(badges);
   const advantage = advantageLabel(roll);
   const isPlayer = entry.actor === 'player';
-  // "20 = 20" says nothing: a lone d20 with no modifier just shows its total.
-  const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length === 1;
+  // "20 = 20" says nothing: a lone d20 with no modifier just shows its total (from physical dice it keeps no die).
+  const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length <= 1;
   // Nor does "1 = 1": a fixed amount with nothing to roll (a Blowgun's 1) is its own total.
   const fixedAmount = roll.dice.length === 0 && roll.expression === String(roll.total);
   const floorNote = damageFloorNote(roll);

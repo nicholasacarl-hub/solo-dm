@@ -378,7 +378,7 @@ export function manualD20Result(
 /**
  * Build a RollResult from a total the player rolled on physical dice for a non-d20 expression. The total must be one
  * the dice can roll (diceRange of the expression as asked, a Critical Hit's with its doubled dice), else a DiceError
- * says what they can total ("1d4-3 can total −2 to 1.").
+ * says what they can total, naming the expression as the player was asked to roll it ("1d4-3 can total −2 to 1.").
  */
 export function manualRollResult(expression: string, total: number): RollResult {
   const terms = parseDice(expression);
@@ -387,7 +387,7 @@ export function manualRollResult(expression: string, total: number): RollResult 
   const { min, max } = diceRange(expression);
   if (total < min || total > max) {
     const can = min === max ? `can only total ${formatSigned(min)}` : `can total ${formatSigned(min)} to ${formatSigned(max)}`;
-    throw new DiceError(`${normalized} ${can}.`);
+    throw new DiceError(`${expression.trim()} ${can}.`);
   }
   const modifier = terms.reduce((sum, t) => (t.kind === 'flat' ? sum + t.sign * t.value : sum), 0);
   const result: RollResult = {
