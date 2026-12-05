@@ -363,6 +363,14 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     for (const name of ['Dagger (+1)', 'Dagger,+1']) expect(within(row(name)).getByRole('button', { name: `Equip ${name}` })).toBeInTheDocument();
   });
 
+  it('keeps Equip on one with no category wielded by attunement alone, so it can be put away', async () => {
+    start({ inventory: [...sampleCharacter().inventory, item({ name: '+1 Dagger', magic: true, attuned: true })] });
+    render(<Harness />);
+    await userEvent.setup().click(screen.getByRole('tab', { name: /Inventory/ }));
+    expect(within(row('+1 Dagger')).getByText('+1 to attack and damage rolls — counted on your Dagger attack')).toBeInTheDocument();
+    expect(within(row('+1 Dagger')).getByRole('button', { name: 'Equip +1 Dagger' })).toBeInTheDocument();
+  });
+
   it("says a lesser one put away counts nothing once equipped, and names a weapon only on the roll its +N counts", async () => {
     const user = userEvent.setup();
     start({ inventory: [...sampleCharacter().inventory, weapon('+1 Dagger'), weapon('+2 Dagger', { equipped: true })] });

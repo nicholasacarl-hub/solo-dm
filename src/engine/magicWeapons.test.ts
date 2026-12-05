@@ -31,6 +31,7 @@ describe('nameWeaponBonus: the +N a name gives, as the SRD writes it', () => {
     expect(nameWeaponBonus('Weapon, +1 (Longsword)')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('Weapon (Longsword), +1')).toEqual({ bonus: 1, kind: 'Longsword' });
     expect(nameWeaponBonus('+1 Quarterstaff (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
+    expect(nameWeaponBonus('Quarterstaff +1 (arcane focus)')).toEqual({ bonus: 1, kind: 'Quarterstaff' });
     expect(nameWeaponBonus('+1 Hand Crossbow (off-hand, 1 of 2)')).toEqual({ bonus: 1, kind: 'Hand Crossbow' });
     for (const note of ['Mira’s', 'no. 2', 'Misty Step 1/day', 'silvered, engraved', 'silvered; engraved', 'Frostbite: cold']) {
       expect(nameWeaponBonus(`+1 Dagger (${note})`), note).toEqual({ bonus: 1, kind: 'Dagger' });
