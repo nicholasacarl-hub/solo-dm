@@ -101,6 +101,16 @@ function rollDice(expression: string, opts: { rng?: Rng; critical?: boolean } = 
   return { expression, total, dice, modifier, breakdown: `${expression} = ${total}` };
 }
 
+function manualRollResult(expression: string, total: number): RollResult {
+  return { expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` };
+}
+
+/** Like the engine's damage rolls: a total below 0 counts as 0, `clampedFrom` keeps it (SRD 5.2.1 "Damage Rolls"). */
+function floorFake(result: RollResult): RollResult {
+  if (result.total >= 0) return result;
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+}
+
 function d20(natural: number, modifier: number, dc?: number): D20TestResult {
   const total = natural + modifier;
   return {
@@ -199,9 +209,11 @@ export const fakeEngine = {
   cryptoRng: { next: () => 0.5 },
   seededRng: () => ({ next: () => 0.5 }),
   rollDice,
+  rollDamage: (expression: string, opts: { rng?: Rng; critical?: boolean } = {}) => floorFake(rollDice(expression, opts)),
   rollD20Test: (modifier: number, opts: { dc?: number; rng?: Rng } = {}) => d20(nextDie(20, opts.rng), modifier, opts.dc),
   manualD20Result: (natural: number, modifier: number, opts: { dc?: number } = {}) => d20(natural, modifier, opts.dc),
-  manualRollResult: (expression: string, total: number): RollResult => ({ expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` }),
+  manualRollResult,
+  manualDamageResult: (expression: string, total: number) => floorFake(manualRollResult(expression, total)),
   averageRoll: (expression: string) => {
     const m = /^(\d*)d(\d+)([+-]\d+)?$/.exec(expression.replace(/\s+/g, ''));
     return m ? Math.floor((Number(m[1] || 1) * (Number(m[2]) + 1)) / 2) + Number(m[3] ?? 0) : Number(expression) || 0;

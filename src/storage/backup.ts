@@ -413,6 +413,8 @@ const logKindSchemas = {
       dice: z.array(z.looseObject({ sides: z.number(), value: z.number() })).default([]),
       modifier: z.number().default(0),
       breakdown: z.string().default(''),
+      // A damage total floored at 0 (its raw total, below 0): anything else is set aside, the entry kept.
+      clampedFrom: z.number().int().negative().optional().catch(undefined),
     }),
     secret: z.boolean().default(false),
   }),

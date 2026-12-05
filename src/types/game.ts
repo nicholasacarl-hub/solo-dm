@@ -41,6 +41,11 @@ export interface RollResult {
   /** Natural 1 on a d20 test. */
   isFumble?: boolean;
   advantage?: AdvantageState;
+  /**
+   * Damage only: what the dice and modifiers came to when that was below 0; `total` is then 0 (SRD 5.2.1 "Damage
+   * Rolls": "it's possible to deal 0 damage but not negative damage").
+   */
+  clampedFrom?: number;
 }
 
 /** A d20 test (ability check, saving throw, attack roll). */

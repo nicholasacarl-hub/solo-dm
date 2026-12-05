@@ -39,9 +39,11 @@ export function resetEngineMock(): void {
   d20Queue.length = 0;
   rollD20Test.mockClear();
   rollDice.mockClear();
+  rollDamage.mockClear();
   rollDie.mockClear();
   manualD20Result.mockClear();
   manualRollResult.mockClear();
+  manualDamageResult.mockClear();
 }
 
 function nextD20(): number {
@@ -119,7 +121,7 @@ export function criticalDiceTerms(terms: readonly DiceTerm[]): DiceTerm[] {
 }
 
 /** Every die shows 3 (or a queued d20 for d20s), unless an Rng is given: predictable totals. */
-export const rollDice = vi.fn((expression: string, opts: { critical?: boolean; rng?: Rng } = {}): RollResult => {
+function rollPool(expression: string, opts: { critical?: boolean; rng?: Rng } = {}): RollResult {
   const terms = parseDice(expression);
   const dice: DieRoll[] = [];
   let total = 0;
@@ -138,12 +140,24 @@ export const rollDice = vi.fn((expression: string, opts: { critical?: boolean; r
     }
   }
   return { expression, total, dice, modifier, breakdown: `${expression} = ${total}` };
-});
+}
 
-export const manualRollResult = vi.fn((expression: string, total: number): RollResult => {
+function manualPool(expression: string, total: number): RollResult {
   parseDice(expression);
   return { expression, total, dice: [], modifier: 0, breakdown: `${expression} = ${total} (physical dice)` };
-});
+}
+
+/** Like the engine's damage rolls: a total below 0 counts as 0, `clampedFrom` keeps it (SRD 5.2.1 "Damage Rolls"). */
+function floorMock(result: RollResult): RollResult {
+  if (result.total >= 0) return result;
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+}
+
+export const rollDice = vi.fn(rollPool);
+export const manualRollResult = vi.fn(manualPool);
+// Their own pools, not the rollDice and manualRollResult spies: a damage roll counts no call of those.
+export const rollDamage = vi.fn((expression: string, opts: { critical?: boolean; rng?: Rng } = {}) => floorMock(rollPool(expression, opts)));
+export const manualDamageResult = vi.fn((expression: string, total: number) => floorMock(manualPool(expression, total)));
 
 export function setHeroicInspiration(c: Character, value: boolean): EngineResult {
   if (c.heroicInspiration === value) return { character: c, events: [] };

@@ -11,15 +11,18 @@
  * request again with every other die held at its face, so totals, natural 20s and 1s and the DC
  * verdict come out exactly as for a normal roll; the one new face comes from the engine's dice.
  */
-import { criticalDiceTerms, cryptoRng, parseDice, rollD20Test, rollDice, rollDie, type Rng } from '@/engine';
+import { criticalDiceTerms, cryptoRng, parseDice, rollD20Test, rollDamage, rollDice, rollDie, type Rng } from '@/engine';
 import type { AdvantageState, D20TestResult, DieRoll, PlayerRollRequest } from '@/types';
 import { signed } from '../format';
 import { flatBonus, rollKind } from './rollRequest';
 
-/** How the roll being rerolled was made (the same parameters are used again). */
+/**
+ * How the roll being rerolled was made (the same parameters are used again). `damage`: the reroll is floored at 0 like
+ * the first roll (SRD 5.2.1 "Damage Rolls").
+ */
 export type RerollSpec =
   | { kind: 'd20'; modifier: number; advantage: AdvantageState; dc?: number }
-  | { kind: 'dice'; expression: string; critical?: boolean };
+  | { kind: 'dice'; expression: string; critical?: boolean; damage?: boolean };
 
 /** +1 or −1 for each die the expression rolls, in roll order ("1d20-1d4" → [1, −1]). */
 function diceSigns(expression: string, critical: boolean): number[] {
@@ -75,7 +78,7 @@ export function rerollOneDie(previous: D20TestResult, spec: RerollSpec, rng: Rng
   const roll = (source: Rng): D20TestResult =>
     spec.kind === 'd20'
       ? rollD20Test(spec.modifier, { advantage: spec.advantage, dc: spec.dc, rng: source })
-      : rollDice(spec.expression, { critical: spec.critical, rng: source });
+      : (spec.damage ? rollDamage : rollDice)(spec.expression, { critical: spec.critical, rng: source });
 
   const signs = spec.kind === 'dice' ? diceSigns(spec.expression, spec.critical ?? false) : [];
   const index = dieToReroll(previous.dice, signs);

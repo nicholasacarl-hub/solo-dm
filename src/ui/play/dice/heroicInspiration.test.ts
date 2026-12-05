@@ -3,7 +3,7 @@
  * Inspiration"; D20 Tests › Advantage/Disadvantage › "Interactions with Rerolls").
  */
 import { describe, expect, it } from 'vitest';
-import { rollD20Test, rollDice, type Rng } from '@/engine';
+import { rollD20Test, rollDamage, rollDice, type Rng } from '@/engine';
 import type { PlayerRollRequest } from '@/types';
 import { dieToReroll, physicalRerollInstructions, rerollOneDie } from './heroicInspiration';
 
@@ -79,6 +79,22 @@ describe('rerollOneDie', () => {
     const again = rerollOneDie(first, { kind: 'dice', expression: '1d8+2', critical: true }, faces([5, 8]));
     expect(values(again)).toEqual([7, 5]);
     expect(again.total).toBe(14);
+  });
+
+  // srd:rule:damage-and-healing-damage-rolls: "it's possible to deal 0 damage but not negative damage."
+  it('floors a rerolled damage total at 0 like the first roll (srd:rule:damage-and-healing-damage-rolls)', () => {
+    const first = rollDamage('1d4-3', { rng: faces([1, 4]) });
+    expect(first).toMatchObject({ total: 0, clampedFrom: -2 });
+    const spec = { kind: 'dice', expression: '1d4-3', damage: true } as const;
+    const again = rerollOneDie(first, spec, faces([2, 4]));
+    expect(values(again)).toEqual([2]);
+    expect(again).toMatchObject({ total: 0, clampedFrom: -1, breakdown: "d4 (2) − 3 = −1 → 0 (damage can't be negative)" });
+    // A reroll that comes out at 0 or more is a plain total.
+    const better = rerollOneDie(first, spec, faces([4, 4]));
+    expect(better).toMatchObject({ total: 1, breakdown: 'd4 (4) − 3 = 1' });
+    expect(better).not.toHaveProperty('clampedFrom');
+    // Without `damage` (a custom roll), the reroll keeps its total.
+    expect(rerollOneDie(first, { kind: 'dice', expression: '1d4-3' }, faces([2, 4])).total).toBe(-1);
   });
 
   it('treats a subtracted die as better when it shows less', () => {

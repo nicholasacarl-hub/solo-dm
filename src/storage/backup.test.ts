@@ -477,6 +477,29 @@ describe('parseCampaignBundle', () => {
     }
   });
 
+  // srd:rule:damage-and-healing-damage-rolls: "it's possible to deal 0 damage but not negative damage."
+  it("keeps a floored damage roll's raw total, and sets aside one it can't read (the entry stays; app convention)", () => {
+    const data = valid();
+    const log = data.log as Record<string, unknown>[];
+    const rolled = log.find((e) => e.kind === 'roll') as Record<string, unknown> & { roll: Record<string, unknown> };
+    const club = { ...rolled.roll, expression: '1d4-3', total: 0, dice: [{ sides: 4, value: 1 }], modifier: -3, breakdown: "d4 (1) − 3 = −2 → 0 (damage can't be negative)" };
+    const bad: [string, unknown][] = [['as-text', '-2'], ['positive', 3], ['zero', 0], ['fraction', -1.5]];
+    const bundle = parseCampaignBundle({
+      ...data,
+      log: [
+        ...log,
+        { ...rolled, id: 'floored', seq: 70, roll: { ...club, clampedFrom: -2 } },
+        ...bad.map(([id, clampedFrom], i) => ({ ...rolled, id, seq: 71 + i, roll: { ...club, clampedFrom } })),
+      ],
+    });
+    expect(bundle.log.find((e) => e.id === 'floored')).toMatchObject({ kind: 'roll', roll: { total: 0, clampedFrom: -2 } });
+    for (const [id] of bad) {
+      const entry = bundle.log.find((e) => e.id === id);
+      expect(entry, id).toMatchObject({ kind: 'roll', roll: { total: 0, breakdown: club.breakdown } });
+      expect(entry?.kind === 'roll' && entry.roll.clampedFrom, id).toBeUndefined();
+    }
+  });
+
   it('is lenient: keeps unknown fields and fills missing optional ones', () => {
     const data = valid();
     const campaign = data.campaign as Record<string, unknown>;

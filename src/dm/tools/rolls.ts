@@ -19,6 +19,7 @@ import {
   recordDeathSave,
   rerollNaturalOne,
   rollD20Test,
+  rollDamage,
   rollDice,
   rollRequestModifier,
   rollSituation,
@@ -201,7 +202,8 @@ function rollLocally(ctx: ToolContext, req: PlayerRollRequest, modifier: number)
   if (D20_TYPES.has(req.rollType)) {
     return rollD20Test(modifier, { advantage: req.advantage, dc: req.dc, rng });
   }
-  return rollDice(req.expression ?? '1d20', { rng, critical: req.critical });
+  // Damage can't go below 0 (SRD 5.2.1 "Damage Rolls"); a Hit Point Die or a custom roll keeps its total.
+  return (req.rollType === 'damage' ? rollDamage : rollDice)(req.expression ?? '1d20', { rng, critical: req.critical });
 }
 
 async function rollWithPlayer(
@@ -420,7 +422,9 @@ export async function rollDiceTool(input: ToolInput<'roll_dice'>, ctx: ToolConte
     result = rollD20Test(d20Modifier, { advantage: input.advantage ?? 'normal', dc: input.dc, rng });
   } else {
     if (input.advantage && input.advantage !== 'normal') notes.push('(Advantage applies only to a single-d20 roll; it was ignored.)');
-    result = rollDice(input.expression, { rng, critical: input.critical });
+    // `critical` is Critical Hit damage (its schema says so): the only roll here known to be damage, floored at 0 (SRD
+    // 5.2.1 "Damage Rolls"). Any other roll keeps its total, since its purpose is free text.
+    result = (input.critical ? rollDamage : rollDice)(input.expression, { rng, critical: input.critical });
   }
   const rollType = input.is_attack ? 'attack' : 'check';
   result = withVerdict(rollType, result, input.dc);

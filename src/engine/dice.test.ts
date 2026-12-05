@@ -9,6 +9,7 @@ import {
   diceRange,
   isValidDice,
   manualD20Result,
+  manualDamageResult,
   manualRollResult,
   normalizeDice,
   parseDice,
@@ -154,10 +155,61 @@ describe('rollDice', () => {
     expect(r.breakdown).toBe('d20 (2) − 3 = −1');
   });
 
-  it('rollDamage never goes below 0', () => {
-    const r = rollDamage('1d4-3', { rng: faces([1, 4]) });
-    expect(r.total).toBe(0);
-    expect(r.breakdown).toMatch(/→ 0/);
+});
+
+// srd:rule:damage-and-healing-damage-rolls — "If there's a penalty to the damage, it's possible to deal 0 damage but
+// not negative damage."
+describe('damage totals never go below 0 (SRD 5.2.1 "Damage Rolls", srd:rule:damage-and-healing-damage-rolls)', () => {
+  it('rollDamage counts a total below 0 as 0, keeping the raw total in clampedFrom and the breakdown', () => {
+    expect(rollDamage('1d4-3', { rng: faces([1, 4]) })).toEqual({
+      expression: '1d4-3',
+      total: 0,
+      clampedFrom: -2,
+      dice: [{ sides: 4, value: 1 }],
+      modifier: -3,
+      breakdown: "d4 (1) − 3 = −2 → 0 (damage can't be negative)",
+    });
+  });
+
+  // srd:rule:damage-and-healing-critical-hits — the doubled dice are rolled first; the floor comes after the modifier.
+  it('floors a Critical Hit after its doubled dice and modifier (srd:rule:damage-and-healing-critical-hits)', () => {
+    const r = rollDamage('1d4-3', { critical: true, rng: faces([1, 4], [1, 4]) });
+    expect(r).toMatchObject({ expression: '2d4-3', total: 0, clampedFrom: -1, dice: [{ sides: 4, value: 1 }, { sides: 4, value: 1 }] });
+    expect(r.breakdown).toBe("2d4 (1, 1) − 3 = −1 → 0 (damage can't be negative)");
+  });
+
+  it('leaves a total of 0 or more as it is, with no clampedFrom', () => {
+    const zero = rollDamage('1d4-3', { rng: faces([3, 4]) });
+    expect(zero).toEqual({ expression: '1d4-3', total: 0, dice: [{ sides: 4, value: 3 }], modifier: -3, breakdown: 'd4 (3) − 3 = 0' });
+    expect(rollDamage('1d4-3', { rng: faces([4, 4]) })).toEqual(rollDice('1d4-3', { rng: faces([4, 4]) }));
+  });
+
+  it("rollDice keeps a total below 0: a roll that isn't damage isn't floored", () => {
+    const r = rollDice('1d4-3', { rng: faces([1, 4]) });
+    expect(r.total).toBe(-2);
+    expect(r).not.toHaveProperty('clampedFrom');
+  });
+
+  it('manualDamageResult floors a physical-dice total below 0 the same way', () => {
+    expect(manualDamageResult('1d4 - 3', -2)).toEqual({
+      expression: '1d4-3',
+      total: 0,
+      clampedFrom: -2,
+      dice: [],
+      modifier: -3,
+      breakdown: "1d4-3 = −2 (physical dice) → 0 (damage can't be negative)",
+    });
+    expect(manualDamageResult('1d4-3', 1)).toEqual(manualRollResult('1d4-3', 1));
+    expect(manualDamageResult('1d4-3', 0)).toEqual(manualRollResult('1d4-3', 0));
+    // Not damage: a hand-rolled total keeps its sign.
+    expect(manualRollResult('1d4-3', -2)).toMatchObject({ total: -2, breakdown: '1d4-3 = −2 (physical dice)' });
+    expect(manualRollResult('1d4-3', -2)).not.toHaveProperty('clampedFrom');
+  });
+
+  it('manualDamageResult still refuses a bad expression or a total that is not a whole number', () => {
+    expect(() => manualDamageResult('2dd6', -2)).toThrow(DiceError);
+    expect(() => manualDamageResult('1d4-3', -1.5)).toThrow(DiceError);
+    expect(() => manualDamageResult('1d4-3', Number.NaN)).toThrow(DiceError);
   });
 });
 

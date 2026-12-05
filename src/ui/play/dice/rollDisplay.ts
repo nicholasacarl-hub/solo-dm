@@ -3,6 +3,7 @@
  * the kept/dropped d20s of an advantage roll.
  */
 import type { D20TestResult, DieRoll, PlayerRollType, RollResult } from '@/types';
+import { signed } from '../format';
 
 export type OutcomeTone = 'success' | 'danger' | 'gold' | 'neutral';
 
@@ -70,6 +71,15 @@ export function primaryTone(badges: OutcomeBadge[]): OutcomeTone {
   if (badges.some((b) => b.tone === 'danger')) return 'danger';
   if (badges.some((b) => b.tone === 'success')) return 'success';
   return 'neutral';
+}
+
+/**
+ * "Damage can't be negative: −2 counts as 0" for a damage total the engine floored at 0 (SRD 5.2.1 "Damage Rolls"),
+ * else null. Only a 0 gets it, so a damaged save file's raw total can't sit beside another total.
+ */
+export function damageFloorNote(roll: Pick<RollResult, 'total' | 'clampedFrom'>): string | null {
+  if (roll.clampedFrom === undefined || roll.total !== 0) return null;
+  return `Damage can't be negative: ${signed(roll.clampedFrom)} counts as 0`;
 }
 
 export function advantageLabel(roll: RollResult): string | null {

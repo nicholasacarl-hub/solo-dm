@@ -85,7 +85,8 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
           <label htmlFor={inputId} className="text-sm font-medium">
             {d20 ? 'd20 result' : 'Total'}
           </label>
-          <Input ref={inputRef} id={inputId} type="number" inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} className="tabular-nums" />
+          {/* A phone's numeric keypad may have no minus key, and a total with a penalty can be below 0 (1d4-3). */}
+          <Input ref={inputRef} id={inputId} type="number" inputMode={d20 ? 'numeric' : undefined} value={value} onChange={(e) => setValue(e.target.value)} className="tabular-nums" />
         </div>
         <Button type="submit" variant="primary">
           Log roll

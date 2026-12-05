@@ -289,6 +289,12 @@ The first version of structured imports deliberately leaves these out:
   may still give a damage `expression` with the modifier ("3+2d6" with Sneak Attack, "1+2" for a found Blowgun) until
   the next session; the roll results of a sheet attack give the new number. In physical-dice mode the sheet's own roll
   of a fixed amount still asks the player to roll it ("Roll 1 and enter the total.").
+- **Damage the app doesn't know is damage**: a damage total below 0 counts as 0 only on a roll known to be damage (the
+  hero's damage rolls, the sheet's damage buttons, the DM's roll_dice with `critical`). The DM's other roll_dice calls
+  keep their totals, since their purpose is free text, so a monster's 1d4-3 can come to −2: the tools refuse a negative
+  amount (update_character and update_combat take 0 to 9999), so such a total can't be applied as written; the DM is
+  left to deal 0 (SRD 5.2.1 "Damage Rolls"). And the floor applies to an expression's whole total: damage of two types
+  given as one expression (a weak hit's 1d4-3 with a smite's 2d8) lets the penalty take from the other type's dice.
 - **Magic armor added by name**: an SRD magic armor or shield whose name doesn't name its base item (Mithral Armor,
   Elven Chain, Sentinel Shield, Animated Shield) is linked as a magic item, not armor: it doesn't change the AC (the DM
   sets it) and doesn't stop Martial Arts, Unarmored Defense or Unarmored Movement, and a Heavy one (Armor of

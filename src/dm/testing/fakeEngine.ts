@@ -218,6 +218,15 @@ export const manualRollResult: typeof Engine.manualRollResult = (expression, tot
   breakdown: `${total} (physical dice)`,
 });
 
+/** Like the engine's damage rolls: a total below 0 counts as 0, `clampedFrom` keeps it (SRD 5.2.1 "Damage Rolls"). */
+function floorFake(result: RollResult): RollResult {
+  if (result.total >= 0) return result;
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+}
+
+export const rollDamage: typeof Engine.rollDamage = (expression, opts) => floorFake(rollDice(expression, opts));
+export const manualDamageResult: typeof Engine.manualDamageResult = (expression, total) => floorFake(manualRollResult(expression, total));
+
 export const averageRoll: typeof Engine.averageRoll = () => 0;
 
 export const applyAttackRollRules: typeof Engine.applyAttackRollRules = (result, opts) => {

@@ -60,3 +60,36 @@ describe('RollCard: saves read as saves', () => {
     expect(cardText(shove)).toMatch(/vs DC 13Success$/);
   });
 });
+
+// srd:rule:damage-and-healing-damage-rolls: "If there's a penalty to the damage, it's possible to deal 0 damage but not
+// negative damage."
+describe('RollCard: a damage total floored at 0 (srd:rule:damage-and-healing-damage-rolls)', () => {
+  /** The hero's Club, 1d4 − 3, the d4 showing 1: −2, counted as 0. */
+  const club = (roll: Partial<RollLogEntry['roll']> = {}): RollLogEntry =>
+    entry({
+      actor: 'player',
+      rollType: 'damage',
+      purpose: 'Club damage — A feeble swing',
+      roll: { expression: '1d4-3', total: 0, dice: [{ sides: 4, value: 1 }], modifier: -3, breakdown: "d4 (1) − 3 = −2 → 0 (damage can't be negative)", clampedFrom: -2, ...roll },
+    });
+
+  it('shows the 0 and says what the dice came to, after the total', () => {
+    render(<RollCard entry={club()} />);
+    expect(screen.getByText("Damage can't be negative: −2 counts as 0")).toBeInTheDocument();
+    expect(cardText(club())).toMatch(/total0Damage can't be negative: −2 counts as 0$/);
+  });
+
+  it('says nothing more for a 0 the dice came to, or for a total below 0 logged before the floor', () => {
+    expect(cardText(club({ dice: [{ sides: 4, value: 3 }], breakdown: 'd4 (3) − 3 = 0', clampedFrom: undefined }))).not.toMatch(/negative/);
+    // An older save: shown as it was logged.
+    const old = cardText(club({ total: -2, breakdown: 'd4 (1) − 3 = −2', clampedFrom: undefined }));
+    expect(old).toMatch(/total-2$/);
+    expect(old).not.toMatch(/negative/);
+  });
+
+  it('keeps the note behind the screen with the rest of a secret DM roll', () => {
+    const hidden = cardText({ ...club(), actor: 'dm', secret: true, purpose: 'Mudfang club damage' });
+    expect(hidden).toMatch(/The DM rolls behind the screen/);
+    expect(hidden).not.toMatch(/negative|−2/);
+  });
+});

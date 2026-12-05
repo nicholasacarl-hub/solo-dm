@@ -219,6 +219,17 @@ tool_result so Claude can correct itself.
 | `show_image` | Ask for an illustration (scene, hero, NPC, creature, item, battle). Returns at once; the picture is painted in the background with the player's OpenAI key and appears in the log. Allowed only as the illustrations setting says. |
 | `consult_oracle` | Yes/no oracle with likelihood for questions the DM genuinely can't answer from the fiction. The DM sets the likelihood before rolling. |
 
+Damage rolls: a damage total below 0 counts as 0 (SRD 5.2.1 "Damage Rolls": "it's possible to deal 0 damage but not
+negative damage"). The engine handles it (`rollDamage`, `manualDamageResult`): the result keeps what the dice and
+modifiers came to in `clampedFrom`, and its breakdown ends "→ 0 (damage can't be negative)". The floor applies to the
+expression's whole total, after a Critical Hit's doubled dice, for every roll known to be damage: a
+`request_player_roll` damage roll (rolled by the app, tapped, or entered from physical dice, and a Heroic Inspiration
+reroll of it), a sheet attack's damage button, and `roll_dice` with `critical` (Critical Hit damage). Other rolls keep
+their totals: a Hit Point Die, a custom roll, and `roll_dice` without `critical`, whose purpose is free text. The roll
+dialog and the story log's card show the 0 and add "Damage can't be negative: −2 counts as 0"; the sheet's toast and
+the DM's tool result and notice give the 0 with that breakdown. A physical-dice total is entered as rolled, below 0
+too: a total's input doesn't ask for a phone's numeric keypad, which may have no minus key.
+
 Rulings: when the DM makes a call the rules don't settle, it records it with `update_journal`
 (kind `ruling`) so later calls stay consistent; rulings appear in the Journal as house rules.
 
@@ -687,8 +698,9 @@ Screens (hash routing, so GitHub Pages refreshes work):
   - Mobile: narrative full-screen with a bottom tab bar (Story · Sheet · Combat · Journal · Rules);
     the composer sits above the tab bar.
   - Log rendering: DM narration in the serif narration style; player turns as right-aligned bubbles;
-    rolls as compact dice cards (d20 face, modifier, total, DC, success/fail/crit styling); tool
-    activity as small icon lines ("❤ HP 23 → 15 (8 slashing)"); session dividers; recaps as cards.
+    rolls as compact dice cards (d20 face, modifier, total, DC, success/fail/crit styling; a damage total counted
+    as 0 adds a line with what the dice came to); tool activity as small icon lines ("❤ HP 23 → 15 (8 slashing)");
+    session dividers; recaps as cards.
   - Composer: textarea (Enter to send, Shift+Enter newline), quick actions (Ask the DM a rules
     question (OOC), Roll a die yourself, Short/Long rest request), and a Stop button while streaming.
   - Interactions: roll prompts are a modal the player can't dismiss accidentally (the DM is waiting);

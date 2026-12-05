@@ -9,6 +9,7 @@ import { importedPlaceholder } from '@/lib/importedContent';
 import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
 import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
+import { Toaster } from '@/ui/components/toast';
 import { builderFixture } from '@/ui/builder/testing/builderFixture';
 import { clearRolls, queueRolls } from '@/ui/builder/testing/fakeEngine';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
@@ -158,6 +159,52 @@ describe('CharacterSheet', () => {
     expect(entry).toMatchObject({ kind: 'roll', manual: true });
     expect(entry.kind === 'roll' && entry.roll.total).toBe(11 + 5);
     expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
+  });
+
+  // srd:rule:damage-and-healing-damage-rolls: "it's possible to deal 0 damage but not negative damage."
+  describe("an attack's damage button with a penalty (srd:rule:damage-and-healing-damage-rolls)", () => {
+    const club = { id: 'atk-club', name: 'Club', ability: 'str' as const, proficient: true, damage: '1d4', damageType: 'bludgeoning' };
+    /** STR 4 (−3): the Club deals 1d4 − 3. */
+    const weakHero = () => {
+      const base = sampleCharacter();
+      return { ...base, abilityScores: { ...base.abilityScores, str: 4 }, attacks: [...base.attacks, club] };
+    };
+    const FLOORED = "1d4-3 = -2 → 0 (damage can't be negative)";
+
+    it('counts a total below 0 as 0 in the log, the toast and the DM notice, and says what it came to', async () => {
+      const user = userEvent.setup();
+      resetFakeGame({ campaign: sampleCampaign(), character: weakHero() });
+      queueRolls(1);
+      render(
+        <>
+          <Harness />
+          <Toaster />
+        </>,
+      );
+      await user.click(screen.getByRole('tab', { name: /Combat/ }));
+      await user.click(screen.getByRole('button', { name: 'Roll Club damage, 1d4-3' }));
+      const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
+      expect(entry.kind === 'roll' && entry.roll).toMatchObject({ total: 0, clampedFrom: -2, breakdown: FLOORED });
+      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (${FLOORED}).`]);
+      expect(screen.getByText(`Club damage: 0 (${FLOORED})`)).toBeInTheDocument();
+    });
+
+    it('takes a physical-dice total below 0 (a keypad with a minus sign) and counts it as 0', async () => {
+      const user = userEvent.setup();
+      const campaign = sampleCampaign();
+      resetFakeGame({ campaign: { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' } }, character: weakHero() });
+      render(<Harness />);
+      await user.click(screen.getByRole('tab', { name: /Combat/ }));
+      await user.click(screen.getByRole('button', { name: 'Roll Club damage, 1d4-3' }));
+      const total = screen.getByLabelText('Total');
+      expect(total).not.toHaveAttribute('inputmode');
+      await user.type(total, '-2');
+      await user.click(screen.getByRole('button', { name: 'Log roll' }));
+      const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
+      expect(entry).toMatchObject({ kind: 'roll', manual: true });
+      expect(entry.kind === 'roll' && entry.roll).toMatchObject({ total: 0, clampedFrom: -2 });
+      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (1d4-3 = -2 (physical dice) → 0 (damage can't be negative)), on physical dice.`]);
+    });
   });
 
   it('tells the DM about a death save once, through the death-save change', async () => {

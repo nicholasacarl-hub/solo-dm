@@ -290,11 +290,21 @@ export function rollDice(expression: string, opts: { rng?: Rng; critical?: boole
   return rollTerms(opts.critical ? criticalDiceTerms(parsed) : parsed, opts.rng ?? cryptoRng);
 }
 
-/** Roll damage: like rollDice, but the total can't go below 0 (SRD 5.2.1 "Damage Rolls"). */
-export function rollDamage(expression: string, opts: { rng?: Rng; critical?: boolean } = {}): RollResult {
-  const result = rollDice(expression, opts);
+/**
+ * Damage can't go below 0 (SRD 5.2.1 "Damage Rolls": "it's possible to deal 0 damage but not negative damage"): a lower
+ * total counts as 0, `clampedFrom` keeps it and the breakdown says so. A total of 0 or more is returned as it is.
+ */
+function floorDamage<T extends RollResult>(result: T): T {
   if (result.total >= 0) return result;
-  return { ...result, total: 0, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+  return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
+}
+
+/**
+ * Roll damage: like rollDice, but the total can't go below 0 and `clampedFrom` keeps a lower one (SRD 5.2.1 "Damage
+ * Rolls"). The floor comes after everything else: a Critical Hit's doubled dice and every modifier.
+ */
+export function rollDamage(expression: string, opts: { rng?: Rng; critical?: boolean } = {}): RollResult {
+  return floorDamage(rollDice(expression, opts));
 }
 
 function withDc<T extends RollResult>(result: T, dc: number | undefined): D20TestResult {
@@ -371,6 +381,11 @@ export function manualRollResult(expression: string, total: number): RollResult 
     if (natural >= 1 && natural <= 20) Object.assign(result, { natural, isCritical: natural === 20, isFumble: natural === 1 });
   }
   return result;
+}
+
+/** A damage total entered from physical dice, floored at 0 like rolled damage (SRD 5.2.1 "Damage Rolls"). */
+export function manualDamageResult(expression: string, total: number): RollResult {
+  return floorDamage(manualRollResult(expression, total));
 }
 
 /** P(Binomial(n, p) = t) for t = 0..n. */

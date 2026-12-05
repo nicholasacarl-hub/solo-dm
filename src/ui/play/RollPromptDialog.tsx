@@ -1,7 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Dices, Hand, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { manualD20Result, manualRollResult, rollD20Test, rollDice, setHeroicInspiration } from '@/engine';
+import {
+  manualD20Result,
+  manualDamageResult,
+  manualRollResult,
+  rollD20Test,
+  rollDamage,
+  rollDice,
+  setHeroicInspiration,
+} from '@/engine';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import type { D20TestResult, InteractionRequest, PlayerRollMode, PlayerRollResponse } from '@/types';
@@ -9,7 +17,7 @@ import { toast } from '@/ui/components/toast';
 import { Badge, Button, Dialog, Input } from '@/ui/components/ui';
 import { D20Face } from './dice/D20Face';
 import { physicalRerollInstructions, rerollOneDie } from './dice/heroicInspiration';
-import { TONE_TEXT, outcomeBadges, primaryTone, targetLabel, type OutcomeBadge } from './dice/rollDisplay';
+import { TONE_TEXT, damageFloorNote, outcomeBadges, primaryTone, targetLabel, type OutcomeBadge } from './dice/rollDisplay';
 import {
   criticalExpression,
   diceExpression,
@@ -71,6 +79,8 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
   const animate = diceAnimations && !reducedMotion;
   const physical = mode === 'physical';
   const kind = rollKind(request);
+  // Damage can't go below 0 (SRD 5.2.1 "Damage Rolls"); a Hit Point Die or a custom roll keeps its total.
+  const damage = request.rollType === 'damage';
   const dc = effectiveDc(request);
   const baseExpression = kind === 'dice' ? diceExpression(request, character) : null;
   const expression = baseExpression && request.critical ? criticalExpression(baseExpression) : baseExpression;
@@ -128,7 +138,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
       const rolled =
         kind === 'd20'
           ? judge(rollD20Test(modifier, { advantage: request.advantage, dc }))
-          : rollDice(baseExpression ?? '1d20', { critical: request.critical });
+          : (damage ? rollDamage : rollDice)(baseExpression ?? '1d20', { critical: request.critical });
       setResult(rolled);
       setManual(false);
       setError(null);
@@ -152,7 +162,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
       const entered =
         kind === 'd20'
           ? judge(manualD20Result(n, modifier, { advantage: request.advantage, dc }))
-          : manualRollResult(expression ?? '1d20', n);
+          : (damage ? manualDamageResult : manualRollResult)(expression ?? '1d20', n);
       setResult(entered);
       setManual(true);
       setError(null);
@@ -178,7 +188,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
       const rerolled =
         kind === 'd20'
           ? judge(rerollOneDie(result, { kind: 'd20', modifier, advantage: request.advantage, dc }))
-          : rerollOneDie(result, { kind: 'dice', expression: baseExpression ?? '1d20', critical: request.critical });
+          : rerollOneDie(result, { kind: 'dice', expression: baseExpression ?? '1d20', critical: request.critical, damage });
       setReplaced(result);
       setResult(rerolled);
       setStage(animate ? 'rolling' : 'result');
@@ -421,6 +431,7 @@ function RollResultSummary({
   // With a hidden DC the player sees natural 20s and 1s, not whether they beat the DC.
   const badges = (showOutcome ? all : all.filter(isNatural)).map((b) => (deathSave ? deathSaveBadge(b) : b));
   const dropped = result.dice.filter((d) => d.sides === 20 && d.dropped);
+  const note = damageFloorNote(result);
   return (
     <div className="flex flex-col items-center gap-2">
       <p className="text-2xl font-semibold tabular-nums">
@@ -447,6 +458,8 @@ function RollResultSummary({
           {result.modifier ? ` ${signed(result.modifier)}` : ''}
         </p>
       )}
+      {/* A line, not a Badge: a Badge doesn't wrap, and this must at phone width. */}
+      {note && <p className="text-xs text-muted">{note}</p>}
       {badges.length > 0 && (
         <div className="flex flex-wrap justify-center gap-1.5">
           {badges.map((b) => (
@@ -467,7 +480,8 @@ function announceResult(result: D20TestResult, kind: 'd20' | 'dice', showOutcome
     kind === 'd20' && result.natural !== undefined
       ? `Rolled ${result.natural}, total ${result.total}.`
       : `Total ${result.total}.`;
-  return [rolled, ...badges.map((b) => `${b.label}.`)].join(' ');
+  const note = damageFloorNote(result);
+  return [rolled, ...(note ? [`${note}.`] : []), ...badges.map((b) => `${b.label}.`)].join(' ');
 }
 
 function deathSaveBadge(badge: OutcomeBadge): OutcomeBadge {
@@ -517,7 +531,8 @@ function PhysicalEntry({
             ref={inputRef}
             id={inputId}
             type="number"
-            inputMode="numeric"
+            // A phone's numeric keypad may have no minus key, and a total with a penalty can be below 0 (1d4-3).
+            inputMode={d20 ? 'numeric' : undefined}
             min={d20 ? 1 : undefined}
             max={d20 ? 20 : undefined}
             step={1}
