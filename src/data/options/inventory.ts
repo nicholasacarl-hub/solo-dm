@@ -88,10 +88,11 @@ export function inventoryFromEntry(entry: CompendiumEntry, quantity: number, cat
 }
 
 /**
- * An SRD magic armor or shield named the SRD's way, with one trailing note ("+1 Armor (Plate Armor)",
- * srd:rule:magic-item-rarity): "Elven Chain (Chain Shirt)" is srd:magic-item:elven-chain, taken by its id with `get`,
- * never by the by-name ranking, so a book's "Elven Chain" doesn't block it. Its name is the entry's plus the note as
- * written ("elven chain (chain mail)" → "Elven Chain (chain mail)"). Null for any other name, or an id `get` lacks.
+ * An SRD magic armor or shield named with its armor in one trailing note, as the SRD writes armor
+ * (srd:rule:magic-item-rarity: "+1 Armor (Plate Armor)"): "Elven Chain (Chain Shirt)" is srd:magic-item:elven-chain,
+ * taken by its id with `get`, never by the by-name ranking, so a book's "Elven Chain" doesn't block it. Its name is the
+ * entry's plus the note as written ("elven chain (chain mail)" → "Elven Chain (chain mail)"). Null for any other name
+ * ("+1 Armor (Plate Armor)" among them: "+1 Armor" is no entry's name), or an id `get` lacks.
  */
 export function srdArmorWithNote(
   name: string,

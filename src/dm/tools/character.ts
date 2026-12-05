@@ -1022,7 +1022,8 @@ function handSetHint(c: Character, catalog: readonly EquipmentOption[], adding: 
 /**
  * Recompute AC after a change that may affect it (engine computeArmorClass). The sheet's AC is
  * replaced only when it matched the computed value before (no hand-set AC like Haste's);
- * otherwise it stays, with a note of what the armor and scores now give. `adding`: the AC spells
+ * otherwise it stays, with a note of what the armor and scores now give (none when they give
+ * it and the DM didn't set it). `adding`: the AC spells
  * the same call's ac_spells_add records after this (acSpellNamed), never asked for again.
  */
 export function refreshArmorClass(
@@ -1040,13 +1041,19 @@ export function refreshArmorClass(
   if (before.armorClass !== was.ac) {
     // Armor whose stats aren't known gives nothing to compare: the engine keeps the sheet's AC for it.
     const unknown = unknownWornArmor(after, catalog);
+    // Only a formula armor_class wrote says the DM set the AC (handSetFormula). Any other may be the app's own from
+    // before it counted what it now does (SRD magic armor on a save from before), so it is never called hand-set;
+    // where the gear now gives it, it stands with their formula and nothing is said, as on the sheet (syncArmorClass).
+    const byHand = (after.acFormula ?? '').startsWith('set by the DM');
+    if (!byHand && !unknown && now.ac === after.armorClass) return { character: { ...after, acFormula: now.formula }, events: [] };
+    const kept = byHand ? 'set by hand' : `not the ${was.ac} gear and features gave before this change`;
     // Set by hand to what the gear and features now give: the DM's own +1 before it recorded Defense, or a spell's AC the
     // new gear only matches (Shield of Faith, then a shield donned). Which, only the DM knows: say so either way.
     const message = unknown
-      ? `AC stays ${after.armorClass} (set by hand): ${unknownArmorWords(unknown)} set armor_class by hand.`
+      ? `AC stays ${after.armorClass} (${kept}): ${unknownArmorWords(unknown)} set armor_class by hand.`
       : now.ac === after.armorClass
         ? `AC ${after.armorClass} stays as set by hand; armor and features now give ${now.ac} too (${now.formula}). ${handSetHint(after, catalog, adding)}`
-        : `AC stays ${after.armorClass} (set by hand); by armor and ability scores it would now be ${now.ac} (${now.formula}). Set armor_class if that is right.`;
+        : `AC stays ${after.armorClass} (${kept}); by armor and ability scores it would now be ${now.ac} (${now.formula}). Set armor_class if that is right.`;
     return { character: after, events: [{ type: 'warning', message }] };
   }
   return { character: { ...after, armorClass: now.ac, acFormula: now.formula }, events: [statEvent(`AC ${before.armorClass} → ${now.ac} (${now.formula})`)] };

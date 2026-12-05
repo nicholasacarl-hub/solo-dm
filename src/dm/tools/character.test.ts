@@ -1323,6 +1323,39 @@ describe('SRD magic armor the DM adds counts as the armor it is made of (srd:rul
     expect(itemOf('Elven Chain (Chain Mail)')).toMatchObject({ compendiumId: 'srd:magic-item:elven-chain', magic: true, requiresAttunement: false });
     expect(itemOf('Elven Chain (Chain Mail)')?.ref).toBeUndefined();
   });
+
+  it('never calls the AC of a hero saved before the app counted SRD magic armor hand-set (srd:magic-item:dragon-scale-mail)', async () => {
+    // An attuned Dragon Scale Mail linked by id, worn, and the AC worked out without it.
+    const scale = { id: 'dsm', name: 'Dragon Scale Mail', quantity: 1, equipped: true, attuned: true, category: 'magic-item' as const, magic: true, requiresAttunement: true, compendiumId: 'srd:magic-item:dragon-scale-mail' };
+    const stale = { inventory: [scale], armorClass: 12, acFormula: '10 + DEX 2' };
+    const h = setup({ rules, character: fighter4(stale) });
+    // Taken off, it lands on the stored AC with nothing said, as on the sheet.
+    const off = await h.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: false }] });
+    expect(off.isError).toBeUndefined();
+    expect(off.content).not.toContain('Warning');
+    expect(h.sheet()).toMatchObject({ armorClass: 12, acFormula: '10 + DEX 2' });
+    // Put back on: Scale Mail's 14 + DEX 2, and the +1 once attuned.
+    const on = await h.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: true }] });
+    expect(on.content).toContain('AC 12 → 17 (Dragon Scale Mail 14 + DEX 2 + 1 (magic))');
+    // Tagged armor before, it was armor the app couldn't identify: taken off, its words go with it.
+    const tagged = setup({ rules, character: fighter4({ inventory: [{ ...scale, category: 'armor' as const }], armorClass: 12, acFormula: 'Dragon Scale Mail (stats unknown — AC kept at 12)' }) });
+    const taggedOff = await tagged.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: false }] });
+    expect(taggedOff.content).not.toContain('Warning');
+    expect(tagged.sheet()).toMatchObject({ armorClass: 12, acFormula: '10 + DEX 2' });
+    // A change the stored AC doesn't follow: the DM is told what it differs from (SRD 5.2.1 Defense: +1 while
+    // wearing armor).
+    const defense = { features_add: [{ name: 'Defense', description: 'A Fighting Style feat.', source: 'feat' as const }] };
+    const styled = setup({ rules, character: fighter4(stale) });
+    const styledOut = await styled.run('update_character', defense);
+    expect(styledOut.content).toContain(
+      'AC stays 12 (not the 17 gear and features gave before this change); by armor and ability scores it would now be 18 (Dragon Scale Mail 14 + DEX 2 + 1 (magic) + Defense 1). Set armor_class if that is right.',
+    );
+    expect(styledOut.content).not.toContain('set by hand');
+    expect(styled.sheet().armorClass).toBe(12);
+    // An AC the DM set is still called so.
+    const ruled = setup({ rules, character: fighter4({ ...stale, acFormula: 'set by the DM: Haste' }) });
+    expect((await ruled.run('update_character', defense)).content).toContain('AC stays 12 (set by hand); by armor and ability scores it would now be 18');
+  });
 });
 
 describe('a hand-set AC the new gear only matches: what it may have counted (H1/P1)', () => {

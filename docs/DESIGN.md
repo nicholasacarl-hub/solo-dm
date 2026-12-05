@@ -153,9 +153,10 @@ and its own AC bonus. An item is read by its `compendiumId` alone, never by its 
 numbers of its own (an item's own `armor` wins, and its own `bonuses` stand in for the table's bonus) and a category
 that may be armor (none, armor, shield, magic item or other); past that, the table says armor or Shield, whatever the
 category, and the sheet's Equip puts away the other suit or Shield by it. An entry with one base is that armor; with
-several, a note naming one picks it, the SRD's way ("Elven Chain (Chain Shirt)"; SRD 5.2.1 Magic Item Rarity: "+1
-Armor (Plate Armor)"), and a name so written links to the entry of the name before the note (`srdArmorWithNote`, in
-the sheet's Add item and `inventory_add`, after the exact links). Otherwise it is armor of unknown type, worn armor
+several, a note naming one picks it, as the SRD writes armor in a note (SRD 5.2.1 Magic Item Rarity: "+1 Armor (Plate
+Armor)"): "Elven Chain (Chain Shirt)". A name so written links to the entry of the name before the note
+(`srdArmorWithNote`, in the sheet's Add item and `inventory_add`, after the exact links); "+1 Armor (Plate Armor)"
+itself names no entry: it links to nothing and counts its +1 by name. Otherwise it is armor of unknown type, worn armor
 like any armor the app can't identify (but with no Stealth or untrained Disadvantage): the AC is kept, and the warning
 says how to settle it ("AC kept at 12: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn't say which:
 replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand.";
@@ -164,7 +165,8 @@ own bonus ("Dwarven Plate (Plate Armor) 18 + 2 (magic)") counts while it is worn
 (SRD 5.2.1 Attunement). The "Armor, +1, +2, or +3" and "Shield, +1, +2, or +3" entries count their armor without the +N
 (a "+2 Shield" counts its +2 by name, as before). Mithral Armor drops its armor's Strength and Stealth Disadvantage, and
 Elven Chain counts as armor the hero is trained in. It is all worked out on read, with no stored field or migration: a
-hero already wearing one keeps the stored AC until taking it off and putting it back on.
+hero already wearing one keeps the stored AC until taking it off and putting it back on, and the DM's tools never call
+that AC set by hand (see update_character's AC check below).
 
 **Attack damage** (`attackDamageExpression`, src/engine/rules.ts) is the one source for an attack's damage: the Combat
 tab, the builder's preview, the DM's sheet lines, the roll dialog and every roll result read it. The ability modifier
@@ -1197,9 +1199,11 @@ its name joins beside it rather than rewriting it (`featureToRewrite`; the resul
 so its numbers stay with it and are never paid twice (see the ROADMAP for a feat a rewrite moved to a trait's source
 before this). No entry rewrites a transformation's power of its name: it joins
 beside it, as the level-up panel's feat does, and outlives the transformation (the result says so). update_character
-keeps the AC in step after features_add (Defense); an AC set by hand stays, with a note of what the gear and features
-give, even when they now give the same (it may have counted a spell), and that armor with unknown stats gives nothing
-to compare; an armor_class in the same call is final. A species trait or class feature the DM adds (a level_up extra is one) is a book feat of its name
+keeps the AC in step after features_add (Defense); an AC set by hand (its formula says "set by the DM") stays, with a
+note of what the gear and features give, even when they now give the same (it may have counted a spell), and that
+armor with unknown stats gives nothing to compare; any other AC they didn't give (the app's own from before it counted
+SRD magic armor) stays too, never called set by hand, and with nothing said once they give it; an armor_class in the
+same call is final. A species trait or class feature the DM adds (a level_up extra is one) is a book feat of its name
 only by the feat's own words, and only when they outnumber a book part's of its name (see Provenance below): a trait's
 own text that shares a sentence with the feat stays the trait's. A rewrite in the words of the feature it rewrites (a
 trait or a class's printed fighting style resent as the sheet holds it, or a ruling quoting it) keeps that feature's
@@ -1211,8 +1215,9 @@ way). Its
 reminders name the Additional Fighting Style choice, and say a subclass feature is still to add unless the level-up
 added this level's (a feature caught up from an earlier level, by its book's level, doesn't count). Items copy numbers, never text: armor
 stats, bonuses and attunement travel on the inventory item, so AC works in the DM's tools and on
-another device; an SRD magic armor or shield carries only its compendium id, and its numbers come from the engine's
-table by that id (`SRD_MAGIC_ARMOR`). Accepted spells join spell lists and area templates. A template that comes from a
+another device; an SRD magic armor or shield carries its compendium id and its entry's attunement but no armor
+numbers: its armor and its own bonus come from the engine's table by that id (`SRD_MAGIC_ARMOR`). Accepted spells
+join spell lists and area templates. A template that comes from a
 spell's text is read from the spell's own text, not from a creature's stat block printed inside it (a summoning spell's
 spirit or steed).
 

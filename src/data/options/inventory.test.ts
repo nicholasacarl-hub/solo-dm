@@ -1,5 +1,5 @@
 /**
- * Linking an added item to an SRD magic armor or shield named the SRD's way, with its armor in a note
+ * Linking an added item to an SRD magic armor or shield named with its armor in a note, as the SRD writes armor
  * (srd:rule:magic-item-rarity: "+1 Armor (Plate Armor)"): by the entry's id, after the exact links.
  */
 import { describe, expect, it } from 'vitest';
