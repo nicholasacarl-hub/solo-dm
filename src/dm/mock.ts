@@ -323,8 +323,12 @@ function combatResolve(ctx: MockContext): Reply {
       }
       return call(ctx, null, { name: 'end_combat', input: { summary: 'The cutpurse fled into the rain.', xp_award: 25 } });
     }
-    case 'update_combat':
-      return call(ctx, null, { name: 'end_combat', input: { summary: 'The cutpurse broke and ran, bleeding.', xp_award: 25 } });
+    case 'update_combat': {
+      // A hit can deal 0 damage (srd:rule:damage-and-healing-damage-rolls): then the cutpurse runs off unhurt.
+      const dealt = inputField(prev, 'amount');
+      const summary = typeof dealt === 'number' && dealt > 0 ? 'The cutpurse broke and ran, bleeding.' : 'The cutpurse broke and ran, unhurt.';
+      return call(ctx, null, { name: 'end_combat', input: { summary, xp_award: 25 } });
+    }
     case 'end_combat':
       return call(ctx, null, {
         name: 'update_quest',
