@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Dices, EyeOff, Hand } from 'lucide-react';
+import { formatSigned } from '@/engine/dice';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import type { RollLogEntry } from '@/types';
@@ -86,7 +87,7 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
                 tone === 'neutral' ? 'text-text' : TONE_TEXT[tone],
               )}
             >
-              {roll.total}
+              {formatSigned(roll.total)}
             </span>
             {roll.dc !== undefined && (
               <span className="ml-1 text-xs whitespace-nowrap">

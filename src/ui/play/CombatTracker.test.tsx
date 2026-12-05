@@ -71,6 +71,28 @@ describe('CombatTracker', () => {
     expect(rows[0]).toHaveTextContent('12/17');
   });
 
+  it('says "Near death" for hidden HP at a quarter or less, never "Critical" (the word for a Critical Hit)', () => {
+    const combat = sampleCombat();
+    combat.combatants = combat.combatants.map((c) => (c.name === 'Bandit 2' ? { ...c, hp: { max: 11, current: 2, temp: 0 } } : c));
+    seedGame({ combat });
+    render(<CombatTracker />);
+    const row = initiativeRows()[2];
+    expect(within(row).getByText('Near death')).toHaveClass('text-danger');
+    expect(row).not.toHaveTextContent(/critical/i);
+  });
+
+  it('shows an initiative below 0 with a real minus sign (U+2212), as the roll dialog and the story log do', () => {
+    const combat = sampleCombat();
+    combat.combatants = combat.combatants.map((c) => (c.name === 'Old Tam' ? { ...c, initiative: -2 } : c));
+    seedGame({ combat });
+    render(<CombatTracker />);
+    const rows = initiativeRows();
+    const below = within(rows[3]).getByTitle('Initiative');
+    expect(below).toHaveTextContent(/^Initiative −2$/);
+    expect(below.textContent).not.toContain('-');
+    expect(within(rows[0]).getByTitle('Initiative')).toHaveTextContent(/^Initiative 17$/);
+  });
+
   it('shows AC, condition chips and defeated combatants', () => {
     const combat = sampleCombat();
     combat.combatants[3] = { ...combat.combatants[3], defeated: true };

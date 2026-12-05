@@ -147,6 +147,25 @@ describe('CharacterSheet', () => {
     expect(notices()).toEqual(['The player rolled arcana check on their own: 20 (d20 (15) + 5 = 20).']);
   });
 
+  it('shows a total below 0 in the toast with a real minus sign (U+2212)', async () => {
+    const user = userEvent.setup();
+    const base = sampleCharacter();
+    // STR 4 (−3), no Strength save proficiency: a natural 1 totals −2.
+    resetFakeGame({ campaign: sampleCampaign(), character: { ...base, abilityScores: { ...base.abilityScores, str: 4 } } });
+    queueRolls(1);
+    render(
+      <>
+        <Harness />
+        <Toaster />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Roll Strength saving throw' }));
+    const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
+    expect(entry.kind === 'roll' && entry.roll.total).toBe(-2);
+    expect(screen.getByText(/^STR save: −2 \(/)).toBeInTheDocument();
+    expect(screen.queryByText(/^STR save: -2/)).toBeNull();
+  });
+
   it('asks for the die face in physical-dice mode', async () => {
     const user = userEvent.setup();
     const campaign = sampleCampaign();
@@ -203,7 +222,8 @@ describe('CharacterSheet', () => {
       const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
       expect(entry).toMatchObject({ kind: 'roll', manual: true });
       expect(entry.kind === 'roll' && entry.roll).toMatchObject({ total: 0, clampedFrom: -2 });
-      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (1d4-3 = -2 (physical dice) → 0 (damage can't be negative)), on physical dice.`]);
+      // "physical dice" once: the total's breakdown says it, so the notice adds nothing.
+      expect(notices()).toEqual([`The player rolled Club damage on their own: 0 (1d4-3 = -2 (physical dice) → 0 (damage can't be negative)).`]);
     });
   });
 
@@ -381,7 +401,8 @@ describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
     await user.type(field, '6{Enter}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).toMatchObject({ kind: 'roll', manual: true });
-    expect(notices()).toEqual(['The player rolled Dagger damage on their own: 6 (1d4+2 = 6 (physical dice)), on physical dice.']);
+    // "physical dice" once, in the total's breakdown (a d20's breakdown doesn't say it, so its notice adds it).
+    expect(notices()).toEqual(['The player rolled Dagger damage on their own: 6 (1d4+2 = 6 (physical dice)).']);
   });
 
   // srd:rule:damage-and-healing-damage-rolls: "you don't add your ability modifier to a fixed damage amount that

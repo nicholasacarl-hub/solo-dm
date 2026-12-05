@@ -402,6 +402,36 @@ describe("RollPromptDialog — damage can't go below 0 (srd:rule:damage-and-heal
   });
 });
 
+describe('RollPromptDialog — a total below 0 shows a real minus sign (U+2212)', () => {
+  const omen = () => interaction({ rollType: 'custom', expression: '1d4-5', dc: undefined, revealDc: false }, 0, 'Roll 1d4-5');
+
+  it('on the total and on the die face; what a screen reader hears is unchanged', async () => {
+    const { user } = renderPrompt(omen(), 'prompt');
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    // The summary and the die face (hidden from screen readers): the engine mock's d4 shows 3, and 3 − 5 = −2.
+    expect(screen.getAllByText('−2')).toHaveLength(2);
+    expect(screen.queryByText('-2')).not.toBeInTheDocument();
+    expect(screen.getByText('Total -2.')).toBeInTheDocument();
+  });
+
+  it('on a d20 total', async () => {
+    queueD20(1);
+    const { user } = renderPrompt(interaction({}, -3), 'prompt');
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    expect(screen.getByText('1 − 3 = −2')).toBeInTheDocument();
+    expect(screen.getByText(/^Rolled 1, total -2\./)).toBeInTheDocument();
+  });
+
+  it('on the total a Heroic Inspiration reroll replaced', async () => {
+    const { user } = renderPrompt(omen(), 'prompt', { inspiration: true });
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    vi.mocked(rollDie).mockReturnValueOnce(4); // the rerolled d4: 4 − 5 = −1
+    await user.click(screen.getByRole('button', { name: REROLL }));
+    expect(screen.getByText('Heroic Inspiration: rerolled from −2. The new roll stands.')).toBeInTheDocument();
+    expect(screen.getAllByText('−1')).toHaveLength(2);
+  });
+});
+
 describe('RollPromptDialog — Heroic Inspiration', () => {
   it('is offered only to a hero who has it', async () => {
     queueD20(5);

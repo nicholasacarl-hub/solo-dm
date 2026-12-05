@@ -249,7 +249,8 @@ function joinBreakdown(parts: readonly BreakdownPart[], total: number): string {
   return parts.length === 1 && parts[0].flat ? body : `${body} = ${formatSigned(total)}`;
 }
 
-function formatSigned(n: number): string {
+/** A number as the breakdowns write it, with a real minus sign (U+2212) below 0: "−2", "5". */
+export function formatSigned(n: number): string {
   return n < 0 ? `${MINUS}${Math.abs(n)}` : String(n);
 }
 

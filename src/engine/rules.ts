@@ -1316,13 +1316,9 @@ function nonD20Label(c: Character, req: PlayerRollRequest): string {
     const name = attack?.name ?? (req.attackName?.trim() || '');
     return `${name ? `${name} damage` : 'Damage'}${req.critical ? ' (critical)' : ''}`;
   }
+  // The expression as asked ("Roll 4d6dl1", not the normalized "Roll 4d6kh3").
   const expression = req.expression?.trim();
-  if (!expression) return 'Roll';
-  try {
-    return `Roll ${normalizeDice(expression)}`;
-  } catch {
-    return `Roll ${expression}`;
-  }
+  return expression ? `Roll ${expression}` : 'Roll';
 }
 
 /**

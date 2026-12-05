@@ -1,6 +1,7 @@
 import { memo, useId, useMemo, useRef, type MouseEvent } from 'react';
 import { EyeOff, LocateFixed, Shield, Skull, Swords } from 'lucide-react';
 import { CONDITIONS, footprint, healthDescriptor, playerView, spaceDistanceFt, spaceLabel, type Space } from '@/engine';
+import { formatSigned } from '@/engine/dice';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import type { ActiveCondition, Character, Combatant, CombatSide, CombatState, ConditionId, HitPoints } from '@/types';
@@ -30,7 +31,7 @@ const DESCRIPTOR_TONE: Record<Descriptor, string> = {
   unhurt: 'text-success',
   scratched: 'text-success',
   bloodied: 'text-gold',
-  critical: 'text-danger',
+  'near death': 'text-danger',
   down: 'text-faint',
 };
 
@@ -208,7 +209,7 @@ const CombatantRow = memo(function CombatantRow({
         title="Initiative"
       >
         <span className="sr-only">Initiative </span>
-        {c.initiative}
+        {formatSigned(c.initiative)}
       </span>
       <div className="min-w-0 flex-1">
         {/* Wraps instead of squeezing the name: the side, the Unseen badge and the square go to the next line when

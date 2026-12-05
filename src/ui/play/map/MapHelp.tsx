@@ -126,7 +126,7 @@ export function MapKey() {
               </>
             )}
           </Swatch>
-          <Swatch label="Bloodied · critical · down">
+          <Swatch label="Bloodied · near death · down">
             {() => (
               <>
                 <path d="M6 4C9 8 10 10 10 12A4 4 0 0 1 2 12C2 10 3 8 6 4Z" fill="none" stroke="var(--danger)" strokeWidth="1.2" />

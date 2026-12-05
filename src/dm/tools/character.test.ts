@@ -5169,16 +5169,17 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', range: '25/100 ft.', weaponCategory: 'martial', weaponType: 'ranged' };
     const h = setup({ character: sampleCharacter({ attacks: [...sampleCharacter().attacks, blowgun] }), campaignSettings: { playerRollMode: 'auto' } });
     const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
-    expect(damage.content).toMatch(/^Blowgun damage: 1 \[/);
+    // A fixed amount is its own breakdown: the total once, not "1 [1]".
+    expect(damage.content).toBe('Blowgun damage: 1');
     const critical = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', critical: true, reason: 'The needle finds the eye' });
-    expect(critical.content).toMatch(/^Blowgun damage \(critical\): 1 \[/);
+    expect(critical.content).toBe('Blowgun damage (critical): 1');
     const added = await h.run('update_character', {
       inventory_add: [{ name: '+1 Blowgun', quantity: 1 }],
       inventory_update: [{ name: '+1 Blowgun', equipped: true }],
     });
     expect(added.content).toContain('Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing.');
     const magic = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
-    expect(magic.content).toMatch(/^Blowgun damage: 2 \[/);
+    expect(magic.content.split('\n')[0]).toBe('Blowgun damage: 2');
     expect(magic.content).toContain('The damage includes +1 from +1 Blowgun (1 without it).');
     const sheet = await h.run('get_character_sheet', {});
     expect(sheet.content).toContain('- **Blowgun** +5 to hit, 2 piercing (each includes +1 from +1 Blowgun)');

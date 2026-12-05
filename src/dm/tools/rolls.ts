@@ -29,6 +29,7 @@ import {
   formatModifier,
   type RollSituation,
 } from '@/engine';
+import { formatSigned } from '@/engine/dice';
 import type { AdvantageState, Character, D20TestResult, KnownSpell, PlayerRollRequest } from '@/types';
 import { nameKey } from '@/lib/id';
 import { attackCheck, namesHiddenCreature } from '../mapText';
@@ -86,7 +87,9 @@ function naturalNote(rollType: string, result: D20TestResult): string {
 }
 
 export function describeRoll(label: string, rollType: string, result: D20TestResult): string {
-  return `${label}: ${result.total} [${result.breakdown}]${verdict(rollType, result)}${naturalNote(rollType, result)}`;
+  // A fixed amount (a Blowgun's 1) is its own breakdown: the total once.
+  const breakdown = result.breakdown === formatSigned(result.total) ? '' : ` [${result.breakdown}]`;
+  return `${label}: ${result.total}${breakdown}${verdict(rollType, result)}${naturalNote(rollType, result)}`;
 }
 
 /**

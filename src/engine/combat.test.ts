@@ -136,6 +136,8 @@ describe('NPC hit points', () => {
   it('hidden HP stay hidden in messages; the player is refused', () => {
     const r = damageCombatant(sampleCombat(), 'Bandit 2', 6);
     expect(r.events[0].message).toBe('Bandit 2 takes 6 damage (bloodied)');
+    // A quarter or less: "near death", not "critical", which the log keeps for a Critical Hit.
+    expect(damageCombatant(sampleCombat(), 'Bandit 2', 9).events[0].message).toBe('Bandit 2 takes 9 damage (near death)');
     expect(damageCombatant(sampleCombat(), 'c-1', 5).events[0].type).toBe('warning');
     expect(damageCombatant(sampleCombat(), 'nobody', 5).events[0].type).toBe('warning');
   });
@@ -150,7 +152,7 @@ describe('NPC hit points', () => {
 
   it('health descriptor bands', () => {
     const at = (current: number) => healthDescriptor({ max: 20, current, temp: 0 });
-    expect([20, 11, 10, 6, 5, 1, 0].map(at)).toEqual(['unhurt', 'scratched', 'bloodied', 'bloodied', 'critical', 'critical', 'down']);
+    expect([20, 11, 10, 6, 5, 1, 0].map(at)).toEqual(['unhurt', 'scratched', 'bloodied', 'bloodied', 'near death', 'near death', 'down']);
   });
 });
 

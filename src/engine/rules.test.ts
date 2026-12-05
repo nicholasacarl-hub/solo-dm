@@ -640,8 +640,17 @@ describe('rollRequestModifier', () => {
     const c = mira();
     expect(rollRequestModifier(c, request({ rollType: 'damage', attackName: 'dagger' }))).toEqual({ modifier: 0, label: 'Dagger damage' });
     expect(rollRequestModifier(c, request({ rollType: 'damage', attackName: 'Dagger', critical: true })).label).toBe('Dagger damage (critical)');
-    expect(rollRequestModifier(c, request({ rollType: 'custom', expression: '1d6 + 1' })).label).toBe('Roll 1d6+1');
+    expect(rollRequestModifier(c, request({ rollType: 'custom', expression: '1d6 + 1' })).label).toBe('Roll 1d6 + 1');
     expect(rollRequestModifier(c, request({ rollType: 'hit-die' })).label).toBe('Hit Point Die');
+  });
+
+  it('names a custom roll by its expression as asked, and rolls the same dice in their normalized form', () => {
+    const c = mira();
+    const dropLowest = request({ rollType: 'custom', expression: ' 4d6dl1 ' });
+    expect(rollRequestModifier(c, dropLowest).label).toBe('Roll 4d6dl1');
+    expect(rollRequestExpression(c, dropLowest)).toBe('4d6kh3');
+    expect(rollRequestModifier(c, request({ rollType: 'custom', expression: 'd20' })).label).toBe('Roll d20');
+    expect(rollRequestModifier(c, request({ rollType: 'custom', expression: '  ' })).label).toBe('Roll');
   });
 
   it('falls back sensibly for attacks that are not on the sheet', () => {
