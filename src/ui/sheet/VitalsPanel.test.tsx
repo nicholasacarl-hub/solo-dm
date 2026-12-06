@@ -1,9 +1,9 @@
 /**
  * The Speed tile and the sheet's other speeds on the real engine (SPEC-v2 §1.3): the class features' bonuses are worked
  * out when the Speed is read (speedDetails), never stored; "base" and the danger border only for what lowers the Speed
- * below that, and the explanation on the tile's title and for a screen reader. A hero without such a feature reads
- * exactly as before. The AC and Speed tiles with an explanation also toggle one line under the tiles that says it,
- * which touch reaches (a title doesn't).
+ * below that, and the explanation on the tile's title (the button's description for a screen reader). A hero without
+ * such a feature reads exactly as before. The AC and Speed tiles with an explanation also toggle one line under the
+ * tiles that says it, which touch reaches (a title doesn't).
  */
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -33,23 +33,26 @@ describe('the Speed tile (srd:rule:monk-unarmored-movement; the Monk Features ta
   it('shows a Monk 6\'s 45 ft, explained on its title and for a screen reader, with no "base" and no danger border', () => {
     // "Your speed increases by 10 feet while you aren't wearing armor or wielding a Shield."
     const tile = speedTile(unarmored(MONK_6));
-    expect(tile.textContent).toBe('Speed45ft.Unarmored Movement: +15 ft');
+    expect(tile.textContent).toBe('Speed45ft.');
     expect(tile).toHaveAttribute('title', 'Unarmored Movement: +15 ft');
-    expect(tile.querySelector('.sr-only')?.textContent).toBe('Unarmored Movement: +15 ft');
+    // Read once: the title is the button's description, not repeated in its name.
+    expect(tile).toHaveAccessibleName(/^Speed\s*45\s*ft\.$/);
+    expect(tile).toHaveAccessibleDescription('Unarmored Movement: +15 ft');
     expect(tile.className).toContain('border-border');
   });
 
   it('shows "35 / base 45" with the danger border at Exhaustion 2: the penalty comes off the raised Speed (srd:condition:exhaustion)', () => {
     // "Your Speed is reduced by a number of feet equal to 5 times your Exhaustion level."
     const tile = speedTile(unarmored(MONK_6, { exhaustion: 2 }));
-    expect(tile.textContent).toBe('Speed35base 45Unarmored Movement: +15 ft; Exhaustion 2: −10 ft');
+    expect(tile.textContent).toBe('Speed35base 45');
     expect(tile).toHaveAttribute('title', 'Unarmored Movement: +15 ft; Exhaustion 2: −10 ft');
     expect(tile.className).toContain('border-danger/50');
   });
 
   it('names the bonus a Shield suspends, the Speed and tile otherwise plain', () => {
     const tile = speedTile(unarmored(MONK_6, { inventory: [{ id: 'shield', name: 'Shield', quantity: 1, category: 'shield', equipped: true }] }));
-    expect(tile.textContent).toBe('Speed30ft.Unarmored Movement: no +15 ft in armor or with a Shield');
+    expect(tile.textContent).toBe('Speed30ft.');
+    expect(tile).toHaveAttribute('title', 'Unarmored Movement: no +15 ft in armor or with a Shield');
     expect(tile.className).toContain('border-border');
   });
 
@@ -83,12 +86,13 @@ describe('the AC and Speed explanations: one line under the tiles, which touch r
     expect(line).not.toBeVisible();
   });
 
-  it('keeps the AC title for a pointer and says the formula with the tile, unopened, for a screen reader', () => {
+  it('keeps the AC title for a pointer, which a screen reader reads once, unopened, as the description', () => {
     render(vitals(sampleCharacter()));
     const ac = acTile();
     expect(ac).toHaveAttribute('title', '10 + DEX');
-    expect(ac.querySelector('.sr-only')?.textContent).toBe('10 + DEX');
-    expect(ac).toHaveAccessibleName(/^AC.*12.*10 \+ DEX$/);
+    expect(ac.querySelector('.sr-only')).toBeNull();
+    expect(ac).toHaveAccessibleName(/^AC\s*12$/);
+    expect(ac).toHaveAccessibleDescription('10 + DEX');
     expect(ac.className).toContain('border-border');
   });
 
@@ -100,7 +104,7 @@ describe('the AC and Speed explanations: one line under the tiles, which touch r
     render(vitals(unarmored(RANGER_6, { inventory: [mail] })));
     const speed = screen.getByRole('button', { name: /^Speed/ });
     const why = 'Roving: no +10 ft in Heavy armor; Chain Mail needs Strength 13: −10 ft';
-    expect(speed.textContent).toBe(`Speed20base 30${why}`);
+    expect(speed.textContent).toBe('Speed20base 30');
     expect(speed).toHaveAttribute('title', why);
     expect(speed.className).toContain('border-danger/50');
     expect(speed).toHaveAttribute('aria-expanded', 'false');

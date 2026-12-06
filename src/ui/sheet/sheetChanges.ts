@@ -651,7 +651,8 @@ export function itemEquipChange(c: Character, itemId: string, equipped: boolean,
   if (!item || Boolean(item.equipped) === equipped) return unchanged(c);
   let next = mapItem(c, itemId, { equipped });
   // srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
-  // time". The slot is the engine's (armorSlot), so the DM's equip (updateItem) puts away the same items.
+  // time". The slot is the engine's (armorSlot), as for the DM's equip (updateItem), which reads it without the
+  // catalog: armor that only the catalog names takes a slot here alone.
   const options = catalog ?? [];
   const slot = armorSlot(item, options);
   if (equipped && slot) {

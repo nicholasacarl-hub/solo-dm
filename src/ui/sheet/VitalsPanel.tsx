@@ -408,19 +408,20 @@ function AcSpellChips({ character: c, spells, editable, onEnd }: { character: Ch
  * page's order): after one ends its chip, focus goes to the × now in its place, else the one before, else the
  * Inspiration toggle, never to the page. Hero-held Shield of Faith (its record while the hero concentrates on it) is
  * one chip, the concentration chip's, so it has one way to end. The AC and Speed tiles, when something explains their
- * number, also toggle one line under the tiles that says it: a title reaches neither touch nor a screen reader.
+ * number, are buttons that toggle one line under the tiles that says it: a title shows only to a pointer's hover (on
+ * the button a screen reader reads it too, as the description).
  */
 export function VitalsPanel(props: VitalsProps) {
   const { character: c, editable, onEdit } = props;
   // The Speed with the class features' bonuses (Unarmored Movement, Fast Movement, Roving): "base" and the danger border
   // only for what lowers it below that (a penalty, Speed 0). For a hero with such a feature, what explains it, as the
-  // sheet text orders it (the bonuses in force, those gear suspends, the penalties), on the tile's title, for a screen
-  // reader and in the line under the tiles.
+  // sheet text orders it (the bonuses in force, those gear suspends, the penalties), on the tile's title (the button's
+  // description, for a screen reader) and in the line under the tiles.
   const speed = speedDetails(c);
   const speedWhy = speed.classFeatures.length
     ? [...speed.notes.slice(0, speed.bonuses.length), ...speed.off, ...speed.notes.slice(speed.bonuses.length)].join('; ')
     : '';
-  // The AC's formula ("Chain Mail 16 + Shield 2"), in the same three places; read as the engine reads it.
+  // The AC's formula ("Chain Mail 16 + Shield 2"), in the same two places; read as the engine reads it.
   const acWhy = typeof c.acFormula === 'string' ? c.acFormula.trim() : '';
   /** The tile whose explanation the line shows: a press shows it, a second hides it, the other tile's swaps it. */
   const [shown, setShown] = useState<'ac' | 'speed' | null>(null);
@@ -476,7 +477,7 @@ export function VitalsPanel(props: VitalsProps) {
             title={acWhy || undefined}
             sub={counted.length ? 'with spells' : undefined}
             border={counted.length ? 'border-arcane/50' : undefined}
-            {...(acWhy ? { detail: acWhy, toggle: whyToggle('ac') } : {})}
+            {...(acWhy ? { toggle: whyToggle('ac') } : {})}
           />
           <StatTile label="Init" value={formatModifier(initiativeModifier(c))} icon={<Zap className="size-3" aria-hidden />} title="Initiative" />
           <StatTile
@@ -485,7 +486,7 @@ export function VitalsPanel(props: VitalsProps) {
             icon={<Footprints className="size-3" aria-hidden />}
             sub={speed.speed < speed.raised ? `base ${speed.raised}` : 'ft.'}
             border={speed.speed < speed.raised ? 'border-danger/50' : undefined}
-            {...(speedWhy ? { title: speedWhy, detail: speedWhy, toggle: whyToggle('speed') } : {})}
+            {...(speedWhy ? { title: speedWhy, toggle: whyToggle('speed') } : {})}
           />
           <StatTile label="Prof" value={formatModifier(proficiencyBonus(characterLevel(c)))} title="Proficiency Bonus" />
           <StatTile label="Passive" value={passivePerception(c)} sub="Perception" title="Passive Perception" />

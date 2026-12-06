@@ -480,7 +480,8 @@ describe("CharacterSheet — the sheet's own d20 tests follow its rules", () => 
       }),
     ]);
     expect(notices()).toEqual(['The player rolled arcana check on their own: 11 (d20 (~~15~~, 6) + 5 = 11), with Disadvantage (Poisoned).']);
-    expect(screen.getByText('arcana check: 11 (d20 (~~15~~, 6) + 5 = 11) — with Disadvantage (Poisoned)')).toBeInTheDocument();
+    // The toast is plain text: the dropped die in words, not strike-through marks.
+    expect(screen.getByText('arcana check: 11 (d20 (15 dropped, 6) + 5 = 11) — with Disadvantage (Poisoned)')).toBeInTheDocument();
   });
 
   it("Advantage and Disadvantage cancel out in words, and what the DM must judge reaches the DM alone (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)", async () => {

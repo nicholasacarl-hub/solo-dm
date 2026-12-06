@@ -84,6 +84,14 @@ export interface LogRollOptions {
 }
 
 /**
+ * A roll's breakdown in plain words, for a toast (plain text): the engine marks a dropped d20 "~~15~~" (strike-through,
+ * which the log and the DM read) and Luck's reroll "~~1~~ → 14"; here they read "15 dropped" and "1 rerolled → 14".
+ */
+export function plainBreakdown(text: string): string {
+  return text.replace(/~~(\d+)~~ → /g, '$1 rerolled → ').replace(/~~(\d+)~~/g, '$1 dropped');
+}
+
+/**
  * Log an unprompted player roll, show the result briefly, and tell the DM: the DM reads the
  * transcript, not the story log, so without a notice it never hears about the roll.
  */
@@ -106,7 +114,7 @@ export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: b
           const notes = opts.notes?.length ? ` ${opts.notes.join(' ')}` : '';
           queueDmNotice(`The player rolled ${roll.label} on their own: ${shown}${physical}${words ? `, ${words}` : ''}.${notes}`);
         }
-        toast.info(`${roll.label}: ${shown}${words ? ` — ${words}` : ''}`);
+        toast.info(`${roll.label}: ${plainBreakdown(shown)}${words ? ` — ${words}` : ''}`);
       } catch (err) {
         toast.error(`Couldn't log the roll: ${errorText(err)}`);
       }

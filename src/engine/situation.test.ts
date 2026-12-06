@@ -223,7 +223,8 @@ describe('planUnpromptedRoll and finishUnpromptedRoll: a d20 test the player mak
     // Not a spell attack, a check, or another hero's weapon.
     const fireBolt = planUnpromptedRoll(champion, unprompted({ rollType: 'attack', attackName: 'Fire Bolt' }));
     expect(finishUnpromptedRoll(fireBolt, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
-    const check = planUnpromptedRoll(champion, unprompted({ skill: 'athletics' }));
+    // Arcana, not Athletics: Remarkable Athlete's Advantage there is the DM's to give (srd:subclass:champion).
+    const check = planUnpromptedRoll(champion, unprompted({ skill: 'arcana' }));
     expect(finishUnpromptedRoll(check, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
     const miraDagger = planUnpromptedRoll(mira(), unprompted({ rollType: 'attack', attackName: 'Dagger' }));
     expect(finishUnpromptedRoll(miraDagger, rollD20Test(4, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
