@@ -29,7 +29,7 @@ import {
 } from '@/types';
 import { nameKey, newId } from '@/lib/id';
 import { safeEnd } from '@/lib/text';
-import { wornArmor } from './armorData';
+import { armorSlot, wornArmor, type ArmorStats } from './armorData';
 import { isLibraryId, rulesClassFor } from './classData';
 import { CONDITIONS, INCAPACITATING_CONDITIONS, conditionKey, conditionName, matchStandardCondition } from './conditions';
 import { levelForXp, scaledUsesMax } from './progression';
@@ -1516,10 +1516,19 @@ function describePatch(patch: Partial<Omit<InventoryItem, 'id'>>): string {
   return parts.join(', ');
 }
 
+/** Why equipping an item puts away the others of its slot (srd:rule:armor-one-at-a-time). */
+const ONE_AT_A_TIME: Record<ArmorStats['kind'], string> = {
+  armor: 'only one suit of armor can be worn at a time.',
+  shield: 'only one Shield can be wielded at a time.',
+};
+
 /**
  * Patch an item. Setting quantity below 1 removes it. Attuning a 4th item is refused (a creature can
  * be attuned to at most three magic items). Equipping or attuning (or the reverse) updates the AC when
- * it was worked out from gear (see syncArmorClass); an AC set by hand is kept, with a warning.
+ * it was worked out from gear (see syncArmorClass); an AC set by hand is kept, with a warning. Equipping a suit of
+ * armor or a Shield, restated too, puts away every other equipped item of its slot (armorSlot), one event each, in the
+ * same change and AC sync: "A creature can wear only one suit of armor at a time and wield only one Shield at a time"
+ * (srd:rule:armor-one-at-a-time).
  */
 export function updateItem(
   c: Character,
@@ -1547,14 +1556,13 @@ export function updateItem(
     );
   }
   const change = describePatch(patch);
-  return withArmorClass(
-    c,
-    {
-      character: touch({ ...c, inventory: c.inventory.map((i) => (i.id === item.id ? updated : i)) }),
-      events: [gameEvent('item-added', `Updated ${item.name}${change ? `: ${change}` : ''}`)],
-    },
-    opts,
-  );
+  const events = [gameEvent('item-added', `Updated ${item.name}${change ? `: ${change}` : ''}`)];
+  const catalog = opts.catalog ?? [];
+  const slot = patch.equipped === true ? armorSlot(updated, catalog) : undefined;
+  const putAway = slot ? c.inventory.filter((i) => i.id !== item.id && i.equipped && armorSlot(i, catalog) === slot) : [];
+  if (slot) events.push(...putAway.map((i) => gameEvent('item-updated', `Unequipped ${i.name}: ${ONE_AT_A_TIME[slot]}`)));
+  const inventory = c.inventory.map((i) => (i.id === item.id ? updated : putAway.includes(i) ? { ...i, equipped: false } : i));
+  return withArmorClass(c, { character: touch({ ...c, inventory }), events }, opts);
 }
 
 // ---------------------------------------------------------------------------

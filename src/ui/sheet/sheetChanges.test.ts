@@ -6,7 +6,7 @@ import { nameKey } from '@/lib/id';
 import { sampleCharacter, sampleMappedCombat } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA } from '@/test/structuredFixtures';
 import { addAcSpell, editMap, SHEET_TEXT_MAX, setConcentration } from '@/engine';
-import type { Character, ClassLevel, ClassOption, CompendiumEntry, InventoryItem, KnownSpell, MapEffect, SpellPicksOwed } from '@/types';
+import type { Character, ClassLevel, ClassOption, CompendiumEntry, EquipmentOption, InventoryItem, KnownSpell, MapEffect, SpellPicksOwed } from '@/types';
 import {
   addConditionChange,
   concentrationChange,
@@ -653,6 +653,29 @@ describe('SRD magic armor and shields on the sheet count as the armor they are m
       'Player equipped Elven Chain — AC kept at 15: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn\'t say which: replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand. Mage Armor isn\'t counted while Mira Voss wears armor: if Mira Voss really put it on, end it with ac_spells_end ["Mage Armor"].',
     );
     expect(r.warning).toBe("Your AC stays 15: your gear alone can't settle it, so your DM will be told with your next message.");
+  });
+});
+
+// srd:rule:armor-one-at-a-time: the sheet's Equip reads an item's slot as the DM's equip does (the engine's armorSlot).
+describe("the sheet's Equip puts away by the engine's slot, with the catalog (srd:rule:armor-one-at-a-time)", () => {
+  const worn = (c: Character) => c.inventory.filter((i) => i.equipped).map((i) => i.name);
+
+  it('a suit only the catalog names, or one the SRD tables name with no category, takes the worn suit off', () => {
+    const coat: EquipmentOption = { id: 'lib:x:item:wyrmhide', name: 'Wyrmhide Coat', category: 'armor', armorClass: 13, armorType: 'medium' };
+    const c = sampleCharacter({
+      armorTraining: ['Light armor', 'Medium armor', 'Heavy armor', 'Shields'],
+      armorClass: 16,
+      acFormula: 'Chain Mail 16',
+      inventory: [
+        { id: 'mail', name: 'Chain Mail', quantity: 1, category: 'armor', equipped: true },
+        { id: 'coat', name: 'Wyrmhide Coat', quantity: 1, category: 'other' },
+        { id: 'plate', name: 'Plate Armor', quantity: 1 },
+      ],
+    });
+    expect(worn(itemEquipChange(c, 'coat', true, [coat]).character)).toEqual(['Wyrmhide Coat']);
+    // Without the catalog the coat isn't known as armor, so the Chain Mail stays on.
+    expect(worn(itemEquipChange(c, 'coat', true, null).character)).toEqual(['Chain Mail', 'Wyrmhide Coat']);
+    expect(worn(itemEquipChange(c, 'plate', true, null).character)).toEqual(['Plate Armor']);
   });
 });
 

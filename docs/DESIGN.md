@@ -152,9 +152,11 @@ base item as the SRD writes it ("Scale Mail", "Chain Mail or Chain Shirt", "Any 
 and its own AC bonus. An item is read by its `compendiumId` alone, never by its name, and only when it has no armor
 numbers of its own (an item's own `armor` wins, and its own `bonuses` stand in for the table's bonus) and a category
 that may be armor (none, armor, shield, magic item or other); past that, the table says armor or Shield, whatever the
-category, and the sheet's Equip puts away the other suit or Shield by it. An entry with one base is that armor; with
-several, a note naming one picks it, as the SRD writes armor in a note (SRD 5.2.1 Magic Item Rarity: "+1 Armor (Plate
-Armor)"): "Elven Chain (Chain Shirt)". A name so written links to the entry of the name before the note
+category, and the sheet's Equip puts away the other suit or Shield by it. The DM's `inventory_update` equip
+(`updateItem`) does the same by the same rule (`armorSlot`; srd:rule:armor-one-at-a-time), and its result names each
+item put away ("Unequipped Chain Mail: only one suit of armor can be worn at a time."). An entry with one base is that
+armor; with several, a note naming one picks it, as the SRD writes armor in a note (SRD 5.2.1 Magic Item Rarity: "+1
+Armor (Plate Armor)"): "Elven Chain (Chain Shirt)". A name so written links to the entry of the name before the note
 (`srdArmorWithNote`, in the sheet's Add item and `inventory_add`, after the exact links); "+1 Armor (Plate Armor)"
 itself names no entry: it links to nothing and counts its +1 by name. Otherwise it is armor of unknown type, worn armor
 like any armor the app can't identify (but with no Stealth or untrained Disadvantage): the AC is kept, and the warning

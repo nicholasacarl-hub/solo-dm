@@ -263,6 +263,19 @@ export function wornArmor(
 }
 
 /**
+ * The slot an item takes when worn (srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time
+ * and wield only one Shield at a time"): the kind wornArmor counts it as once equipped, 'armor' for armor of unknown
+ * stats, else undefined. So an item's own armor numbers, an SRD magic armor by its table (a Shield entry is a Shield
+ * whatever its category), armor named in the catalog or the SRD tables, and any item of category shield take one.
+ * One rule for the sheet's Equip and the engine's updateItem.
+ */
+export function armorSlot(item: InventoryItem, catalog: readonly EquipmentOption[] = []): ArmorStats['kind'] | undefined {
+  const { known, unknown } = wornArmor([{ ...item, equipped: true }], catalog);
+  if (known.length) return known[0].stats.kind;
+  return unknown.length ? 'armor' : undefined;
+}
+
+/**
  * Why armor the app can't identify keeps the AC, for a warning that goes on "… set the AC by hand.": "Dragonhide
  * Coat's armor stats are unknown, so", or, for an SRD magic armor whose name doesn't say which of its entry's armors
  * it is, the choice and how to name it: "Elven Chain can be Chain Mail or Chain Shirt, and its name doesn't say
