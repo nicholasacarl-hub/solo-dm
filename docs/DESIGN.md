@@ -354,7 +354,12 @@ effect so named, such as "Stable Footing", and the DM is told it marks no stabil
 nothing and says why (an older save's homebrew "Stable" is still removed). Damage at 0 HP starts a Stable hero's
 tallies from zero however Stable was marked (the sheet's pips keep theirs). A Halfling's natural 1 on physical dice
 is rerolled in the same `request_player_roll` call (the dialog asks for the d20 that showed 1), so a death save
-records only the new roll; and every d20 result names Exhaustion when it is in the total.
+records only the new roll; and every d20 result names Exhaustion when it is in the total. A D20 Test the player rolls
+from the sheet unasked (a save, a check, an attack, a death save) follows the same rules (`planUnpromptedRoll` and
+`finishUnpromptedRoll`, src/engine/situation.ts): the hero's conditions, armor and traits give Advantage or
+Disadvantage, a Strength or Dexterity save a condition fails is not rolled, Luck rerolls a natural 1 (on physical dice
+the dialog asks again) and a Champion's 19 is a Critical Hit; the toast and the DM's notice say what applied, and only
+the DM's notice carries the notes the DM must judge ("Check: …"). A roll nothing changes reads as before.
 
 **Hit Point maximum adjustments.** `hp.max` stays the maximum in force, so every reader (healing's cap, Hit Point
 Dice, the Long Rest refill, massive damage, the dying rules, Bloodied, the map and tracker, older devices through sync)
