@@ -167,11 +167,11 @@ export function findCombatant(state: CombatState, idOrName: string): Combatant |
   return state.combatants.find((c) => nameKey(c.name) === key) ?? matchByName(state.combatants, query, (c) => c.name).match;
 }
 
-/** Player-safe health description for hidden HP: "unhurt" | "scratched" | "bloodied" (≤ half) | "critical" (≤ 1/4) | "down". */
-export function healthDescriptor(hp: HitPoints): 'unhurt' | 'scratched' | 'bloodied' | 'critical' | 'down' {
+/** Player-safe health for hidden HP: "unhurt" | "scratched" | "bloodied" (≤ half) | "near death" (≤ 1/4) | "down". */
+export function healthDescriptor(hp: HitPoints): 'unhurt' | 'scratched' | 'bloodied' | 'near death' | 'down' {
   if (hp.current <= 0) return 'down';
   if (hp.current >= hp.max) return 'unhurt';
-  if (hp.current * 4 <= hp.max) return 'critical';
+  if (hp.current * 4 <= hp.max) return 'near death';
   if (hp.current * 2 <= hp.max) return 'bloodied';
   return 'scratched';
 }

@@ -613,7 +613,7 @@ function changeHp(s: CombatState, id: string, delta: number): { state: CombatSta
 export const damageCombatant: typeof Engine.damageCombatant = (s, id, amount) => changeHp(s, id, -amount);
 export const healCombatant: typeof Engine.healCombatant = (s, id, amount) => changeHp(s, id, amount);
 export const healthDescriptor: typeof Engine.healthDescriptor = (hp: HitPoints) =>
-  hp.current <= 0 ? 'down' : hp.current <= hp.max / 4 ? 'critical' : hp.current <= hp.max / 2 ? 'bloodied' : hp.current < hp.max ? 'scratched' : 'unhurt';
+  hp.current <= 0 ? 'down' : hp.current <= hp.max / 4 ? 'near death' : hp.current <= hp.max / 2 ? 'bloodied' : hp.current < hp.max ? 'scratched' : 'unhurt';
 /** Like the real one, the DM's view only: an NPC's Concentration, or the hero's countdown for the sheet's spell. */
 function concentrationBit(c: Combatant, heroConcentration: string | null | undefined): string {
   if (!c.isPlayer) {

@@ -6,6 +6,7 @@
  */
 import { useCallback } from 'react';
 import { manualD20Result, manualDamageResult, manualRollResult, rollD20Test, rollDamage, rollDice } from '@/engine';
+import { formatSigned } from '@/engine/dice';
 import { useGame } from '@/state/gameStore';
 import type { Character, D20TestResult } from '@/types';
 import { toast } from '@/ui/components/toast';
@@ -73,10 +74,15 @@ export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: b
     async (roll, result, manual, opts = {}) => {
       try {
         await appendLog({ kind: 'roll', actor: 'player', purpose: `${roll.label} (unprompted)`, roll: result, secret: false, ...(manual ? { manual } : {}) });
+        const total = formatSigned(result.total);
+        // A fixed amount (a Blowgun's 1) is its own breakdown: the total once.
+        const shown = result.breakdown === total ? total : `${total} (${result.breakdown})`;
         if (opts.tellDm !== false) {
-          queueDmNotice(`The player rolled ${roll.label} on their own: ${result.total} (${result.breakdown})${manual ? ', on physical dice' : ''}.`);
+          // Physical dice are named once: a total's breakdown says so already, a d20's doesn't.
+          const physical = manual && !result.breakdown.includes('physical dice') ? ', on physical dice' : '';
+          queueDmNotice(`The player rolled ${roll.label} on their own: ${shown}${physical}.`);
         }
-        toast.info(`${roll.label}: ${result.total} (${result.breakdown})`);
+        toast.info(`${roll.label}: ${shown}`);
       } catch (err) {
         toast.error(`Couldn't log the roll: ${errorText(err)}`);
       }

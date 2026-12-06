@@ -167,10 +167,10 @@ export function setHeroicInspiration(c: Character, value: boolean): EngineResult
   return { character: { ...c, heroicInspiration: value }, events: [{ type: 'inspiration', message: 'Heroic Inspiration' }] };
 }
 
-export function healthDescriptor(hp: HitPoints): 'unhurt' | 'scratched' | 'bloodied' | 'critical' | 'down' {
+export function healthDescriptor(hp: HitPoints): 'unhurt' | 'scratched' | 'bloodied' | 'near death' | 'down' {
   if (hp.current <= 0) return 'down';
   if (hp.current >= hp.max) return 'unhurt';
-  if (hp.current <= hp.max / 4) return 'critical';
+  if (hp.current <= hp.max / 4) return 'near death';
   if (hp.current <= hp.max / 2) return 'bloodied';
   return 'scratched';
 }

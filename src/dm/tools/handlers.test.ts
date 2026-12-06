@@ -512,7 +512,8 @@ describe('update_character: ability scores and proficiencies (Ability Score Impr
     expect(toolLines(h.s().log).at(-1)?.summary).toContain('AC 12 → 13');
 
     const mageArmor = setup();
-    await mageArmor.s().updateCharacter((c) => ({ ...c, armorClass: 15 }));
+    // Set by hand as the DM's armor_class sets it: its formula says so (handSetFormula).
+    await mageArmor.s().updateCharacter((c) => ({ ...c, armorClass: 15, acFormula: 'set by the DM: Mage Armor' }));
     const out = await mageArmor.run('update_character', { ability_scores: [{ ability: 'dex', change: 2 }] });
     expect(mageArmor.s().character?.armorClass).toBe(15);
     expect(out.content).toMatch(/AC stays 15 \(set by hand\).*13/);

@@ -16,6 +16,7 @@ import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
 import { EXPECTED_MERGED, GLOAMWOOD_TITLE, gloamwoodEntryId, gloamwoodSource, importedRef, TEXT } from '@/test/structuredFixtures';
 import type { Attack, Character, CompendiumEntry, EquipmentOption, Feature, InventoryItem } from '@/types';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
+import { Toaster } from '@/ui/components/toast';
 import { autoCleanup } from '@/ui/shell/testUtils';
 import { CharacterSheet } from './CharacterSheet';
 import { textMissing } from './FeatureItem';
@@ -401,10 +402,17 @@ describe("a magic weapon's +N on the sheet (srd:magic-item:weapon-1-2-or-3: \"Yo
     const user = userEvent.setup();
     const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', range: '25/100 ft.', weaponCategory: 'martial', weaponType: 'ranged' };
     start({ attacks: [...sampleCharacter().attacks, blowgun], inventory: [...sampleCharacter().inventory, weapon('+1 Blowgun')] });
-    render(<Harness />);
+    render(
+      <>
+        <Harness />
+        <Toaster />
+      </>,
+    );
     await user.click(screen.getByRole('tab', { name: /Combat/ }));
     await user.click(screen.getByRole('button', { name: 'Roll Blowgun damage, 1' }));
-    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('The player rolled Blowgun damage on their own: 1 (1).');
+    // A fixed amount is its own breakdown: the total once, not "1 (1)".
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('The player rolled Blowgun damage on their own: 1.');
+    expect(screen.getByText('Blowgun damage: 1')).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /Inventory/ }));
     await user.click(within(row('+1 Blowgun')).getByRole('button', { name: 'Equip +1 Blowgun' }));
     expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls.at(-1)?.[0]).toBe('Player equipped +1 Blowgun (Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing)');

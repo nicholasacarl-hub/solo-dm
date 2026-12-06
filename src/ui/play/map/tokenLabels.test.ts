@@ -41,11 +41,11 @@ describe('token style (spec §7.7, D62)', () => {
   });
 
   it('shows health by glyph (never colour alone), the arc by the tracker thresholds', () => {
-    expect([healthGlyph('unhurt'), healthGlyph('scratched'), healthGlyph('bloodied'), healthGlyph('critical'), healthGlyph('down'), healthGlyph(null)]).toEqual([
+    expect([healthGlyph('unhurt'), healthGlyph('scratched'), healthGlyph('bloodied'), healthGlyph('near death'), healthGlyph('down'), healthGlyph(null)]).toEqual([
       null,
       null,
       'bloodied',
-      'critical',
+      'near death',
       'down',
       null,
     ]);

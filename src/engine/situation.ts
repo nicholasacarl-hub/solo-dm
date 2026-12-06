@@ -143,7 +143,7 @@ export function rollSituation(c: Character, req: PlayerRollRequest): RollSituati
     const { stats } = worn;
     if (stats.kind !== 'armor') continue;
     if (stats.stealthDisadvantage && req.skill === 'stealth') situation.disadvantage.push(`${stats.name} (Stealth)`);
-    if (stats.armorType && !hasArmorTraining(c, stats.armorType) && (ability === 'str' || ability === 'dex')) {
+    if (stats.armorType && !stats.trained && !hasArmorTraining(c, stats.armorType) && (ability === 'str' || ability === 'dex')) {
       situation.disadvantage.push(`${stats.name} (untrained)`);
     }
   }

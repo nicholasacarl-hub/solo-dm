@@ -1257,6 +1257,107 @@ describe("a feat's numbers when the DM records it (features_add)", () => {
   });
 });
 
+describe('SRD magic armor the DM adds counts as the armor it is made of (srd:rule:magic-item-categories-armor)', () => {
+  // The two SRD entries beside the shared rules, with the compendium's data (neither requires attunement).
+  const rules = [
+    ...RULES,
+    entry('srd:magic-item:elven-chain', 'Elven Chain', 'magic-item', { category: 'armor', rarity: 'rare', attunement: false, baseItem: 'Chain Mail or Chain Shirt' }),
+    entry('srd:magic-item:mithral-armor', 'Mithral Armor', 'magic-item', { category: 'armor', rarity: 'uncommon', attunement: false, baseItem: 'Any Medium or Heavy, Except Hide Armor' }),
+  ];
+  const fighter4 = (extra: Partial<Character> = {}) => hero({ classId: FIGHTER.id, name: 'Fighter', level: 4, hitDie: 10 }, extra);
+
+  it('settles a bare Elven Chain in one call: removed, added with its armor in a note, and worn (srd:magic-item:elven-chain)', async () => {
+    // Worn under its bare name, it is armor of unknown type, and the sheet keeps its AC.
+    const bare = { id: 'ec', name: 'Elven Chain', quantity: 1, equipped: true, category: 'magic-item' as const, magic: true, requiresAttunement: false, compendiumId: 'srd:magic-item:elven-chain' };
+    const h = setup({ rules, character: fighter4({ inventory: [bare], armorClass: 12, acFormula: 'Elven Chain (stats unknown — AC kept at 12)' }) });
+    const out = await h.run('update_character', {
+      inventory_remove: [{ name: 'Elven Chain' }],
+      inventory_add: [{ name: 'Elven Chain (Chain Shirt)', quantity: 1 }],
+      inventory_update: [{ name: 'Elven Chain (Chain Shirt)', equipped: true }],
+    });
+    expect(out.isError).toBeUndefined();
+    // "You gain a +1 bonus to Armor Class while you wear this armor": a Chain Shirt's 13 + DEX 2, and the +1.
+    expect(out.content).toContain('AC 12 → 16 (Elven Chain (Chain Shirt) 13 + DEX 2 + 1 (magic))');
+    expect(h.sheet().armorClass).toBe(16);
+    expect(h.sheet().inventory).toEqual([expect.objectContaining({ name: 'Elven Chain (Chain Shirt)', compendiumId: 'srd:magic-item:elven-chain', equipped: true })]);
+  });
+
+  it("gives the engine's words when the DM dons a bare Elven Chain over an AC the app worked out (srd:magic-item:elven-chain)", async () => {
+    const h = setup({ rules, character: fighter4() });
+    const out = await h.run('update_character', {
+      inventory_add: [{ name: 'Elven Chain', quantity: 1 }],
+      inventory_update: [{ name: 'Elven Chain', equipped: true }],
+    });
+    expect(out.isError).toBeUndefined();
+    expect(h.sheet().armorClass).toBe(12);
+    // The player's equip notice gets these words too; "set armor_class by hand." is for an AC set by hand (below).
+    expect(out.content).toContain(
+      'AC kept at 12: Elven Chain can be Chain Mail or Chain Shirt, and its name doesn\'t say which: replace it with one that does, as "Elven Chain (Chain Mail)" or "Elven Chain (Chain Shirt)", or set the AC by hand.',
+    );
+    expect(out.content).not.toContain('armor_class');
+  });
+
+  it('says how to settle a bare Mithral Armor donned over a hand-set AC (srd:magic-item:mithral-armor)', async () => {
+    const h = setup({ rules, character: fighter4({ armorClass: 15, acFormula: 'set by the DM: Mage Armor' }) });
+    const added = await h.run('update_character', { inventory_add: [{ name: 'Mithral Armor', quantity: 1 }] });
+    expect(added.isError).toBeUndefined();
+    expect(h.sheet().inventory).toEqual([expect.objectContaining({ name: 'Mithral Armor', compendiumId: 'srd:magic-item:mithral-armor' })]);
+    const donned = await h.run('update_character', { inventory_update: [{ name: 'Mithral Armor', equipped: true }] });
+    expect(h.sheet().armorClass).toBe(15);
+    expect(donned.content).toContain(
+      'AC stays 15 (set by hand): Mithral Armor can be any Medium or Heavy armor but Hide Armor, and its name doesn\'t say which: replace it with one that does, as "Mithral Armor (Plate Armor)", or set armor_class by hand.',
+    );
+  });
+
+  it("a book's Elven Chain takes the bare name, and the name with its armor in a note still links to the SRD's", async () => {
+    const h = setup({ rules: [...rules, entry('lib:gloam:910', 'Elven Chain', 'magic-item', { rarity: 'rare', attunement: false })] });
+    const out = await h.run('update_character', {
+      inventory_add: [
+        { name: 'Elven Chain', quantity: 1 },
+        { name: 'Elven Chain (Chain Mail)', quantity: 1 },
+      ],
+    });
+    expect(out.isError).toBeUndefined();
+    const itemOf = (name: string) => h.sheet().inventory.find((i) => i.name === name);
+    expect(itemOf('Elven Chain')).toMatchObject({ compendiumId: 'lib:gloam:910', ref: { entryId: 'lib:gloam:910' } });
+    expect(itemOf('Elven Chain (Chain Mail)')).toMatchObject({ compendiumId: 'srd:magic-item:elven-chain', magic: true, requiresAttunement: false });
+    expect(itemOf('Elven Chain (Chain Mail)')?.ref).toBeUndefined();
+  });
+
+  it('never calls the AC of a hero saved before the app counted SRD magic armor hand-set (srd:magic-item:dragon-scale-mail)', async () => {
+    // An attuned Dragon Scale Mail linked by id, worn, and the AC worked out without it.
+    const scale = { id: 'dsm', name: 'Dragon Scale Mail', quantity: 1, equipped: true, attuned: true, category: 'magic-item' as const, magic: true, requiresAttunement: true, compendiumId: 'srd:magic-item:dragon-scale-mail' };
+    const stale = { inventory: [scale], armorClass: 12, acFormula: '10 + DEX 2' };
+    const h = setup({ rules, character: fighter4(stale) });
+    // Taken off, it lands on the stored AC with nothing said, as on the sheet.
+    const off = await h.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: false }] });
+    expect(off.isError).toBeUndefined();
+    expect(off.content).not.toContain('Warning');
+    expect(h.sheet()).toMatchObject({ armorClass: 12, acFormula: '10 + DEX 2' });
+    // Put back on: Scale Mail's 14 + DEX 2, and the +1 once attuned.
+    const on = await h.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: true }] });
+    expect(on.content).toContain('AC 12 → 17 (Dragon Scale Mail 14 + DEX 2 + 1 (magic))');
+    // Tagged armor before, it was armor the app couldn't identify: taken off, its words go with it.
+    const tagged = setup({ rules, character: fighter4({ inventory: [{ ...scale, category: 'armor' as const }], armorClass: 12, acFormula: 'Dragon Scale Mail (stats unknown — AC kept at 12)' }) });
+    const taggedOff = await tagged.run('update_character', { inventory_update: [{ name: 'Dragon Scale Mail', equipped: false }] });
+    expect(taggedOff.content).not.toContain('Warning');
+    expect(tagged.sheet()).toMatchObject({ armorClass: 12, acFormula: '10 + DEX 2' });
+    // A change the stored AC doesn't follow: the DM is told what it differs from (SRD 5.2.1 Defense: +1 while
+    // wearing armor).
+    const defense = { features_add: [{ name: 'Defense', description: 'A Fighting Style feat.', source: 'feat' as const }] };
+    const styled = setup({ rules, character: fighter4(stale) });
+    const styledOut = await styled.run('update_character', defense);
+    expect(styledOut.content).toContain(
+      'AC stays 12 (not the 17 gear and features gave before this change); by armor and ability scores it would now be 18 (Dragon Scale Mail 14 + DEX 2 + 1 (magic) + Defense 1). Set armor_class if that is right.',
+    );
+    expect(styledOut.content).not.toContain('set by hand');
+    expect(styled.sheet().armorClass).toBe(12);
+    // An AC the DM set is still called so.
+    const ruled = setup({ rules, character: fighter4({ ...stale, acFormula: 'set by the DM: Haste' }) });
+    expect((await ruled.run('update_character', defense)).content).toContain('AC stays 12 (set by hand); by armor and ability scores it would now be 18');
+  });
+});
+
 describe('a hand-set AC the new gear only matches: what it may have counted (H1/P1)', () => {
   const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const, armor: { kind: 'armor' as const, armorType: 'heavy' as const, baseAc: 16, dexCap: 0 } };
   const shield = { id: 'sh', name: 'Shield', quantity: 1, equipped: false, category: 'shield' as const, armor: { kind: 'shield' as const, baseAc: 2, dexCap: 0 } };
@@ -5169,16 +5270,17 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     const blowgun: Attack = { id: 'atk-bg', name: 'Blowgun', ability: 'dex', proficient: true, damage: '1', damageType: 'piercing', range: '25/100 ft.', weaponCategory: 'martial', weaponType: 'ranged' };
     const h = setup({ character: sampleCharacter({ attacks: [...sampleCharacter().attacks, blowgun] }), campaignSettings: { playerRollMode: 'auto' } });
     const damage = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
-    expect(damage.content).toMatch(/^Blowgun damage: 1 \[/);
+    // A fixed amount is its own breakdown: the total once, not "1 [1]".
+    expect(damage.content).toBe('Blowgun damage: 1');
     const critical = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', critical: true, reason: 'The needle finds the eye' });
-    expect(critical.content).toMatch(/^Blowgun damage \(critical\): 1 \[/);
+    expect(critical.content).toBe('Blowgun damage (critical): 1');
     const added = await h.run('update_character', {
       inventory_add: [{ name: '+1 Blowgun', quantity: 1 }],
       inventory_update: [{ name: '+1 Blowgun', equipped: true }],
     });
     expect(added.content).toContain('Blowgun attacks now include +1 from +1 Blowgun: +5 to hit, 2 piercing.');
     const magic = await h.run('request_player_roll', { roll_type: 'damage', attack_name: 'Blowgun', reason: 'The needle stings' });
-    expect(magic.content).toMatch(/^Blowgun damage: 2 \[/);
+    expect(magic.content.split('\n')[0]).toBe('Blowgun damage: 2');
     expect(magic.content).toContain('The damage includes +1 from +1 Blowgun (1 without it).');
     const sheet = await h.run('get_character_sheet', {});
     expect(sheet.content).toContain('- **Blowgun** +5 to hit, 2 piercing (each includes +1 from +1 Blowgun)');

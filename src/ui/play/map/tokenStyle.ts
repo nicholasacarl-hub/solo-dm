@@ -71,12 +71,12 @@ export function conditionPills(conditions: readonly Pick<ActiveCondition, 'id' |
   return { pills: all.slice(0, 3), more: Math.max(0, all.length - 3) };
 }
 
-export type HealthDescriptor = 'unhurt' | 'scratched' | 'bloodied' | 'critical' | 'down';
-export type HealthGlyph = 'bloodied' | 'critical' | 'down';
+export type HealthDescriptor = 'unhurt' | 'scratched' | 'bloodied' | 'near death' | 'down';
+export type HealthGlyph = 'bloodied' | 'near death' | 'down';
 
-/** Half a drop = bloodied, a cracked heart = critical, a skull = down; nothing while unhurt or scratched. */
+/** Half a drop = bloodied, a cracked heart = near death, a skull = down; nothing while unhurt or scratched. */
 export function healthGlyph(descriptor: HealthDescriptor | null): HealthGlyph | null {
-  return descriptor === 'bloodied' || descriptor === 'critical' || descriptor === 'down' ? descriptor : null;
+  return descriptor === 'bloodied' || descriptor === 'near death' || descriptor === 'down' ? descriptor : null;
 }
 
 /** The HP arc's colour by the tracker's thresholds (CombatTracker's HealthLine). */

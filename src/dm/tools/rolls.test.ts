@@ -81,3 +81,22 @@ describe('damage totals never go below 0 on the DM side (srd:rule:damage-and-hea
     expect(h.lastRoll()).not.toHaveProperty('roll.clampedFrom');
   });
 });
+
+describe('what the tool result names and repeats', () => {
+  it('gives a fixed amount once ("Damage: 1", not "Damage: 1 [1]"); a roll with dice keeps its breakdown', async () => {
+    const h = setup();
+    const needle = await h.run('request_player_roll', { roll_type: 'damage', expression: '1', reason: 'A needle' });
+    expect(needle.content).toBe('Damage: 1');
+    const trap = await h.run('roll_dice', { expression: '1', purpose: 'Needle trap damage' });
+    expect(trap.content).toBe('Needle trap damage: 1');
+    const dice = await h.run('roll_dice', { expression: '1d4+1', purpose: 'Needle trap damage' });
+    expect(dice.content).toBe('Needle trap damage: 2 [d4 (1) + 1 = 2]');
+  });
+
+  it('names a custom roll by the expression as asked; the logged roll keeps its normalized expression', async () => {
+    const h = setup();
+    const out = await h.run('request_player_roll', { roll_type: 'custom', expression: '4d6dl1', reason: 'A new ability score' });
+    expect(out.content).toBe('Roll 4d6dl1: 3 [4d6 (1, 1, 1, ~~1~~) = 3]');
+    expect(h.lastRoll()).toMatchObject({ purpose: 'Roll 4d6dl1 — A new ability score', rollType: 'custom', roll: { expression: '4d6kh3', total: 3 } });
+  });
+});

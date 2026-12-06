@@ -629,7 +629,7 @@ function useTween(ref: RefObject<SVGGElement | null>, target: Pt, trail: TokenTr
   }, [target.x, target.y]);
 }
 
-function HealthBadge({ glyph, x, y }: { glyph: 'bloodied' | 'critical' | 'down'; x: number; y: number }) {
+function HealthBadge({ glyph, x, y }: { glyph: 'bloodied' | 'near death' | 'down'; x: number; y: number }) {
   return (
     <g transform={`translate(${x} ${y})`}>
       <circle r="17" fill="var(--surface)" stroke="var(--border)" strokeWidth="2.5" />
@@ -639,7 +639,7 @@ function HealthBadge({ glyph, x, y }: { glyph: 'bloodied' | 'critical' | 'down';
           <path d="M-9 5 A9 9 0 0 0 9 5 Z" fill="var(--danger)" />
         </g>
       )}
-      {glyph === 'critical' && (
+      {glyph === 'near death' && (
         <path d="M0 10 C-11 2 -12 -5 -7 -9 C-4 -11 -1 -10 0 -7 C1 -10 4 -11 7 -9 C12 -5 11 2 0 10Z M1 -6 L-2 -1 L2 1 L-1 6" fill="var(--danger)" stroke="var(--surface)" strokeWidth="2" strokeLinejoin="round" />
       )}
       {glyph === 'down' && (

@@ -10,6 +10,7 @@ import {
   rollDice,
   setHeroicInspiration,
 } from '@/engine';
+import { formatSigned } from '@/engine/dice';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import type { D20TestResult, InteractionRequest, PlayerRollMode, PlayerRollResponse } from '@/types';
@@ -255,7 +256,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
         {replaced && (
           <p className="flex items-center gap-1.5 text-xs text-gold">
             <Sparkles className="size-3.5 shrink-0" aria-hidden />
-            Heroic Inspiration: rerolled from {replaced.total}. The new roll stands.
+            Heroic Inspiration: rerolled from {formatSigned(replaced.total)}. The new roll stands.
           </p>
         )}
 
@@ -369,7 +370,7 @@ function RollFace({
         aria-hidden
       >
         {stage === 'result' && result ? (
-          result.total
+          formatSigned(result.total)
         ) : stage === 'rolling' ? (
           ((tick * 7) % 12) + 1
         ) : (
@@ -446,10 +447,10 @@ function RollResultSummary({
                 <span className="sr-only">)</span>
               </s>
             ))}
-            {joinedModifier(result.modifier)} = {result.total}
+            {joinedModifier(result.modifier)} = {formatSigned(result.total)}
           </>
         ) : (
-          result.total
+          formatSigned(result.total)
         )}
       </p>
       {kind === 'dice' && result.dice.length > 0 && (

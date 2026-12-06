@@ -99,9 +99,9 @@ describe('RollCard: a damage total floored at 0 (srd:rule:damage-and-healing-dam
 
   it('says nothing more for a 0 the dice came to, or for a total below 0 logged before the floor', () => {
     expect(cardText(club({ dice: [{ sides: 4, value: 3 }], breakdown: 'd4 (3) − 3 = 0', clampedFrom: undefined }))).not.toMatch(/negative/);
-    // An older save: shown as it was logged.
+    // An older save: shown as it was logged, its total with a real minus sign like any total below 0.
     const old = cardText(club({ total: -2, breakdown: 'd4 (1) − 3 = −2', clampedFrom: undefined }));
-    expect(old).toMatch(/total-2$/);
+    expect(old).toMatch(/total−2$/);
     expect(old).not.toMatch(/negative/);
   });
 
@@ -156,5 +156,21 @@ describe('RollCard: a roll with no dice to show', () => {
       entry({ actor: 'player', rollType: 'custom', purpose: 'Rolled ' + expression, manual: true, roll: manualRollResult(expression, total) });
     expect(diceLine(custom('1d20', 12))).toBe('total 12');
     expect(diceLine(custom('1d20+3', 15))).toBe('rolled 12 +3 = total 15');
+  });
+});
+
+// A roll not known to be damage keeps a total below 0: a custom roll, a d20 test with a penalty.
+describe('RollCard: a total below 0', () => {
+  it('shows it with a real minus sign (U+2212), like the modifier beside it, and a screen reader hears "total −2"', () => {
+    const omen = entry({
+      actor: 'player',
+      rollType: 'custom',
+      purpose: 'Roll 1d4-3 — A strange omen',
+      roll: { expression: '1d4-3', total: -2, dice: [{ sides: 4, value: 1 }], modifier: -3, breakdown: 'd4 (1) − 3 = −2' },
+    });
+    expect(diceLine(omen)).toBe('1d4-3 1 −3 = total −2');
+    expect(cardText(omen)).not.toMatch(/-2/);
+    const weak: RollLogEntry['roll'] = { expression: '1d20-3', total: -2, dice: [{ sides: 20, value: 1 }], modifier: -3, breakdown: 'd20 (1) − 3 = −2', natural: 1, isFumble: true };
+    expect(diceLine(entry({ actor: 'player', rollType: 'ability', purpose: 'Strength check', roll: weak }))).toBe('rolled 1 −3 = total −2');
   });
 });

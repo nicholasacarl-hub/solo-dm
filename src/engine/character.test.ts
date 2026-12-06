@@ -2124,6 +2124,15 @@ describe('AC from spells (srd:spell:mage-armor; srd:spell:shield-of-faith)', () 
     expect(addAcSpell(c, 'Mage Armor')).toEqual({ character: c, events: [{ type: 'warning', message: "Mage Armor needs a target who isn't wearing armor: Mira Voss wears Chain Mail." }] });
     const unknown = armored({ inventory: [{ ...mail, name: 'Elven Chain' }] });
     expect(messages(addAcSpell(unknown, 'Mage Armor'))).toEqual(["Mage Armor needs a target who isn't wearing armor: Mira Voss wears Elven Chain."]);
+    // SRD magic armor linked by its id, whatever its category: its armor (srd:magic-item:mithral-armor), or, named
+    // without the armor it is, armor of unknown type (srd:magic-item:elven-chain).
+    const linked = (name: string, slug: string): InventoryItem => ({ id: 'ma', name, quantity: 1, category: 'magic-item', magic: true, compendiumId: `srd:magic-item:${slug}`, equipped: true });
+    expect(messages(addAcSpell(mira({ inventory: [linked('Mithral Armor (Plate Armor)', 'mithral-armor')] }), 'Mage Armor'))).toEqual([
+      "Mage Armor needs a target who isn't wearing armor: Mira Voss wears Mithral Armor (Plate Armor).",
+    ]);
+    expect(messages(addAcSpell(mira({ inventory: [linked('Elven Chain', 'elven-chain')] }), 'Mage Armor'))).toEqual([
+      "Mage Armor needs a target who isn't wearing armor: Mira Voss wears Elven Chain.",
+    ]);
     // A Shield isn't armor for it.
     const shield: InventoryItem = { id: 'sh', name: 'Shield', quantity: 1, category: 'shield', equipped: true };
     expect(addAcSpell(mira({ armorTraining: ['Shields'], inventory: [shield], armorClass: 14, acFormula: '10 + DEX 2 + Shield 2' }), 'Mage Armor').character).toMatchObject({
