@@ -36,7 +36,7 @@ import {
   tempHpChange,
 } from './sheetChanges';
 import { acSpellWords, concentrationAcSpell, Pips, StatTile, useAskFirst } from './SheetParts';
-import type { SheetChange, SheetRoll } from './useSheetActions';
+import { sheetD20Roll, type SheetChange, type SheetRoll } from './useSheetActions';
 
 export interface VitalsProps {
   character: Character;
@@ -237,7 +237,7 @@ function DeathSaves({ character: c, editable, onEdit, onRoll }: VitalsProps) {
           />
         </span>
         {editable && !dead && !stable && (
-          <Button size="sm" variant="secondary" onClick={() => onRoll({ label: 'Death saving throw', kind: 'd20', modifier: 0 })}>
+          <Button size="sm" variant="secondary" onClick={() => onRoll(sheetD20Roll(c, { rollType: 'death-save' }))}>
             Roll death save
           </Button>
         )}
@@ -407,18 +407,33 @@ function AcSpellChips({ character: c, spells, editable, onEnd }: { character: Ch
  * The hero's vitals. One focus rule for the spell chips' ×s (the AC spells' and the concentration chip's, in the
  * page's order): after one ends its chip, focus goes to the × now in its place, else the one before, else the
  * Inspiration toggle, never to the page. Hero-held Shield of Faith (its record while the hero concentrates on it) is
- * one chip, the concentration chip's, so it has one way to end.
+ * one chip, the concentration chip's, so it has one way to end. The AC and Speed tiles, when something explains their
+ * number, are buttons that toggle one line under the tiles that says it: a title shows only to a pointer's hover (on
+ * the button a screen reader reads it too, as the description).
  */
 export function VitalsPanel(props: VitalsProps) {
   const { character: c, editable, onEdit } = props;
   // The Speed with the class features' bonuses (Unarmored Movement, Fast Movement, Roving): "base" and the danger border
   // only for what lowers it below that (a penalty, Speed 0). For a hero with such a feature, what explains it, as the
-  // sheet text orders it (the bonuses in force, those gear suspends, the penalties), on the tile's title and for a screen
-  // reader.
+  // sheet text orders it (the bonuses in force, those gear suspends, the penalties), on the tile's title (the button's
+  // description, for a screen reader) and in the line under the tiles.
   const speed = speedDetails(c);
   const speedWhy = speed.classFeatures.length
     ? [...speed.notes.slice(0, speed.bonuses.length), ...speed.off, ...speed.notes.slice(speed.bonuses.length)].join('; ')
     : '';
+  // The AC's formula ("Chain Mail 16 + Shield 2"), in the same two places; read as the engine reads it.
+  const acWhy = typeof c.acFormula === 'string' ? c.acFormula.trim() : '';
+  /** The tile whose explanation the line shows: a press shows it, a second hides it, the other tile's swaps it. */
+  const [shown, setShown] = useState<'ac' | 'speed' | null>(null);
+  const why = shown === 'ac' ? acWhy : shown === 'speed' ? speedWhy : '';
+  // A tile left with nothing to explain (an AC without a formula) closes its line, which then stays shut till pressed.
+  if (shown && !why) setShown(null);
+  const whyId = useId();
+  const whyToggle = (tile: 'ac' | 'speed') => ({
+    controls: whyId,
+    expanded: shown === tile,
+    onToggle: () => setShown((open) => (open === tile ? null : tile)),
+  });
   const hd = hitDiceText(c);
   const concentration = c.spellcasting?.concentratingOn;
   const recorded = acSpells(c);
@@ -452,28 +467,39 @@ export function VitalsPanel(props: VitalsProps) {
     <div ref={root} className="flex flex-col gap-3">
       <HpBlock {...props} />
       {c.hp.current === 0 && <DeathSaves {...props} />}
-      <div className="grid grid-cols-3 gap-1.5 @lg:grid-cols-6">
-        {/* Spells in the AC show on the tile itself, as a changed Speed does, and in the chips below. */}
-        <StatTile
-          label="AC"
-          value={c.armorClass}
-          icon={<Shield className="size-3" aria-hidden />}
-          title={c.acFormula}
-          sub={counted.length ? 'with spells' : undefined}
-          border={counted.length ? 'border-arcane/50' : undefined}
-        />
-        <StatTile label="Init" value={formatModifier(initiativeModifier(c))} icon={<Zap className="size-3" aria-hidden />} title="Initiative" />
-        <StatTile
-          label="Speed"
-          value={speed.speed}
-          icon={<Footprints className="size-3" aria-hidden />}
-          sub={speed.speed < speed.raised ? `base ${speed.raised}` : 'ft.'}
-          border={speed.speed < speed.raised ? 'border-danger/50' : undefined}
-          {...(speedWhy ? { title: speedWhy, detail: speedWhy } : {})}
-        />
-        <StatTile label="Prof" value={formatModifier(proficiencyBonus(characterLevel(c)))} title="Proficiency Bonus" />
-        <StatTile label="Passive" value={passivePerception(c)} sub="Perception" title="Passive Perception" />
-        <StatTile label="Hit dice" value={hd.value} sub={hd.sub} />
+      <div className="flex flex-col gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5 @lg:grid-cols-6">
+          {/* Spells in the AC show on the tile itself, as a changed Speed does, and in the chips below. */}
+          <StatTile
+            label="AC"
+            value={c.armorClass}
+            icon={<Shield className="size-3" aria-hidden />}
+            title={acWhy || undefined}
+            sub={counted.length ? 'with spells' : undefined}
+            border={counted.length ? 'border-arcane/50' : undefined}
+            {...(acWhy ? { toggle: whyToggle('ac') } : {})}
+          />
+          <StatTile label="Init" value={formatModifier(initiativeModifier(c))} icon={<Zap className="size-3" aria-hidden />} title="Initiative" />
+          <StatTile
+            label="Speed"
+            value={speed.speed}
+            icon={<Footprints className="size-3" aria-hidden />}
+            sub={speed.speed < speed.raised ? `base ${speed.raised}` : 'ft.'}
+            border={speed.speed < speed.raised ? 'border-danger/50' : undefined}
+            {...(speedWhy ? { title: speedWhy, toggle: whyToggle('speed') } : {})}
+          />
+          <StatTile label="Prof" value={formatModifier(proficiencyBonus(characterLevel(c)))} title="Proficiency Bonus" />
+          <StatTile label="Passive" value={passivePerception(c)} sub="Perception" title="Passive Perception" />
+          <StatTile label="Hit dice" value={hd.value} sub={hd.sub} />
+        </div>
+        {/* Always present (hidden while shut), so the tiles' aria-controls name an element; full width, it wraps. */}
+        <p id={whyId} hidden={!why} className="text-xs text-muted [overflow-wrap:anywhere]">
+          {why && (
+            <>
+              <span className="font-medium text-text">{shown === 'ac' ? `AC ${c.armorClass}` : `Speed ${speed.speed} ft`}:</span> {why}
+            </>
+          )}
+        </p>
       </div>
       <AcSpellChips character={c} spells={recorded.filter((n) => n !== folded)} editable={editable} onEnd={endSpell} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

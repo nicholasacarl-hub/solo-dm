@@ -443,6 +443,230 @@ describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
   });
 });
 
+describe("CharacterSheet — the sheet's own d20 tests follow its rules", () => {
+  const physical = () => {
+    const campaign = sampleCampaign();
+    return { ...campaign, settings: { ...campaign.settings, playerRollMode: 'physical' as const } };
+  };
+  const luck: Feature = { id: 'luck', name: 'Luck', source: 'species', sourceName: 'Halfling', description: '' };
+  const halfling = (overrides: Partial<Character> = {}) => sampleCharacter({ species: 'Halfling', features: [luck], ...overrides });
+  const champion = () => sampleCharacter({ classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10, casterType: 'none', subclass: 'Champion' }] });
+  const entries = () => vi.mocked(useGame.getState().appendLog).mock.calls.map(([entry]) => entry);
+  const withToasts = () =>
+    render(
+      <>
+        <Harness />
+        <Toaster />
+      </>,
+    );
+  let restoreFocus = () => {};
+  afterEach(() => {
+    restoreFocus();
+    restoreFocus = () => {};
+  });
+
+  it("a Poisoned hero's check keeps the lower of two d20s, and the toast and the DM hear why (srd:condition:poisoned)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: sampleCharacter({ conditions: [{ id: 'poisoned' }] }) });
+    queueRolls(15, 6);
+    withToasts();
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    expect(entries()).toEqual([
+      expect.objectContaining({
+        kind: 'roll',
+        purpose: 'arcana check (unprompted)',
+        rollType: 'skill',
+        roll: expect.objectContaining({ natural: 6, total: 11, advantage: 'disadvantage' }),
+      }),
+    ]);
+    expect(notices()).toEqual(['The player rolled arcana check on their own: 11 (d20 (~~15~~, 6) + 5 = 11), with Disadvantage (Poisoned).']);
+    // The toast is plain text: the dropped die in words, not strike-through marks.
+    expect(screen.getByText('arcana check: 11 (d20 (15 dropped, 6) + 5 = 11) — with Disadvantage (Poisoned)')).toBeInTheDocument();
+  });
+
+  it("Advantage and Disadvantage cancel out in words, and what the DM must judge reaches the DM alone (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: sampleCharacter({ conditions: [{ id: 'invisible' }, { id: 'poisoned' }] }) });
+    queueRolls(13, 2);
+    withToasts();
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: /^Roll Dagger attack, / }));
+    const [entry] = entries();
+    expect(entry).toMatchObject({ rollType: 'attack', roll: { natural: 13, total: 17, advantage: 'normal' } });
+    expect(entry.kind === 'roll' && entry.roll.dice).toHaveLength(1);
+    expect(notices()).toEqual([
+      'The player rolled Dagger attack on their own: 17 (d20 (13) + 4 = 17), Advantage (Invisible) and Disadvantage (Poisoned) cancel out. ' +
+        'Check: Invisible: no Advantage against a creature that can see the hero.',
+    ]);
+    expect(screen.getByText('Dagger attack: 17 (d20 (13) + 4 = 17) — Advantage (Invisible) and Disadvantage (Poisoned) cancel out')).toBeInTheDocument();
+  });
+
+  it("a Stunned hero's Dexterity save fails without a roll: nothing logged, the player told why, the DM told of the try (srd:condition:stunned)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: sampleCharacter({ conditions: [{ id: 'stunned' }] }) });
+    queueRolls(20);
+    withToasts();
+    await user.click(screen.getByRole('button', { name: 'Roll Dexterity saving throw' }));
+    const why = 'Stunned: automatically fails Strength and Dexterity saving throws.';
+    expect(useGame.getState().appendLog).not.toHaveBeenCalled();
+    expect(notices()).toEqual([`The player tried DEX save on their own: automatic failure, not rolled — ${why}`]);
+    expect(screen.getByText(`DEX save: automatic failure — ${why}`)).toBeInTheDocument();
+    // No d20 was rolled: the next roll gets the queued 20.
+    await user.click(screen.getByRole('button', { name: 'Roll Wisdom saving throw' }));
+    expect(entries()).toEqual([expect.objectContaining({ purpose: 'WIS save (unprompted)', rollType: 'save', roll: expect.objectContaining({ natural: 20 }) })]);
+  });
+
+  it('on physical dice too, an automatic failure opens no dialog and logs nothing (srd:condition:stunned)', async () => {
+    const user = userEvent.setup();
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: sampleCharacter({ conditions: [{ id: 'stunned' }] }) });
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Strength saving throw' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useGame.getState().appendLog).not.toHaveBeenCalled();
+    expect(notices()).toEqual(['The player tried STR save on their own: automatic failure, not rolled — Stunned: automatically fails Strength and Dexterity saving throws.']);
+  });
+
+  it("a Champion's natural 19 with a weapon is logged as an attack and a Critical Hit, on the app's dice or the player's (srd:rule:fighter-champion-improved-critical)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: champion() });
+    queueRolls(19);
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: /^Roll Dagger attack, / }));
+    expect(entries()).toEqual([
+      expect.objectContaining({ purpose: 'Dagger attack (unprompted)', rollType: 'attack', roll: expect.objectContaining({ natural: 19, total: 23, isCritical: true }) }),
+    ]);
+    expect(notices()).toEqual(['The player rolled Dagger attack on their own: 23 (d20 (19) + 4 = 23), a natural 19 is a Critical Hit (wider critical range).']);
+    cleanup();
+
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: champion() });
+    render(<Harness />);
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    await user.click(screen.getByRole('button', { name: /^Roll Dagger attack, / }));
+    await user.type(within(screen.getByRole('dialog')).getByLabelText('d20 result'), '19{Enter}');
+    expect(entries()).toEqual([expect.objectContaining({ manual: true, rollType: 'attack', roll: expect.objectContaining({ natural: 19, isCritical: true }) })]);
+    expect(notices()).toEqual([
+      'The player rolled Dagger attack on their own: 23 (d20 (19) + 4 = 23), on physical dice, a natural 19 is a Critical Hit (wider critical range).',
+    ]);
+  });
+
+  it("a Halfling's natural 1 is rolled again once, and the new roll stands, a second 1 included (srd:species:halfling)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: halfling() });
+    queueRolls(1, 14);
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    expect(entries()[0]).toMatchObject({ rollType: 'skill', roll: { natural: 14, total: 19 } });
+    expect(notices()).toEqual(['The player rolled arcana check on their own: 19 (d20 (~~1~~ → 14, Luck) + 5 = 19), Luck rerolled a natural 1.']);
+    queueRolls(1, 1);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    expect(entries()[1]).toMatchObject({ roll: { natural: 1, total: 6, isFumble: true } });
+    expect(notices()[1]).toBe('The player rolled arcana check on their own: 6 (d20 (~~1~~ → 1, Luck) + 5 = 6), Luck rerolled a natural 1.');
+  });
+
+  it("on physical dice, a Halfling's 1 asks for the d20 again in the same field, and Close at either step logs nothing (srd:species:halfling)", async () => {
+    const user = userEvent.setup();
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: halfling() });
+    render(<Harness />);
+    const arcana = screen.getByRole('button', { name: 'Roll Arcana check' });
+    await user.click(arcana);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleDescription('Roll a d20 and enter the number it shows. Modifier: +5.');
+    const field = within(dialog).getByLabelText('d20 result');
+    await user.type(field, '1');
+    await user.click(within(dialog).getByRole('button', { name: 'Log roll' }));
+    // Still open and asking again, read out as it changes: the field cleared, focus back in it, nothing logged yet.
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(dialog).toHaveAccessibleDescription('Luck: roll your d20 again and enter the new number. Modifier: +5.');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Luck: roll your d20 again and enter the new number.');
+    expect(field).toHaveValue(null);
+    expect(field).toHaveFocus();
+    expect(useGame.getState().appendLog).not.toHaveBeenCalled();
+    await user.type(field, '14{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(entries()).toEqual([expect.objectContaining({ manual: true, rollType: 'skill', roll: expect.objectContaining({ natural: 14, total: 19 }) })]);
+    expect(notices()).toEqual(['The player rolled arcana check on their own: 19 (d20 (~~1~~ → 14, Luck) + 5 = 19), on physical dice, Luck rerolled a natural 1.']);
+
+    // Closed at Luck's step: nothing logged, and the next roll starts at the first step.
+    await user.click(arcana);
+    await user.type(within(screen.getByRole('dialog')).getByLabelText('d20 result'), '1{Enter}');
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Luck: roll your d20 again and enter the new number. Modifier: +5.');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(arcana);
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Roll a d20 and enter the number it shows. Modifier: +5.');
+    expect(within(screen.getByRole('dialog')).getByRole('status')).toHaveTextContent('');
+    // Closed at the first step: nothing logged either.
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(useGame.getState().appendLog).toHaveBeenCalledTimes(1);
+    expect(notices()).toHaveLength(1);
+  });
+
+  it('physical dice with Disadvantage: roll two d20s and enter the lower, with the sheet saying why (srd:condition:poisoned)', async () => {
+    const user = userEvent.setup();
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: sampleCharacter({ conditions: [{ id: 'poisoned' }] }) });
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleDescription('Disadvantage: roll two d20s and enter the lower. With Disadvantage (Poisoned). Modifier: +5.');
+    await user.type(within(dialog).getByLabelText('d20 result'), '6{Enter}');
+    expect(entries()).toEqual([
+      expect.objectContaining({ manual: true, rollType: 'skill', roll: expect.objectContaining({ natural: 6, total: 11, advantage: 'disadvantage' }) }),
+    ]);
+    expect(notices()).toEqual(['The player rolled arcana check on their own: 11 (d20 (6) + 5 = 11), on physical dice, with Disadvantage (Poisoned).']);
+  });
+
+  it("Luck with Disadvantage on physical dice: the d20 that showed 1 rolled again, then the lower of the two (srd:rule:d20-tests-advantage-disadvantage-interactions-with-rerolls)", async () => {
+    const user = userEvent.setup();
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: halfling({ conditions: [{ id: 'poisoned' }] }) });
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText('d20 result'), '1{Enter}');
+    expect(dialog).toHaveAccessibleDescription(
+      'Luck: roll the d20 that showed 1 again, then enter the lower of your two d20s. With Disadvantage (Poisoned). Modifier: +5.',
+    );
+    await user.type(within(dialog).getByLabelText('d20 result'), '4{Enter}');
+    expect(entries()).toEqual([expect.objectContaining({ manual: true, roll: expect.objectContaining({ natural: 4, total: 9, advantage: 'disadvantage' }) })]);
+    expect(notices()).toEqual([
+      'The player rolled arcana check on their own: 9 (d20 (~~1~~ → 4, Luck) + 5 = 9), on physical dice, with Disadvantage (Poisoned); Luck rerolled a natural 1.',
+    ]);
+  });
+
+  it('a death save counts Exhaustion: −2 at level 1, in its total, its toast and its sheet change (srd:condition:exhaustion)', async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: sampleCharacter({ exhaustion: 1, hp: { max: 17, current: 0, temp: 0 } }) });
+    queueRolls(12);
+    withToasts();
+    await user.click(screen.getByRole('button', { name: 'Roll death save' }));
+    expect(entries()).toEqual([
+      expect.objectContaining({
+        purpose: 'Death saving throw (unprompted)',
+        rollType: 'death-save',
+        roll: expect.objectContaining({ natural: 12, modifier: -2, total: 10 }),
+      }),
+    ]);
+    expect(notices()).toEqual(['Player rolled a death saving throw: 10 — success (1 successes, 0 failures)']);
+    expect(screen.getByText('Death saving throw: 10 (d20 (12) − 2 = 10)')).toBeInTheDocument();
+  });
+
+  it("a Halfling's death save rolls a 1 again, and the new roll is the one the sheet records (srd:species:halfling)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: halfling({ hp: { max: 17, current: 0, temp: 0 } }) });
+    queueRolls(1, 15);
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll death save' }));
+    expect(entries()).toEqual([expect.objectContaining({ rollType: 'death-save', roll: expect.objectContaining({ natural: 15, total: 15 }) })]);
+    expect(useGame.getState().character?.deathSaves).toMatchObject({ successes: 1, failures: 0 });
+    expect(notices()).toEqual(['Player rolled a death saving throw: 15 — success (1 successes, 0 failures)']);
+  });
+});
+
 describe('CharacterSheet — names in the narrow rail (E1)', () => {
   // Invented names; the item is worn and attuned, so its row shows both badges and every control.
   const mantle: InventoryItem = { id: 'item-mantle', name: 'Mantle of the Starless Tide', quantity: 1, category: 'magic-item', magic: true, requiresAttunement: true, equipped: true, attuned: true };

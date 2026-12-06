@@ -1,19 +1,22 @@
 /**
  * Full or compact character sheet. With `editable`, every player edit goes through
  * useGame().updateCharacter and queues a DM notice describing the change; small roll buttons let the
- * player roll checks, saves and attacks unprompted (logged as "(unprompted)" and told to the DM).
+ * player roll checks, saves and attacks unprompted (logged as "(unprompted)" and told to the DM). A d20 test follows
+ * the sheet's rules as the DM's roll requests do (engine planUnpromptedRoll): Advantage and Disadvantage, an automatic
+ * failure, Halfling Luck and a wider critical range.
  *
  * Built with container queries so it works in a ~360 px rail and in a full-width mobile tab.
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Backpack, BookOpen, NotebookPen, Sparkles, Swords, UserRound } from 'lucide-react';
-import { rollsADie } from '@/engine';
+import { finishUnpromptedRoll, luckRerolls, planUnpromptedRoll, rollsADie, type UnpromptedRollPlan } from '@/engine';
 import { useGame } from '@/state/gameStore';
 import type { Character, D20TestResult } from '@/types';
 import { toast } from '@/ui/components/toast';
 import { cn } from '@/lib/cn';
 import { Button, Dialog, Input, Tabs } from '@/ui/components/ui';
+import { luckRerollInstructions, physicalInstructions } from '@/ui/play/dice/rollRequest';
 import { AbilitiesGrid, OverviewPanel } from './AbilitiesPanel';
 import { CombatPanel } from './CombatPanel';
 import { FeaturesPanel } from './FeaturesPanel';
@@ -25,7 +28,16 @@ import { hasSpellPicks, SpellPicksBadge, SpellPicksNote } from './SpellPicksCues
 import { SpellPicksDialog, type SpellPicksTarget } from './SpellPicksForm';
 import { SpellsPanel } from './SpellsPanel';
 import { deathSaveRollChange } from './sheetChanges';
-import { manualResult, rollNow, useLogRoll, useSheetEdit, type SheetChange, type SheetRoll } from './useSheetActions';
+import {
+  manualResult,
+  rollNow,
+  useAutoFail,
+  useLogRoll,
+  useSheetEdit,
+  type LogRollOptions,
+  type SheetChange,
+  type SheetRoll,
+} from './useSheetActions';
 import { VitalsPanel } from './VitalsPanel';
 
 export interface CharacterSheetProps {
@@ -37,20 +49,46 @@ export interface CharacterSheetProps {
 
 type SheetTab = 'overview' | 'combat' | 'spells' | 'inventory' | 'features' | 'notes';
 
-const DEATH_SAVE_LABEL = 'Death saving throw';
+/** A roll the player makes on physical dice. */
+interface ManualRoll {
+  roll: SheetRoll;
+  /** A d20 test's rules (engine planUnpromptedRoll). */
+  plan?: UnpromptedRollPlan;
+  /** The natural 1 Halfling Luck rerolls: the dialog asks for the d20 rolled again, and logs nothing until then. */
+  luck?: D20TestResult;
+}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * How to roll the d20 on physical dice, or roll it again for Luck: as the DM's roll dialog says it, with the Advantage
+ * state the sheet's rules give.
+ */
+function d20How({ plan, luck }: ManualRoll): string {
+  if (!plan) return 'Roll a d20 and enter the number on the die.';
+  const request = { ...plan.request, advantage: plan.advantage };
+  return luck ? luckRerollInstructions(request) : physicalInstructions(request, null);
+}
+
+/** A d20 on physical dice: how to roll it, the sheet's sources of Advantage and Disadvantage, then the modifier. */
+function d20Instructions(manual: ManualRoll): string {
+  const modifier = manual.roll.modifier ?? 0;
+  const sources = (manual.plan?.words ?? []).map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}.`);
+  return [d20How(manual), ...sources, `Modifier: ${modifier >= 0 ? '+' : '−'}${Math.abs(modifier)}.`].join(' ');
+}
+
 /** Physical-dice mode: the player types what they rolled. */
-function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null; onSubmit: (value: number) => string | null; onClose: () => void }) {
+function ManualRollDialog({ manual, onSubmit, onClose }: { manual: ManualRoll | null; onSubmit: (value: number) => string | null; onClose: () => void }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const roll = manual?.roll ?? null;
   const open = roll !== null;
   const d20 = roll?.kind === 'd20';
+  const luck = manual?.luck !== undefined;
   // Focus the field once the modal is showing. autoFocus can't: it runs while the shared Dialog is still closed (its
   // children mount before its showModal()), where focus() does nothing, and showModal() then focuses Close. This effect
   // runs after that, in the same task as the click or key press that opened it, so no frame shows Close focused. Keyed
@@ -58,6 +96,11 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
+  // Luck's second entry goes in the same field, which the first one's submit cleared: focus stays there, or goes back
+  // there from Log roll.
+  useEffect(() => {
+    if (luck) inputRef.current?.focus();
+  }, [luck]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const n = Number(value.trim());
@@ -79,8 +122,12 @@ function ManualRollDialog({ roll, onSubmit, onClose }: { roll: SheetRoll | null;
       onClose={close}
       size="sm"
       title={roll?.label ?? ''}
-      description={d20 ? `Roll a d20 and enter the number on the die. Modifier: ${(roll?.modifier ?? 0) >= 0 ? '+' : '−'}${Math.abs(roll?.modifier ?? 0)}.` : `Roll ${roll?.expression ?? ''} and enter the total.`}
+      description={manual && d20 ? d20Instructions(manual) : `Roll ${roll?.expression ?? ''} and enter the total.`}
     >
+      {/* Luck asks again in the same field, where focus stays: the new ask is read out, as the description isn't. */}
+      <p role="status" className="sr-only">
+        {manual && luck ? d20How(manual) : ''}
+      </p>
       <form onSubmit={submit} className="flex items-end gap-2">
         <div className="flex flex-1 flex-col gap-1">
           <label htmlFor={inputId} className="text-sm font-medium">
@@ -114,9 +161,10 @@ function focusSheet(sheet: HTMLElement | null): void {
 export function CharacterSheet({ character, variant = 'full', editable = false }: CharacterSheetProps) {
   const edit = useSheetEdit();
   const logRoll = useLogRoll();
+  const autoFail = useAutoFail();
   const rollMode = useGame((s) => s.campaign?.settings.playerRollMode ?? 'prompt');
   const [tab, setTab] = useState<SheetTab>('overview');
-  const [manualRoll, setManualRoll] = useState<SheetRoll | null>(null);
+  const [manualRoll, setManualRoll] = useState<ManualRoll | null>(null);
   const [levelingUp, setLevelingUp] = useState(false);
   const [choosing, setChoosing] = useState<SpellPicksTarget | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -140,23 +188,36 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
     if (editable) void edit(change);
   };
 
-  const finishRoll = (roll: SheetRoll, result: D20TestResult, manual: boolean) => {
-    const deathSave = roll.label === DEATH_SAVE_LABEL ? result.natural : undefined;
+  const finishRoll = (roll: SheetRoll, result: D20TestResult, manual: boolean, opts: LogRollOptions = {}) => {
+    // The natural after Luck's reroll: the d20 that counts.
+    const deathSave = roll.request?.rollType === 'death-save' ? result.natural : undefined;
     // A death save already tells the DM through its sheet change; every other roll queues its own notice.
-    void logRoll(roll, result, manual, { tellDm: deathSave === undefined });
+    void logRoll(roll, result, manual, { ...opts, tellDm: deathSave === undefined });
     if (deathSave !== undefined) void edit((c) => deathSaveRollChange(c, deathSave, result.total));
   };
 
   const onRoll = editable
     ? (roll: SheetRoll) => {
+        // A d20 test follows the sheet's rules (engine planUnpromptedRoll); one they fail automatically isn't rolled.
+        const plan = roll.kind === 'd20' && roll.request ? planUnpromptedRoll(character, roll.request) : undefined;
+        if (plan?.situation.autoFail) {
+          autoFail(roll, plan.situation.autoFail);
+          return;
+        }
         // Physical dice only for a roll with dice: a fixed amount (a Blowgun's 1) has nothing to roll, so the app gives
         // it, logged as not rolled on physical dice.
         if (rollMode === 'physical' && (roll.kind === 'd20' || rollsADie(roll.expression ?? '1d20'))) {
-          setManualRoll(roll);
+          setManualRoll({ roll, ...(plan ? { plan } : {}) });
           return;
         }
         try {
-          finishRoll(roll, rollNow(roll), false);
+          const rolled = rollNow(roll, plan?.advantage);
+          if (plan) {
+            const { result, words, notes } = finishUnpromptedRoll(plan, rolled);
+            finishRoll(roll, result, false, { words, notes });
+          } else {
+            finishRoll(roll, rolled, false);
+          }
         } catch (err) {
           toast.error(`Couldn't roll: ${errorText(err)}`);
         }
@@ -165,8 +226,21 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
 
   const submitManual = (value: number): string | null => {
     if (!manualRoll) return null;
+    const { roll, plan, luck } = manualRoll;
     try {
-      finishRoll(manualRoll, manualResult(manualRoll, value), true);
+      if (!plan) {
+        finishRoll(roll, manualResult(roll, value), true);
+      } else {
+        // Luck's second entry is the d20 rolled again (with Disadvantage, the lower of the player's two d20s).
+        const rolled = luck ?? manualResult(roll, value, plan.advantage);
+        if (!luck && luckRerolls(plan.situation, rolled)) {
+          // Nothing is logged until the d20 is rolled again: the dialog asks for it in the same field.
+          setManualRoll({ ...manualRoll, luck: rolled });
+          return null;
+        }
+        const { result, words, notes } = finishUnpromptedRoll(plan, rolled, luck ? { value } : {});
+        finishRoll(roll, result, true, { words, notes });
+      }
       setManualRoll(null);
       return null;
     } catch (err) {
@@ -186,7 +260,7 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
   const vitals = <VitalsPanel character={character} editable={editable} onEdit={onEdit} onRoll={onRoll ?? (() => undefined)} />;
   const dialogs = editable && (
     <>
-      <ManualRollDialog roll={manualRoll} onSubmit={submitManual} onClose={() => setManualRoll(null)} />
+      <ManualRollDialog manual={manualRoll} onSubmit={submitManual} onClose={() => setManualRoll(null)} />
       <LevelUpDialog open={levelingUp} onClose={() => setLevelingUp(false)} />
       {picksOpen && <SpellPicksDialog target={choosing} onClose={closeChoices} />}
     </>

@@ -152,9 +152,11 @@ base item as the SRD writes it ("Scale Mail", "Chain Mail or Chain Shirt", "Any 
 and its own AC bonus. An item is read by its `compendiumId` alone, never by its name, and only when it has no armor
 numbers of its own (an item's own `armor` wins, and its own `bonuses` stand in for the table's bonus) and a category
 that may be armor (none, armor, shield, magic item or other); past that, the table says armor or Shield, whatever the
-category, and the sheet's Equip puts away the other suit or Shield by it. An entry with one base is that armor; with
-several, a note naming one picks it, as the SRD writes armor in a note (SRD 5.2.1 Magic Item Rarity: "+1 Armor (Plate
-Armor)"): "Elven Chain (Chain Shirt)". A name so written links to the entry of the name before the note
+category, and the sheet's Equip puts away the other suit or Shield by it. The DM's `inventory_update` equip
+(`updateItem`) does the same by the same rule (`armorSlot`; srd:rule:armor-one-at-a-time), and its result names each
+item put away ("Unequipped Chain Mail: only one suit of armor can be worn at a time."). An entry with one base is that
+armor; with several, a note naming one picks it, as the SRD writes armor in a note (SRD 5.2.1 Magic Item Rarity: "+1
+Armor (Plate Armor)"): "Elven Chain (Chain Shirt)". A name so written links to the entry of the name before the note
 (`srdArmorWithNote`, in the sheet's Add item and `inventory_add`, after the exact links); "+1 Armor (Plate Armor)"
 itself names no entry: it links to nothing and counts its +1 by name. Otherwise it is armor of unknown type, worn armor
 like any armor the app can't identify (but with no Stealth or untrained Disadvantage): the AC is kept, and the warning
@@ -352,7 +354,12 @@ effect so named, such as "Stable Footing", and the DM is told it marks no stabil
 nothing and says why (an older save's homebrew "Stable" is still removed). Damage at 0 HP starts a Stable hero's
 tallies from zero however Stable was marked (the sheet's pips keep theirs). A Halfling's natural 1 on physical dice
 is rerolled in the same `request_player_roll` call (the dialog asks for the d20 that showed 1), so a death save
-records only the new roll; and every d20 result names Exhaustion when it is in the total.
+records only the new roll; and every d20 result names Exhaustion when it is in the total. A D20 Test the player rolls
+from the sheet unasked (a save, a check, an attack, a death save) follows the same rules (`planUnpromptedRoll` and
+`finishUnpromptedRoll`, src/engine/situation.ts): the hero's conditions, armor and traits give Advantage or
+Disadvantage, a Strength or Dexterity save a condition fails is not rolled, Luck rerolls a natural 1 (on physical dice
+the dialog asks again) and a Champion's 19 is a Critical Hit; the toast and the DM's notice say what applied, and only
+the DM's notice carries the notes the DM must judge ("Check: …"). A roll nothing changes reads as before.
 
 **Hit Point maximum adjustments.** `hp.max` stays the maximum in force, so every reader (healing's cap, Hit Point
 Dice, the Long Rest refill, massive damage, the dying rules, Bloodied, the map and tracker, older devices through sync)

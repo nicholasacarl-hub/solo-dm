@@ -36,7 +36,7 @@ import {
   type ConditionNaming,
   type HpMaxChange,
 } from '@/engine';
-import { srdMagicArmor } from '@/engine/armorData';
+import { armorSlot } from '@/engine/armorData';
 import { namesSpell, withoutNote } from '@/engine/util';
 import {
   bookSpellsOf,
@@ -617,12 +617,12 @@ function withAc(
 /**
  * Armor put on while Mage Armor is recorded (srd:spell:mage-armor: "The spell ends early if the target dons armor"):
  * the sheet's toggle is bookkeeping, not donning (srd:rule:armor: even Light Armor takes a minute to don), so the spell
- * isn't ended; it just isn't counted while armor is worn, and the DM, who knows, can end it. Armor is the item's
- * numbers or slot (armorSlot), or Mage Armor no longer counted (armor known only by its name).
+ * isn't ended; it just isn't counted while armor is worn, and the DM, who knows, can end it. Armor is the item's slot
+ * (the engine's armorSlot, with the catalog), or Mage Armor no longer counted.
  */
-function mageArmorWhileArmored(before: Character, after: Character, item: InventoryItem): string | null {
+function mageArmorWhileArmored(before: Character, after: Character, item: InventoryItem, catalog: readonly EquipmentOption[]): string | null {
   if (!acSpells(after).includes('Mage Armor')) return null;
-  const armor = item.armor ? item.armor.kind === 'armor' : armorSlot(item) === 'armor';
+  const armor = armorSlot(item, catalog) === 'armor';
   const displaced = countedAcSpells(before).includes('Mage Armor') && !countedAcSpells(after).includes('Mage Armor');
   if (!armor && !displaced) return null;
   const who = after.name.trim() || 'the hero';
@@ -646,25 +646,20 @@ export function itemQuantityChange(c: Character, itemId: string, quantity: numbe
   return { character: mapItem(c, itemId, { quantity: qty }), notice: `Player changed ${item.name} quantity ${item.quantity} → ${qty}` };
 }
 
-/**
- * The armor slot an item takes (srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and
- * wield only one Shield at a time"): an SRD magic armor's by its table (srdMagicArmor), else its category's.
- */
-function armorSlot(item: InventoryItem): 'armor' | 'shield' | undefined {
-  return srdMagicArmor(item)?.kind ?? (item.category === 'armor' || item.category === 'shield' ? item.category : undefined);
-}
-
 export function itemEquipChange(c: Character, itemId: string, equipped: boolean, catalog: EquipmentOption[] | null): SheetChange {
   const item = c.inventory.find((i) => i.id === itemId);
   if (!item || Boolean(item.equipped) === equipped) return unchanged(c);
   let next = mapItem(c, itemId, { equipped });
-  // Only one suit of armor and one shield at a time.
-  const slot = armorSlot(item);
+  // srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
+  // time". The slot is the engine's (armorSlot), as for the DM's equip (updateItem), which reads it without the
+  // catalog: armor that only the catalog names takes a slot here alone.
+  const options = catalog ?? [];
+  const slot = armorSlot(item, options);
   if (equipped && slot) {
-    const off = (i: InventoryItem) => i.id !== itemId && i.equipped && armorSlot(i) === slot;
+    const off = (i: InventoryItem) => i.id !== itemId && i.equipped && armorSlot(i, options) === slot;
     next = { ...next, inventory: next.inventory.map((i) => (off(i) ? { ...i, equipped: false } : i)) };
   }
-  const { character, acNote, warning } = withAc(c, next, catalog, (synced) => (equipped ? mageArmorWhileArmored(c, synced, item) : null));
+  const { character, acNote, warning } = withAc(c, next, catalog, (synced) => (equipped ? mageArmorWhileArmored(c, synced, item, options) : null));
   return { character, notice: `Player ${equipped ? 'equipped' : 'unequipped'} ${item.name}${acNote}`, warning };
 }
 

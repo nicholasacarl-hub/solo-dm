@@ -15,12 +15,16 @@
  *
  * combineAdvantage doesn't stack sources, and Advantage plus Disadvantage cancel out, so a DM who already
  * asked for Disadvantage because of Poisoned isn't double-counted.
+ *
+ * A d20 test the DM didn't ask for (the sheet's own roll buttons) follows the same rules through planUnpromptedRoll
+ * (before the dice) and finishUnpromptedRoll (after them), which also put what the rules did into words.
  */
-import type { AdvantageState, Character, PlayerRollRequest } from '@/types';
+import type { AdvantageState, Character, D20TestResult, PlayerRollRequest } from '@/types';
 import { SKILL_ABILITY } from '@/types';
 import { nameKey } from '@/lib/id';
 import { wornArmor } from './armorData';
 import { AUTO_FAIL_STR_DEX_SAVES, conditionKey, conditionName } from './conditions';
+import { applyAttackRollRules, rerollNaturalOne, type Rng } from './dice';
 import { attackCritRange, findAttack, hasArmorTraining, isIncapacitated } from './rules';
 
 export interface RollSituation {
@@ -121,7 +125,7 @@ export function rollSituation(c: Character, req: PlayerRollRequest): RollSituati
     if (has.has('invisible')) situation.advantage.push(name('invisible'));
     if (has.has('frightened')) situation.notes.push('Frightened: Disadvantage while the source of fear is in sight.');
     if (has.has('grappled')) situation.notes.push('Grappled: Disadvantage against targets other than the grappler.');
-    if (has.has('invisible')) situation.notes.push("Invisible: no Advantage against a creature that can see you.");
+    if (has.has('invisible')) situation.notes.push('Invisible: no Advantage against a creature that can see the hero.');
   }
   if (kind === 'check' || kind === 'initiative') {
     if (has.has('poisoned')) situation.disadvantage.push(name('poisoned'));
@@ -148,4 +152,69 @@ export function rollSituation(c: Character, req: PlayerRollRequest): RollSituati
     }
   }
   return situation;
+}
+
+// ---------------------------------------------------------------------------
+// A d20 test the DM didn't ask for: the sheet's own roll buttons
+// ---------------------------------------------------------------------------
+
+/** How a d20 test the player makes on their own is rolled: the sheet's rules, before the dice. */
+export interface UnpromptedRollPlan {
+  request: PlayerRollRequest;
+  /** What the sheet does to the roll. An automatic failure (`situation.autoFail`) is not rolled at all. */
+  situation: RollSituation;
+  /** The Advantage state to roll with: the request's (a roll nobody asked for asks for none) and the sheet's. */
+  advantage: AdvantageState;
+  /** The sheet's Advantage and Disadvantage in words: "with Disadvantage (Poisoned)", or both "cancel out". */
+  words: string[];
+}
+
+/** A finished roll: its result, what the sheet's rules did in words, and what the DM must judge. */
+export interface UnpromptedRollOutcome {
+  result: D20TestResult;
+  /** For the player and the DM: the plan's words, then "Luck rerolled a natural 1" and a wider range's Critical Hit. */
+  words: string[];
+  /** For the DM alone: each effect it must judge, as "Check: <note>". */
+  notes: string[];
+}
+
+/** The sources rollSituation names, joined: Advantage and Disadvantage on one roll cancel out (SRD 5.2.1 Advantage). */
+function advantageWords(situation: RollSituation): string[] {
+  const advantage = situation.advantage.length ? `Advantage (${situation.advantage.join(', ')})` : '';
+  const disadvantage = situation.disadvantage.length ? `Disadvantage (${situation.disadvantage.join(', ')})` : '';
+  if (advantage && disadvantage) return [`${advantage} and ${disadvantage} cancel out`];
+  return advantage || disadvantage ? [`with ${advantage || disadvantage}`] : [];
+}
+
+/** Before the dice: rollSituation, and the Advantage state to roll with (combineAdvantage). */
+export function planUnpromptedRoll(c: Character, request: PlayerRollRequest): UnpromptedRollPlan {
+  const situation = rollSituation(c, request);
+  return { request, situation, advantage: combineAdvantage(request.advantage, situation), words: advantageWords(situation) };
+}
+
+/** Halfling Luck rerolls this d20: a natural 1 on a D20 Test of a hero with Luck. */
+export function luckRerolls(situation: RollSituation, result: D20TestResult): boolean {
+  return situation.luck !== undefined && result.natural === 1;
+}
+
+/**
+ * After the dice: Luck rerolls a natural 1 once and the new roll stands, a second 1 included (SRD 5.2.1 Halfling);
+ * then an attack roll's critical range (Champion's Improved Critical). `rng` rolls the new d20 with the app's dice;
+ * `value` is the d20 the player kept after rolling it again on physical dice.
+ */
+export function finishUnpromptedRoll(
+  plan: UnpromptedRollPlan,
+  rolled: D20TestResult,
+  opts: { rng?: Rng; value?: number } = {},
+): UnpromptedRollOutcome {
+  const { request, situation } = plan;
+  const rerolled = luckRerolls(situation, rolled) ? rerollNaturalOne(rolled, opts) : rolled;
+  const attack = request.rollType === 'attack';
+  const result = attack ? applyAttackRollRules(rerolled, { critRange: situation.critRange }) : rerolled;
+  const words = [...plan.words];
+  if (rerolled !== rolled) words.push('Luck rerolled a natural 1');
+  if (attack && result.isCritical && result.natural !== undefined && result.natural < 20) {
+    words.push(`a natural ${result.natural} is a Critical Hit (wider critical range)`);
+  }
+  return { result, words, notes: situation.notes.map((note) => `Check: ${note}`) };
 }

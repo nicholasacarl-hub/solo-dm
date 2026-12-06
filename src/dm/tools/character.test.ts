@@ -1358,6 +1358,40 @@ describe('SRD magic armor the DM adds counts as the armor it is made of (srd:rul
   });
 });
 
+// srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
+// time." inventory_update's equip puts away the other suit or Shield, as the sheet's Equip does.
+describe('the DM equips a second suit of armor or Shield: the first is put away (srd:rule:armor-one-at-a-time)', () => {
+  const fighter4 = (extra: Partial<Character> = {}) => hero({ classId: FIGHTER.id, name: 'Fighter', level: 4, hitDie: 10 }, extra);
+  const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const };
+  const plate = { id: 'pa', name: 'Plate Armor', quantity: 1, equipped: false, category: 'armor' as const };
+  const shield = { id: 'sh', name: 'Shield', quantity: 1, equipped: true, category: 'shield' as const };
+  const spiked = { id: 'ss', name: 'Spiked Shield', quantity: 1, equipped: false, category: 'shield' as const };
+  const worn = (c: Character) => c.inventory.filter((i) => i.equipped).map((i) => i.name);
+
+  it('reports the suit put away and the AC change, and the sheet wears one suit', async () => {
+    const h = setup({ character: fighter4({ inventory: [mail, plate], armorClass: 16, acFormula: 'Chain Mail 16' }) });
+    const out = await h.run('update_character', { inventory_update: [{ name: 'Plate Armor', equipped: true }] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain(
+      'Updated Plate Armor: equipped\nUnequipped Chain Mail: only one suit of armor can be worn at a time.\nAC 16 → 18 (Plate Armor 18)',
+    );
+    expect(out.content).not.toContain('Warning');
+    expect(worn(h.sheet())).toEqual(['Plate Armor']);
+    expect(h.sheet()).toMatchObject({ armorClass: 18, acFormula: 'Plate Armor 18' });
+  });
+
+  it('puts away the Shield for another, and leaves the suit worn', async () => {
+    const h = setup({ character: fighter4({ inventory: [mail, shield, spiked], armorClass: 18, acFormula: 'Chain Mail 16 + Shield 2' }) });
+    const out = await h.run('update_character', { inventory_update: [{ name: 'Spiked Shield', equipped: true }] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain('Updated Spiked Shield: equipped\nUnequipped Shield: only one Shield can be wielded at a time.');
+    // One Shield's +2 for another's: the AC doesn't move, so nothing more is said.
+    expect(out.content).not.toMatch(/AC 18 →|Warning/);
+    expect(worn(h.sheet())).toEqual(['Chain Mail', 'Spiked Shield']);
+    expect(h.sheet()).toMatchObject({ armorClass: 18, acFormula: 'Chain Mail 16 + Shield 2' });
+  });
+});
+
 describe('a hand-set AC the new gear only matches: what it may have counted (H1/P1)', () => {
   const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const, armor: { kind: 'armor' as const, armorType: 'heavy' as const, baseAc: 16, dexCap: 0 } };
   const shield = { id: 'sh', name: 'Shield', quantity: 1, equipped: false, category: 'shield' as const, armor: { kind: 'shield' as const, baseAc: 2, dexCap: 0 } };

@@ -8,6 +8,7 @@ import compendiumRaw from '../../public/srd/compendium.json?raw';
 import { slugify } from '@/lib/id';
 import type { CompendiumEntry, EquipmentOption, InventoryItem } from '@/types';
 import {
+  armorSlot,
   armorStatsOf,
   isSrdMagicArmorId,
   magicBonus,
@@ -237,5 +238,48 @@ describe('SRD magic armor and shields, by compendium id (srd:rule:magic-item-cat
     expect(warning(item({ name: 'Dragonhide Coat', category: 'armor', equipped: true }))).toBe(
       "AC kept at 12: Dragonhide Coat's armor stats are unknown, so set the AC by hand.",
     );
+  });
+});
+
+// srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
+// time." armorSlot is the slot the sheet's Equip and the DM's equip (updateItem) both put away by.
+describe('armorSlot: the slot an item takes when worn (srd:rule:armor-one-at-a-time)', () => {
+  const linked = (slug: string, patch: Partial<InventoryItem> = {}): InventoryItem =>
+    item({ name: slug, compendiumId: `srd:magic-item:${slug}`, category: 'magic-item', magic: true, ...patch });
+
+  it('is the kind wornArmor counts the item as once equipped, worn now or not', () => {
+    // Own armor numbers, whatever the category.
+    expect(armorSlot(item({ name: "Warden's Mail", category: 'magic-item', armor: armorStatsOf(chainMail)! }))).toBe('armor');
+    expect(armorSlot(item({ name: 'Bulwark', category: 'other', armor: { kind: 'shield', baseAc: 2, dexCap: 0 }, equipped: true }))).toBe('shield');
+    // Named in the SRD tables (no category needed), and a Shield by its name even when tagged armor.
+    expect(armorSlot(item({ name: 'Chain Mail' }))).toBe('armor');
+    expect(armorSlot(item({ name: 'Plate', category: 'armor' }))).toBe('armor');
+    expect(armorSlot(item({ name: 'Shield', category: 'armor' }))).toBe('shield');
+    // Any item of category shield, though the tables don't name it.
+    expect(armorSlot(item({ name: 'Spiked Shield', category: 'shield' }))).toBe('shield');
+  });
+
+  it('reads armor the catalog names, and armor of unknown stats as a suit of armor', () => {
+    const coat: EquipmentOption = { id: 'lib:x:item:wyrmhide', name: 'Wyrmhide Coat', category: 'armor', armorClass: 13, armorType: 'medium' };
+    expect(armorSlot(item({ name: 'Wyrmhide Coat', category: 'other' }), [coat])).toBe('armor');
+    expect(armorSlot(item({ name: 'Wyrmhide Coat', category: 'other' }))).toBeUndefined();
+    // Category armor without stats is armor the app can't identify: still a suit.
+    expect(armorSlot(item({ name: 'Dragonhide Coat', category: 'armor' }))).toBe('armor');
+  });
+
+  it('takes an SRD magic armor by its table: a Shield entry is a Shield whatever its category (srd:rule:magic-item-categories-armor)', () => {
+    expect(armorSlot(linked('dragon-scale-mail'))).toBe('armor');
+    expect(armorSlot(linked('sentinel-shield', { category: 'armor' }))).toBe('shield');
+    // A bare Elven Chain doesn't say which armor it is (srd:magic-item:elven-chain), but it is a suit all the same.
+    expect(armorSlot(linked('elven-chain'))).toBe('armor');
+    expect(armorSlot(linked('elven-chain', { category: 'shield' }))).toBe('armor');
+  });
+
+  it('gives no slot to weapons, gear and magic items the tables and the catalog leave out', () => {
+    expect(armorSlot(item({ name: 'Dagger', category: 'weapon', equipped: true }))).toBeUndefined();
+    expect(armorSlot(item({ name: 'Chain Mail', category: 'gear' }))).toBeUndefined();
+    expect(armorSlot(item({ name: 'Ring of Protection', category: 'magic-item', magic: true }))).toBeUndefined();
+    expect(armorSlot(linked('sentinel-shield', { category: 'gear' }))).toBeUndefined();
+    expect(armorSlot(item({ name: 'Robe' }))).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Character, Feature, ImportedRef, InventoryItem } from '@/types';
+import type { Character, EquipmentOption, Feature, ImportedRef, InventoryItem } from '@/types';
 import { sampleCharacter } from '@/test/fixtures';
 import {
   addAcSpell,
@@ -49,7 +49,8 @@ import {
   useFeature,
 } from './character';
 import { applyLongRest, levelUp } from './progression';
-import { countedAcSpells } from './rules';
+import { countedAcSpells, speedDetails } from './rules';
+import { rollSituation } from './situation';
 import { characterStatusLine } from './summary';
 
 const mira = (overrides: Partial<Character> = {}) => sampleCharacter(overrides);
@@ -1442,6 +1443,117 @@ describe('inventory changes keep the AC in step (SRD 5.2.1 Armor; Ring of Protec
   });
 });
 
+// srd:rule:armor-one-at-a-time: "A creature can wear only one suit of armor at a time and wield only one Shield at a
+// time." The DM's equip (updateItem) puts away the other suit or Shield, as the sheet's Equip does (armorSlot).
+describe('equipping a suit of armor or a Shield puts away the other of its slot (srd:rule:armor-one-at-a-time)', () => {
+  const fighter = mira({
+    armorTraining: ['Light armor', 'Medium armor', 'Heavy armor', 'Shields'],
+    inventory: [
+      ...mira().inventory,
+      { id: 'cm', name: 'Chain Mail', quantity: 1, weight: 55, category: 'armor' },
+      { id: 'pa', name: 'Plate Armor', quantity: 1, weight: 65, category: 'armor' },
+      { id: 'sh', name: 'Shield', quantity: 1, weight: 6, category: 'shield' },
+      { id: 'sh1', name: '+1 Shield', quantity: 1, weight: 6, category: 'shield', magic: true },
+    ],
+  });
+  const armored = updateItem(fighter, 'Chain Mail', { equipped: true }).character;
+  const messages = (r: { events: { message: string }[] }) => r.events.map((e) => e.message);
+  const worn = (c: Character) => c.inventory.filter((i) => i.equipped).map((i) => i.name);
+  const stealth = (c: Character) =>
+    rollSituation(c, { rollType: 'skill', skill: 'stealth', revealDc: false, advantage: 'normal', reason: 'test' }).disadvantage;
+
+  it('Plate Armor over Chain Mail: the Chain Mail goes away in the same change, and the AC follows the Plate', () => {
+    expect(armored).toMatchObject({ armorClass: 16, acFormula: 'Chain Mail 16' });
+    const r = updateItem(armored, 'Plate Armor', { equipped: true });
+    expect(messages(r)).toEqual([
+      'Updated Plate Armor: equipped',
+      'Unequipped Chain Mail: only one suit of armor can be worn at a time.',
+      'AC 16 → 18 (Plate Armor 18)',
+    ]);
+    expect(r.events[1].type).toBe('item-updated');
+    expect(worn(r.character)).toEqual(['Dagger', 'Plate Armor']);
+    expect(r.character).toMatchObject({ armorClass: 18, acFormula: 'Plate Armor 18' });
+  });
+
+  it('a second Shield puts the first away; a Shield leaves the armor on', () => {
+    const shielded = updateItem(armored, 'Shield', { equipped: true });
+    expect(messages(shielded)).toEqual(['Updated Shield: equipped', 'AC 16 → 18 (Chain Mail 16 + Shield 2)']);
+    const swapped = updateItem(shielded.character, '+1 Shield', { equipped: true });
+    expect(messages(swapped)).toEqual([
+      'Updated +1 Shield: equipped',
+      'Unequipped Shield: only one Shield can be wielded at a time.',
+      'AC 18 → 19 (Chain Mail 16 + Shield 3 (+1 magic))',
+    ]);
+    expect(worn(swapped.character)).toEqual(['Dagger', 'Chain Mail', '+1 Shield']);
+  });
+
+  it("an item that isn't armor or a Shield puts nothing away, and neither does putting a suit away", () => {
+    const geared = updateItem(armored, 'Shield', { equipped: true }).character;
+    const robe = updateItem(geared, 'Robe', { equipped: true });
+    expect(messages(robe)).toEqual(['Updated Robe: equipped']);
+    expect(worn(robe.character)).toEqual(['Dagger', 'Robe', 'Chain Mail', 'Shield']);
+    const staff = updateItem(geared, 'Quarterstaff (arcane focus)', { equipped: true });
+    expect(worn(staff.character)).toEqual(['Dagger', 'Quarterstaff (arcane focus)', 'Chain Mail', 'Shield']);
+    // Only equipping puts away: a patch that leaves `equipped` out, or sets it false, moves nothing else.
+    expect(worn(updateItem(geared, 'Plate Armor', { equipped: false }).character)).toEqual(['Dagger', 'Chain Mail', 'Shield']);
+    expect(worn(updateItem(geared, 'Plate Armor', { weight: 60 }).character)).toEqual(['Dagger', 'Chain Mail', 'Shield']);
+  });
+
+  it('restating an equipped suit settles two worn at once: the suit restated stays on', () => {
+    // Two suits worn at once, as an older save can hold: the AC reads the better one.
+    const both = mira({
+      ...fighter,
+      inventory: fighter.inventory.map((i) => (i.id === 'cm' || i.id === 'pa' ? { ...i, equipped: true } : i)),
+      armorClass: 18,
+      acFormula: 'Plate Armor 18 (only one suit of armor counts)',
+    });
+    const r = updateItem(both, 'Chain Mail', { equipped: true });
+    expect(messages(r)).toEqual([
+      'Updated Chain Mail: equipped',
+      'Unequipped Plate Armor: only one suit of armor can be worn at a time.',
+      'AC 18 → 16 (Chain Mail 16)',
+    ]);
+    expect(worn(r.character)).toEqual(['Dagger', 'Chain Mail']);
+  });
+
+  it('an SRD magic armor, by its compendium id, puts the Chain Mail away: Stealth and Speed follow the suit worn', () => {
+    // srd:magic-item:dragon-scale-mail is Scale Mail with a +1 bonus: Stealth Disadvantage, but no Strength to meet.
+    const dragon: InventoryItem = {
+      id: 'dsm',
+      name: 'Dragon Scale Mail',
+      quantity: 1,
+      weight: 45,
+      category: 'magic-item',
+      magic: true,
+      requiresAttunement: true,
+      attuned: true,
+      compendiumId: 'srd:magic-item:dragon-scale-mail',
+    };
+    const start = { ...armored, inventory: [...armored.inventory, dragon] };
+    expect(stealth(start)).toEqual(['Chain Mail (Stealth)']);
+    expect(speedDetails(start)).toMatchObject({ speed: 20, notes: ['Chain Mail needs Strength 13: −10 ft'] });
+    const r = updateItem(start, 'Dragon Scale Mail', { equipped: true });
+    expect(messages(r)).toEqual([
+      'Updated Dragon Scale Mail: equipped',
+      'Unequipped Chain Mail: only one suit of armor can be worn at a time.',
+      'AC 16 → 17 (Dragon Scale Mail 14 + DEX 2 + 1 (magic))',
+    ]);
+    expect(worn(r.character)).toEqual(['Dagger', 'Dragon Scale Mail']);
+    expect(stealth(r.character)).toEqual(['Dragon Scale Mail (Stealth)']);
+    expect(speedDetails(r.character)).toMatchObject({ speed: 30, notes: [] });
+  });
+
+  it('a suit only the catalog names is put on as a suit too, given the catalog', () => {
+    const coat: EquipmentOption = { id: 'lib:x:item:wyrmhide', name: 'Wyrmhide Coat', category: 'armor', armorClass: 13, armorType: 'medium' };
+    const start = { ...armored, inventory: [...armored.inventory, { id: 'wc', name: 'Wyrmhide Coat', quantity: 1, category: 'other' as const }] };
+    const r = updateItem(start, 'Wyrmhide Coat', { equipped: true }, { catalog: [coat] });
+    expect(messages(r)).toContain('Unequipped Chain Mail: only one suit of armor can be worn at a time.');
+    expect(worn(r.character)).toEqual(['Dagger', 'Wyrmhide Coat']);
+    // Without the catalog the coat isn't known as armor, so nothing is put away.
+    expect(worn(updateItem(start, 'Wyrmhide Coat', { equipped: true }).character)).toEqual(['Dagger', 'Chain Mail', 'Wyrmhide Coat']);
+  });
+});
+
 describe('currency', () => {
   it('totals wealth in gp', () => {
     expect(totalGp(mira().currency)).toBe(26.14);
@@ -2379,8 +2491,9 @@ describe('the AC rule under an AC set by hand, and what ends with the hero\'s Co
     const elven: InventoryItem = { id: 'ec', name: 'Elven Chain', quantity: 1, category: 'armor', magic: true, equipped: false };
     const start = addAcSpell(armored({ inventory: [...mira().inventory, mail, elven] }), 'Shield of Faith').character;
     expect(start).toMatchObject({ armorClass: 18, acFormula: 'Chain Mail 16 + Shield of Faith 2' });
-    const on = updateItem(start, 'Elven Chain', { equipped: true }).character;
-    const swapped = updateItem(on, 'Chain Mail', { equipped: false });
+    // Donning it puts the Chain Mail away in the same change (srd:rule:armor-one-at-a-time).
+    const swapped = updateItem(start, 'Elven Chain', { equipped: true });
+    expect(swapped.character.inventory.filter((i) => i.equipped && i.category === 'armor').map((i) => i.name)).toEqual(['Elven Chain']);
     // The armor's part keeps the AC less the counted +2 (E3): 16 + 2 reads as the 18 stored.
     expect(swapped.character).toMatchObject({ armorClass: 18, acFormula: 'Elven Chain (stats unknown — AC kept at 16) + Shield of Faith 2' });
     expect(countedAcSpells(swapped.character)).toEqual(['Shield of Faith']);

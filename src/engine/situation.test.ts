@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Character, PlayerRollRequest } from '@/types';
 import { sampleCharacter } from '@/test/fixtures';
-import { combineAdvantage, hasLuckTrait, rollSituation } from './situation';
+import { rollD20Test, type Rng } from './dice';
+import { combineAdvantage, finishUnpromptedRoll, hasLuckTrait, luckRerolls, planUnpromptedRoll, rollSituation } from './situation';
 
 const mira = (overrides: Partial<Character> = {}) => sampleCharacter(overrides);
 const req = (patch: Partial<PlayerRollRequest>): PlayerRollRequest => ({ rollType: 'skill', revealDc: false, advantage: 'normal', reason: 'test', ...patch });
@@ -94,5 +95,146 @@ describe('rollSituation', () => {
       autoFail: null,
       notes: [],
     });
+  });
+});
+
+describe('planUnpromptedRoll and finishUnpromptedRoll: a d20 test the player makes on their own', () => {
+  /** The app's dice, face by face (randomInt reads ⌊next × 20⌋); a 10 once the faces run out. */
+  const d20s = (...faces: number[]): Rng => ({ next: () => ((faces.shift() ?? 10) - 0.5) / 20 });
+  const unprompted = (patch: Partial<PlayerRollRequest>) => req({ reason: 'Unprompted roll', ...patch });
+  const halfling = (overrides: Partial<Character> = {}) =>
+    mira({ species: 'Halfling', features: [{ id: 'luck', name: 'Luck', source: 'species', sourceName: 'Halfling', description: '' }], ...overrides });
+  const champion = mira({ classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10, casterType: 'none', subclass: 'Champion' }] });
+
+  it('a roll with nothing to say: rolled as asked, no words and no notes', () => {
+    const plan = planUnpromptedRoll(mira(), unprompted({ skill: 'arcana' }));
+    expect(plan).toMatchObject({ advantage: 'normal', words: [] });
+    expect(plan.situation.autoFail).toBeNull();
+    const rolled = rollD20Test(5, { rng: d20s(15) });
+    expect(finishUnpromptedRoll(plan, rolled)).toEqual({ result: rolled, words: [], notes: [] });
+  });
+
+  it('Poisoned: Disadvantage on an ability check, named in words (srd:condition:poisoned)', () => {
+    const plan = planUnpromptedRoll(mira({ conditions: [{ id: 'poisoned' }] }), unprompted({ skill: 'arcana' }));
+    expect(plan.advantage).toBe('disadvantage');
+    expect(plan.words).toEqual(['with Disadvantage (Poisoned)']);
+    const { result, words } = finishUnpromptedRoll(plan, rollD20Test(5, { advantage: plan.advantage, rng: d20s(15, 6) }));
+    expect(result).toMatchObject({ natural: 6, total: 11, advantage: 'disadvantage' });
+    expect(words).toEqual(['with Disadvantage (Poisoned)']);
+  });
+
+  it('every source of Disadvantage in one list: a condition, then worn armor (srd:condition:poisoned; srd:rule:armor)', () => {
+    const chain = mira({
+      conditions: [{ id: 'poisoned' }],
+      armorTraining: ['Heavy armor'],
+      inventory: [{ id: 'c', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' }],
+    });
+    expect(planUnpromptedRoll(chain, unprompted({ skill: 'stealth' }))).toMatchObject({
+      advantage: 'disadvantage',
+      words: ['with Disadvantage (Poisoned, Chain Mail (Stealth))'],
+    });
+  });
+
+  it('Invisible: Advantage on an attack, in words, and what the DM must judge as a note (srd:condition:invisible)', () => {
+    const plan = planUnpromptedRoll(mira({ conditions: [{ id: 'invisible' }] }), unprompted({ rollType: 'attack', attackName: 'Dagger' }));
+    expect(plan.advantage).toBe('advantage');
+    expect(plan.words).toEqual(['with Advantage (Invisible)']);
+    const { result, words, notes } = finishUnpromptedRoll(plan, rollD20Test(4, { advantage: plan.advantage, rng: d20s(3, 17) }));
+    expect(result.natural).toBe(17);
+    expect(words).toEqual(['with Advantage (Invisible)']);
+    // The DM's alone: no pronoun for the hero.
+    expect(notes).toEqual(['Check: Invisible: no Advantage against a creature that can see the hero.']);
+  });
+
+  it('Advantage and Disadvantage cancel out, however many of each: one d20 (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)', () => {
+    const attack = unprompted({ rollType: 'attack', attackName: 'Dagger' });
+    const one = planUnpromptedRoll(mira({ conditions: [{ id: 'invisible' }, { id: 'poisoned' }] }), attack);
+    expect(one).toMatchObject({ advantage: 'normal', words: ['Advantage (Invisible) and Disadvantage (Poisoned) cancel out'] });
+    const two = planUnpromptedRoll(mira({ conditions: [{ id: 'invisible' }, { id: 'poisoned' }, { id: 'prone' }] }), attack);
+    expect(two).toMatchObject({ advantage: 'normal', words: ['Advantage (Invisible) and Disadvantage (Poisoned, Prone) cancel out'] });
+    const rolled = rollD20Test(4, { advantage: two.advantage, rng: d20s(8) });
+    expect(rolled.dice).toHaveLength(1);
+    expect(finishUnpromptedRoll(two, rolled).words).toEqual(['Advantage (Invisible) and Disadvantage (Poisoned, Prone) cancel out']);
+  });
+
+  it('Frightened: a note for the DM to judge, not a Disadvantage of its own (srd:condition:frightened)', () => {
+    const plan = planUnpromptedRoll(mira({ conditions: [{ id: 'frightened' }] }), unprompted({ skill: 'athletics' }));
+    expect(plan).toMatchObject({ advantage: 'normal', words: [] });
+    expect(finishUnpromptedRoll(plan, rollD20Test(-1, { rng: d20s(12) })).notes).toEqual([
+      'Check: Frightened: Disadvantage while the source of fear is in sight.',
+    ]);
+  });
+
+  it('Stunned: a Dexterity save fails automatically, so the plan says why and the sheet rolls nothing (srd:condition:stunned)', () => {
+    const plan = planUnpromptedRoll(mira({ conditions: [{ id: 'stunned' }] }), unprompted({ rollType: 'save', ability: 'dex' }));
+    expect(plan.situation.autoFail).toBe('Stunned: automatically fails Strength and Dexterity saving throws.');
+    expect(planUnpromptedRoll(mira({ conditions: [{ id: 'stunned' }] }), unprompted({ rollType: 'save', ability: 'int' })).situation.autoFail).toBeNull();
+  });
+
+  it('Halfling Luck rerolls a natural 1 once and the new roll stands, a second 1 included (srd:species:halfling)', () => {
+    const plan = planUnpromptedRoll(halfling(), unprompted({ skill: 'stealth' }));
+    expect(plan.situation.luck).toBeDefined();
+    const one = rollD20Test(4, { rng: d20s(1) });
+    expect(luckRerolls(plan.situation, one)).toBe(true);
+    const rerolled = finishUnpromptedRoll(plan, one, { rng: d20s(14) });
+    expect(rerolled.result).toMatchObject({ natural: 14, total: 18, breakdown: 'd20 (~~1~~ → 14, Luck) + 4 = 18' });
+    expect(rerolled.words).toEqual(['Luck rerolled a natural 1']);
+    // Once: a second 1 stands.
+    const again = finishUnpromptedRoll(plan, one, { rng: d20s(1) });
+    expect(again.result).toMatchObject({ natural: 1, total: 5, isFumble: true });
+    expect(again.words).toEqual(['Luck rerolled a natural 1']);
+    // On physical dice, the d20 the player rolled again.
+    expect(finishUnpromptedRoll(plan, one, { value: 12 }).result.natural).toBe(12);
+    // Any other face stands as rolled, and so does a 1 without Luck.
+    const seven = rollD20Test(4, { rng: d20s(7) });
+    expect(luckRerolls(plan.situation, seven)).toBe(false);
+    expect(finishUnpromptedRoll(plan, seven, { rng: d20s(14) })).toEqual({ result: seven, words: [], notes: [] });
+    const miraPlan = planUnpromptedRoll(mira(), unprompted({ skill: 'stealth' }));
+    expect(luckRerolls(miraPlan.situation, one)).toBe(false);
+    expect(finishUnpromptedRoll(miraPlan, one, { rng: d20s(14) }).result.natural).toBe(1);
+  });
+
+  it('Luck on a death saving throw, a D20 Test too (srd:species:halfling; srd:rule:death-saving-throw)', () => {
+    const plan = planUnpromptedRoll(halfling(), unprompted({ rollType: 'death-save' }));
+    expect(plan).toMatchObject({ advantage: 'normal', words: [] });
+    const { result, words } = finishUnpromptedRoll(plan, rollD20Test(0, { rng: d20s(1) }), { rng: d20s(15) });
+    expect(result.natural).toBe(15);
+    expect(words).toEqual(['Luck rerolled a natural 1']);
+  });
+
+  it('Luck with Disadvantage rerolls only the 1, and the other d20 still counts (srd:rule:d20-tests-advantage-disadvantage-interactions-with-rerolls)', () => {
+    const plan = planUnpromptedRoll(halfling({ conditions: [{ id: 'poisoned' }] }), unprompted({ skill: 'stealth' }));
+    expect(plan.advantage).toBe('disadvantage');
+    const rolled = rollD20Test(4, { advantage: plan.advantage, rng: d20s(1, 4) });
+    expect(rolled.natural).toBe(1);
+    const { result, words } = finishUnpromptedRoll(plan, rolled, { rng: d20s(12) });
+    expect(result).toMatchObject({ natural: 4, total: 8 });
+    expect(words).toEqual(['with Disadvantage (Poisoned)', 'Luck rerolled a natural 1']);
+  });
+
+  it("a Champion's natural 19 with a weapon is a Critical Hit, said in words; a natural 20 needs none (srd:rule:fighter-champion-improved-critical)", () => {
+    const dagger = planUnpromptedRoll(champion, unprompted({ rollType: 'attack', attackName: 'Dagger' }));
+    const nineteen = finishUnpromptedRoll(dagger, rollD20Test(4, { rng: d20s(19) }));
+    expect(nineteen.result).toMatchObject({ natural: 19, isCritical: true });
+    expect(nineteen.words).toEqual(['a natural 19 is a Critical Hit (wider critical range)']);
+    const twenty = finishUnpromptedRoll(dagger, rollD20Test(4, { rng: d20s(20) }));
+    expect(twenty.result.isCritical).toBe(true);
+    expect(twenty.words).toEqual([]);
+    // Not a spell attack, a check, or another hero's weapon.
+    const fireBolt = planUnpromptedRoll(champion, unprompted({ rollType: 'attack', attackName: 'Fire Bolt' }));
+    expect(finishUnpromptedRoll(fireBolt, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
+    // Arcana, not Athletics: Remarkable Athlete's Advantage there is the DM's to give (srd:subclass:champion).
+    const check = planUnpromptedRoll(champion, unprompted({ skill: 'arcana' }));
+    expect(finishUnpromptedRoll(check, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
+    const miraDagger = planUnpromptedRoll(mira(), unprompted({ rollType: 'attack', attackName: 'Dagger' }));
+    expect(finishUnpromptedRoll(miraDagger, rollD20Test(4, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
+  });
+
+  it("Luck first, then the attack's critical range: a 1 rerolled into a 19 is a Champion's Critical Hit (srd:species:halfling)", () => {
+    const hero = halfling({ classes: champion.classes });
+    const plan = planUnpromptedRoll(hero, unprompted({ rollType: 'attack', attackName: 'Dagger' }));
+    const { result, words } = finishUnpromptedRoll(plan, rollD20Test(4, { rng: d20s(1) }), { rng: d20s(19) });
+    expect(result).toMatchObject({ natural: 19, isCritical: true, isFumble: false });
+    expect(words).toEqual(['Luck rerolled a natural 1', 'a natural 19 is a Critical Hit (wider critical range)']);
   });
 });

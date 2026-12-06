@@ -82,8 +82,8 @@ export function StatTile({
   icon,
   className,
   title,
-  detail,
   border = 'border-border',
+  toggle,
 }: {
   label: string;
   value: ReactNode;
@@ -91,24 +91,58 @@ export function StatTile({
   icon?: ReactNode;
   className?: string;
   title?: string;
-  /** What explains the number, for a screen reader (a title reaches neither touch nor keyboard): read after it, unseen. */
-  detail?: string;
   /**
    * The border's colour class, in place of the plain one: a tile whose number something changed ("border-danger/50",
    * "border-arcane/50"). In place, not added: two colour classes on one element leave the winner to the stylesheet's order.
    */
   border?: string;
+  /**
+   * Makes the tile a toggle button for the line elsewhere that explains its number, so touch reaches what the title
+   * says: `controls` is that line's id, `expanded` whether it shows this tile's explanation now, `onToggle` the press.
+   * Without it the tile is a plain box. A dotted label marks the tile as one to press, without changing its size. On
+   * the button the title is its description, which a screen reader reads after the name, once.
+   */
+  toggle?: { controls: string; expanded: boolean; onToggle: () => void };
 }) {
-  return (
-    <div title={title} className={cn('flex min-w-0 flex-col items-center rounded-xl border bg-surface-2 px-1.5 py-1.5 text-center', border, className)}>
-      <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase">
+  const content = (
+    <>
+      <span
+        className={cn(
+          'flex items-center gap-1 text-[10px] font-semibold tracking-wider text-muted uppercase',
+          toggle && 'underline decoration-dotted underline-offset-2',
+        )}
+      >
         {icon}
         {label}
       </span>
       <span className="text-lg leading-tight font-semibold tabular-nums">{value}</span>
       {sub && <span className="truncate text-[11px] text-faint">{sub}</span>}
-      {detail && <span className="sr-only">{detail}</span>}
-    </div>
+    </>
+  );
+  if (!toggle) {
+    return (
+      <div title={title} className={cn('flex min-w-0 flex-col items-center rounded-xl border bg-surface-2 px-1.5 py-1.5 text-center', border, className)}>
+        {content}
+      </div>
+    );
+  }
+  // One background class at a time (see `border`): the open tile's, else the plain one with its hover.
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-expanded={toggle.expanded}
+      aria-controls={toggle.controls}
+      onClick={toggle.onToggle}
+      className={cn(
+        'flex min-w-0 flex-col items-center rounded-xl border px-1.5 py-1.5 text-center transition-colors',
+        toggle.expanded ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3',
+        border,
+        className,
+      )}
+    >
+      {content}
+    </button>
   );
 }
 
