@@ -4,7 +4,6 @@
 import {
   abilityModifier,
   formatModifier,
-  rollRequestModifier,
   savingThrowModifier,
   skillModifier,
   speedDetails,
@@ -12,18 +11,16 @@ import {
 import { cn } from '@/lib/cn';
 import { ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, SKILL_NAMES, type Ability, type Character, type Skill } from '@/types';
 import { ProfMarker, RollButton, SheetSection } from './SheetParts';
-import type { SheetRoll } from './useSheetActions';
+import { sheetD20Roll, type SheetRoll } from './useSheetActions';
 
 const ABBR: Record<Ability, string> = { str: 'STR', dex: 'DEX', con: 'CON', int: 'INT', wis: 'WIS', cha: 'CHA' };
 
 function saveRoll(c: Character, ability: Ability): SheetRoll {
-  const { modifier, label } = rollRequestModifier(c, { rollType: 'save', ability, revealDc: false, advantage: 'normal', reason: 'Unprompted roll' });
-  return { kind: 'd20', modifier, label };
+  return sheetD20Roll(c, { rollType: 'save', ability });
 }
 
 function skillRoll(c: Character, skill: Skill): SheetRoll {
-  const { modifier, label } = rollRequestModifier(c, { rollType: 'skill', skill, revealDc: false, advantage: 'normal', reason: 'Unprompted roll' });
-  return { kind: 'd20', modifier, label };
+  return sheetD20Roll(c, { rollType: 'skill', skill });
 }
 
 export function AbilitiesGrid({ character: c, onRoll }: { character: Character; onRoll?: (roll: SheetRoll) => void }) {

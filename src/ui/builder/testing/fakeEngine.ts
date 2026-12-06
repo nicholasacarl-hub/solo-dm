@@ -8,6 +8,7 @@
 import type * as Engine from '@/engine';
 import type {
   Ability,
+  AdvantageState,
   Attack,
   Character,
   ClassLevel,
@@ -49,6 +50,8 @@ import { AC_SPELLS, acSpellNamed, acSpells, addsAbilityToDamage, countedAcSpells
 import { weaponBonusState, weaponMagicBonus } from '@/engine/magicWeapons';
 import { classSpellLevelCap } from '@/engine/spellcasting';
 import { conditionsNaming } from '@/engine/spellEffects';
+// The sheet's rules for a d20 test the player rolls on their own: the real ones (pure), Luck's d20 from the queue.
+import { finishUnpromptedRoll as realFinishUnpromptedRoll, luckRerolls, planUnpromptedRoll } from '@/engine/situation';
 
 type Rng = Engine.Rng;
 
@@ -115,10 +118,11 @@ function floorFake(result: RollResult): RollResult {
   return { ...result, total: 0, clampedFrom: result.total, breakdown: `${result.breakdown} → 0 (damage can't be negative)` };
 }
 
-function d20(natural: number, modifier: number, dc?: number): D20TestResult {
+function d20(natural: number, modifier: number, dc?: number, advantage: AdvantageState = 'normal'): D20TestResult {
   const total = natural + modifier;
+  const dice = advantage === 'advantage' ? '2d20kh1' : advantage === 'disadvantage' ? '2d20kl1' : '1d20';
   return {
-    expression: `1d20${modifier >= 0 ? '+' : ''}${modifier}`,
+    expression: `${dice}${modifier >= 0 ? '+' : ''}${modifier}`,
     total,
     dice: [{ sides: 20, value: natural }],
     modifier,
@@ -126,10 +130,26 @@ function d20(natural: number, modifier: number, dc?: number): D20TestResult {
     natural,
     isCritical: natural === 20,
     isFumble: natural === 1,
-    advantage: 'normal',
+    advantage,
     ...(dc !== undefined ? { dc, success: total >= dc } : {}),
   };
 }
+
+/** Advantage or Disadvantage: two d20s, the higher or the lower kept (the first on a tie), the other dropped. */
+function d20Pair(modifier: number, advantage: 'advantage' | 'disadvantage', rng?: Rng, dc?: number): D20TestResult {
+  const faces = [nextDie(20, rng), nextDie(20, rng)];
+  const kept = (advantage === 'advantage' ? faces[1] > faces[0] : faces[1] < faces[0]) ? 1 : 0;
+  const result = d20(faces[kept], modifier, dc, advantage);
+  const shown = faces.map((value, i) => (i === kept ? String(value) : `~~${value}~~`)).join(', ');
+  return {
+    ...result,
+    dice: faces.map((value, i) => (i === kept ? { sides: 20, value } : { sides: 20, value, dropped: true })),
+    breakdown: `d20 (${shown}) ${modifier >= 0 ? '+' : '−'} ${Math.abs(modifier)} = ${result.total}`,
+  };
+}
+
+/** The app's dice for Luck's reroll (engine rerollNaturalOne): the next queued d20 (randomInt reads ⌊next × 20⌋). */
+const queuedD20: Rng = { next: () => (nextDie(20) - 0.5) / 20 };
 
 function saveMod(c: Character, a: Ability): number {
   return mod(c.abilityScores[a]) + (c.savingThrows.includes(a) ? pb(level(c)) : 0);
@@ -214,8 +234,16 @@ export const fakeEngine = {
   seededRng: () => ({ next: () => 0.5 }),
   rollDice,
   rollDamage: (expression: string, opts: { rng?: Rng; critical?: boolean } = {}) => floorFake(rollDice(expression, opts)),
-  rollD20Test: (modifier: number, opts: { dc?: number; rng?: Rng } = {}) => d20(nextDie(20, opts.rng), modifier, opts.dc),
-  manualD20Result: (natural: number, modifier: number, opts: { dc?: number } = {}) => d20(natural, modifier, opts.dc),
+  rollD20Test: (modifier: number, opts: { advantage?: AdvantageState; dc?: number; rng?: Rng } = {}) =>
+    opts.advantage === 'advantage' || opts.advantage === 'disadvantage'
+      ? d20Pair(modifier, opts.advantage, opts.rng, opts.dc)
+      : d20(nextDie(20, opts.rng), modifier, opts.dc),
+  // The player reports the d20 they kept: only that die is recorded.
+  manualD20Result: (natural: number, modifier: number, opts: { advantage?: AdvantageState; dc?: number } = {}) => d20(natural, modifier, opts.dc, opts.advantage),
+  planUnpromptedRoll,
+  luckRerolls,
+  finishUnpromptedRoll: (plan: Engine.UnpromptedRollPlan, rolled: D20TestResult, opts: { rng?: Rng; value?: number } = {}) =>
+    realFinishUnpromptedRoll(plan, rolled, { rng: queuedD20, ...opts }),
   manualRollResult,
   manualDamageResult: (expression: string, total: number) => floorFake(manualRollResult(expression, total)),
   rollsADie,

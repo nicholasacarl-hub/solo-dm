@@ -36,7 +36,7 @@ import {
   tempHpChange,
 } from './sheetChanges';
 import { acSpellWords, concentrationAcSpell, Pips, StatTile, useAskFirst } from './SheetParts';
-import type { SheetChange, SheetRoll } from './useSheetActions';
+import { sheetD20Roll, type SheetChange, type SheetRoll } from './useSheetActions';
 
 export interface VitalsProps {
   character: Character;
@@ -237,7 +237,7 @@ function DeathSaves({ character: c, editable, onEdit, onRoll }: VitalsProps) {
           />
         </span>
         {editable && !dead && !stable && (
-          <Button size="sm" variant="secondary" onClick={() => onRoll({ label: 'Death saving throw', kind: 'd20', modifier: 0 })}>
+          <Button size="sm" variant="secondary" onClick={() => onRoll(sheetD20Roll(c, { rollType: 'death-save' }))}>
             Roll death save
           </Button>
         )}
