@@ -9,6 +9,7 @@
  * or notice must not undo a saved decision.
  */
 import { DATA_SCHEMAS, detectStructure, doubted, rereadOffline, structureEntryAs, validateData, type DetectionSummary } from '@/data';
+import { engineNotices } from '@/data/structured/notices';
 import { useGame, queueCampaignNotice } from '@/state/gameStore';
 import { commitRecords, deleteRecords, getRecords, getSourceEntries, listCampaigns, listLibrarySources, listRecords, putRecords, setRecordStatus } from '@/storage';
 import { textFingerprint } from '@/lib/importedContent';
@@ -259,7 +260,8 @@ export async function saveRecordEdit(record: StructuredRecord, data: unknown): P
   const entriesById = new Map(entries.map((e) => [e.id, e]));
   const blocks = blocksFor(record.entryIds, entriesById);
   const checked = validateData(record.kind, parsed.data, { blocks, entriesById, origin: record.origin, spellLists: [] });
-  const merged = mergeWarnings(record.kind, before.data, parsed.data, before.warnings, checked.warnings);
+  const fresh = [...checked.warnings, ...engineNotices({ kind: record.kind, name: record.name, data: parsed.data })];
+  const merged = mergeWarnings(record.kind, before.data, parsed.data, before.warnings, fresh);
   const warnings = record.kind === 'subclass' && record.parentClassId ? withoutParentProblems(merged) : merged;
   const filledIn = record.runState === 'failed' || record.runState === 'refused';
   const { runState: _runState, runError: _runError, ...rest } = record;

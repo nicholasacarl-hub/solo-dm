@@ -1,9 +1,10 @@
 /**
  * Dice: the DM's own rolls (roll_dice) and the player's rolls (request_player_roll), which
  * resolve per the campaign's roll mode — instantly, or through the roll dialog. Player d20 tests
- * take the sheet into account (engine rollSituation): the hero's conditions and armor add
- * Advantage / Disadvantage or fail a save outright, Halfling Luck rerolls a natural 1, and a
- * Champion's wider critical range applies to weapon attacks.
+ * take the sheet into account (engine rollSituation): the hero's conditions, armor and traits
+ * (Gnomish Cunning, Danger Sense, Remarkable Athlete, Feral Instinct) add Advantage / Disadvantage
+ * or fail a save outright, Halfling Luck rerolls a natural 1, a Champion's wider critical range
+ * applies to weapon attacks, and what the DM must judge is noted.
  */
 import {
   applyAttackRollRules,
@@ -273,7 +274,7 @@ function magicWeaponNote(c: Character, input: PlayerRollRequest, request: Player
 
 /**
  * Roll for the hero per the campaign's roll mode, log the roll card, and return the result.
- * Applies the sheet first (conditions, armor, Luck, critical range — engine rollSituation).
+ * Applies the sheet first (conditions, armor, traits, Luck, critical range — engine rollSituation).
  */
 export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollRequest): Promise<PlayerRollOutcome> {
   const store = ctx.deps.store();

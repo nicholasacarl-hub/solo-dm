@@ -360,6 +360,31 @@ from the sheet unasked (a save, a check, an attack, a death save) follows the sa
 Disadvantage, a Strength or Dexterity save a condition fails is not rolled, Luck rerolls a natural 1 (on physical dice
 the dialog asks again) and a Champion's 19 is a Critical Hit; the toast and the DM's notice say what applied, and only
 the DM's notice carries the notes the DM must judge ("Check: …"). A roll nothing changes reads as before.
+The app also gives four traits' Advantage on its own, named as Poisoned is ("with Advantage (Gnomish Cunning)"), on
+the DM's requests, `start_combat`'s Initiative roll for the hero and the sheet's rolls alike: Gnomish Cunning on
+Intelligence, Wisdom and Charisma saves, Danger Sense on Dexterity saves unless the hero is Incapacitated, Remarkable
+Athlete on Initiative and Strength (Athletics) checks, and Feral Instinct on Initiative. Gnomish Cunning is a feature
+of its name from any source, or the species while the sheet records no species trait (as Luck is found) when it is an
+SRD or DM's species or a book's recorded as 2024 (an older edition's gnome has a narrower trait); a class
+feature is found as the Champion's critical range is (`hasAdvantageFeature`: the class's own levels, a 2024 book's
+class standing in, or a feature of its name), but a Danger Sense or Remarkable Athlete copied from the hero's own
+class or subclass of a book not recorded as 2024 isn't counted: an older edition prints them with other rules (its
+Feral Instinct gives the same Advantage), and a book read before these names had an import notice never showed one.
+An older edition's Danger Sense still gives a narrower Advantage of its own, so a Dexterity save the dice decide
+without Advantage notes it for the DM unless the hero is Incapacitated ("Check: Danger Sense: Advantage on some saving
+throws; see the trait."), and the DM instructions say it is only noted; an older Remarkable Athlete gives no
+Advantage, so nothing is noted for it. A book class's ref and a book subclass's (on an SRD class too) are both kept in
+step with their book's records on load and after review (`withClassEditions`); a subclass ref that still records no
+edition (one taken before refs recorded them, its book since switched off or gone) reads its class's of the same book.
+Brave, Fey Ancestry and Dwarven Resilience hang on what the save is against, so a save the dice decide without
+Advantage notes them for the DM ("Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed
+condition."; for a book's species not recorded as 2024, "Advantage on some saving throws; see the trait."). The DM
+instructions name all seven, say to ask for a save again when a noted trait was missed, and say what to pass when the
+DM's own circumstances give both Advantage and Disadvantage (the roll has neither, whatever the app adds). A session
+started before that keeps its frozen prompt, which tells the DM to pass Gnomish Cunning and Danger Sense: passing them
+changes nothing, but any of the four netted into "normal" against a Disadvantage the app doesn't track now rolls with
+Advantage. The DM instructions also say how to cancel Gnomish Cunning (new sessions only) while the hero is in a form
+that replaces the hero's game statistics: the app keeps no state for one, and Wild Shape keeps no species trait.
 
 **Hit Point maximum adjustments.** `hp.max` stays the maximum in force, so every reader (healing's cap, Hit Point
 Dice, the Long Rest refill, massive damage, the dying rules, Bloodied, the map and tracker, older devices through sync)
@@ -590,7 +615,8 @@ still reaches every speed on the map. Every reader takes these numbers: the map 
 the raised Speed and a granted walk, less the penalties, and Dash follows), the status line ("Speed 45 ft (Unarmored
 Movement)", printed for a hero with one of the features even while gear suspends it), the sheet text ("45 ft (base 30
 ft; Unarmored Movement: +15 ft)", or "(base 30 ft; Unarmored Movement: no +15 ft in armor or with a Shield)"), the Speed
-tile (the base and the danger border only below the raised Speed; its title and a screen reader get the notes), Senses &
+tile (the base and the danger border only below the raised Speed; its title, a screen reader and the line a press
+shows under the tiles get the notes, for any hero (one without these features too: "Exhaustion 1: −5 ft")), Senses &
 size (Roving's speeds), the gear notices ("AC 13 → 12; Speed 45 → 30 ft", for any hero whose Speed the change moves), a
 level-up ("Speed 40 ft → 45 ft (Unarmored Movement)": the engine's event, the dialog's notice and Summary, `level_up`'s
 result) and `update_character` speed and a transformation's change to it, whose results say the number set is the Speed
@@ -1140,7 +1166,8 @@ Movement and Roving, Draconic Resilience's Hit Points, Aura of Protection and th
 the edition (`ImportedRef.format`), set when the class is taken and kept in step with the book's record on load
 and after review (`withClassEditions`, `src/data/options/editions.ts`): by the class's id, and otherwise only filled,
 never changed, from a copy of the same text (the book's fingerprint), so another book's class of the name never lends
-its edition. An older-edition book's class gets only the rules that go by feature name. When a class's edition is
+its edition; a book subclass's ref is kept in step the same way, by the subclass's id, whichever class it was taken
+with. An older-edition book's class gets only the rules that go by feature name. When a class's edition is
 recorded for the first time (a hero made before refs recorded it) and its book Sorcerer now plays by the SRD's rules,
 the Draconic Resilience Hit Points its earlier levels missed are added once, with a notice for that campaign's DM put in
 memory with them and saved by the same write (the campaign row carries it). All or nothing: if that write is refused or
@@ -1159,7 +1186,8 @@ instead), as it lists it now: a style of one name another subclass prints too br
 changed in review later adds and takes back nothing, so a round trip never pays twice. That and the text restore write
 nothing when the campaign was replaced (a GitHub pull, a save import) while they loaded.
 Reference views (Library, the Rules tab, the DM's rules tools) still list both. Review warns about feature names the engine treats
-specially (Alert, Tough, Defense…). Older-format (2014) options get one coherent set of app-written
+specially (Alert, Tough, Defense…), as the fields stand after each edit (an Edition changed in review decides
+Danger Sense's and Remarkable Athlete's). Older-format (2014) options get one coherent set of app-written
 adaptations, shown in review, on builder cards, in the DM's stats line and on the sheet. Level-up adds
 an imported class's or subclass's features with their text (a feature of the same name from the subclass of the
 hero's other class isn't one it already has, while its own under an earlier name is; catching up subclass features a book
@@ -1210,7 +1238,10 @@ keeps the AC in step after features_add (Defense); an AC set by hand (its formul
 note of what the gear and features give, even when they now give the same (it may have counted a spell), and that
 armor with unknown stats gives nothing to compare; any other AC they didn't give (the app's own from before it counted
 SRD magic armor) stays too, never called set by hand, and with nothing said once they give it; an armor_class in the
-same call is final. A species trait or class feature the DM adds (a level_up extra is one) is a book feat of its name
+same call is final. That note, or an AC the check moves, is the DM's one word on the AC for the call's steps before
+it: their own kept-AC warnings ("AC kept at 17: it differs from the 16 …", `isKeptAcWarning`) stay in the play log
+only, and the AC spells' step after it keeps its own. A species trait or class feature the DM adds (a level_up extra
+is one) is a book feat of its name
 only by the feat's own words, and only when they outnumber a book part's of its name (see Provenance below): a trait's
 own text that shares a sentence with the feat stays the trait's. A rewrite in the words of the feature it rewrites (a
 trait or a class's printed fighting style resent as the sheet holds it, or a ruling quoting it) keeps that feature's

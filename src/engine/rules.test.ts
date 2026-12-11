@@ -1127,6 +1127,20 @@ describe('syncArmorClass (SRD 5.2.1 Armor table, Armor Class; Ring of Protection
     expect(syncArmorClass(fighter, worn, catalog).character.armorClass).toBe(18);
     expect(syncArmorClass(fighter, worn).character.armorClass).toBe(12); // unknown without the catalog: kept
   });
+
+  it("names its kept-AC warning for a caller that checks such an AC over a whole change (srd:rule:armor-class)", () => {
+    const hasted = { ...fighter, armorClass: 15 };
+    const [kept] = syncArmorClass(hasted, wearing(hasted, { name: 'Ring of Protection', category: 'magic-item', attuned: true })).events;
+    expect(engine.isKeptAcWarning(kept)).toBe(true);
+    const [unknown] = syncArmorClass(fighter, wearing(fighter, { name: 'Dragonhide Coat', category: 'armor' })).events;
+    expect(engine.isKeptAcWarning(unknown)).toBe(false);
+    expect(engine.isKeptAcWarning({ type: 'combat', message: kept.message })).toBe(false);
+    for (const message of [
+      'AC 17 was set by hand naming Shield of Faith: kept, and Shield of Faith is now counted in it.',
+      "AC 18, set by hand, names Shield of Faith, but gear and features alone give 18, so the app now counts Shield of Faith as well (AC 20): if 18 already counted it beside a penalty the app doesn't count (such as Slow), set the AC to 18.",
+      'AC 13, set by hand, counted Mage Armor, which has ended: if 13 still includes it, set the AC again (armor and abilities give 12).',
+    ]) expect(engine.isKeptAcWarning({ type: 'warning', message }), message).toBe(false);
+  });
 });
 
 describe('AC from spells: Mage Armor and Shield of Faith (srd:spell:mage-armor; srd:spell:shield-of-faith; srd:rule:armor-class)', () => {

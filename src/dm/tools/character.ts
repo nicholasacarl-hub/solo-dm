@@ -58,6 +58,7 @@ import {
   hpMaxAdjustments,
   hpMaxEndsText,
   isAlertFeat,
+  isKeptAcWarning,
   isToughFeat,
   saveSourcesChangeText,
   weaponBonusChangeText,
@@ -1328,6 +1329,8 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   const track: AcTrack = { kept: [] };
   const sections = buildSections({ ...input, concentration }, links, track);
   let results: SectionResult[] = [];
+  // Where the AC check's result sits once it speaks (-1 till then): its one word on the AC covers the steps before it.
+  let acAt = -1;
   const checkAc = mayChangeArmorClass(input);
   // The AC spells this call records last: the AC check before them never asks for them (handSetHint).
   const adding = (input.ac_spells_add ?? []).map(acSpellNamed).filter((n): n is AcSpellName => n !== undefined);
@@ -1345,6 +1348,7 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   let startSheet = before;
   const change = await mutateCharacter(ctx, (start) => {
     results = [];
+    acAt = -1;
     settled = [];
     track.kept = [];
     startSheet = start;
@@ -1367,7 +1371,10 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
     }
     if (checkAc) {
       const r = refreshArmorClass(start, current, links.catalog, input.armor_class !== undefined, adding);
-      if (r.events.length) results.push({ section: { icon: 'info', apply: () => r }, before: current, after: r.character, events: r.events });
+      if (r.events.length) {
+        acAt = results.length;
+        results.push({ section: { icon: 'info', apply: () => r }, before: current, after: r.character, events: r.events });
+      }
       current = r.character;
     }
     if (classData) {
@@ -1385,7 +1392,10 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   });
   await logSections(ctx, results, input.reason);
 
-  const lines = results.flatMap((r) => eventLines(r.events)).filter(Boolean);
+  // One word on the AC per call: once the AC check spoke over the whole call (a warning, or the AC it moved), the
+  // kept-AC warnings of the steps before it (each about the AC between two steps) are left out of the DM's lines; the
+  // play log keeps them, and the AC spells' step after the check keeps its own.
+  const lines = results.flatMap((r, i) => eventLines(i < acAt ? r.events.filter((e) => !isKeptAcWarning(e)) : r.events)).filter(Boolean);
   // For the DM only (the player's log keeps the change itself).
   lines.push(...speedLines(input, change.character));
   lines.push(...besideLines(before, change.character));

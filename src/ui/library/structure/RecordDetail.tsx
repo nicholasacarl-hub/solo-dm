@@ -10,6 +10,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, LoaderCircle, MoreHorizontal, PencilLine, RotateCcw, Save } from 'lucide-react';
 import { suggestParentClass, validateData } from '@/data';
+import { engineNotices } from '@/data/structured/notices';
 import { cn } from '@/lib/cn';
 import { useSettings } from '@/state/settingsStore';
 import { MODELS, type BuilderData, type CompendiumEntry, type LibrarySource, type ModelId, type StructuredKind, type StructuredRecord } from '@/types';
@@ -159,7 +160,8 @@ export function RecordDetail(props: RecordDetailProps) {
     } catch (error) {
       console.warn('[library] Could not re-check the fields:', error);
     }
-    return { issues, warnings: mergeWarnings(record.kind, record.data, settled.data, record.warnings, fresh.warnings), adaptations: fresh.adaptations };
+    const engine = engineNotices({ kind: record.kind, name: settled.name.trim() || record.name, data: settled.data });
+    return { issues, warnings: mergeWarnings(record.kind, record.data, settled.data, record.warnings, [...fresh.warnings, ...engine]), adaptations: fresh.adaptations };
   }, [settled, dirty, record, blocks, entriesById]);
 
   const parentChosen = record.kind === 'subclass' && Boolean(draft?.parentClassId);

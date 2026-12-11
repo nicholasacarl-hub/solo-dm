@@ -358,8 +358,10 @@ export interface ImportedRef {
   entryName: string;                  // "Ember Warden"
   /**
    * Option-level refs (ClassLevel.ref, subclassRef, speciesRef, backgroundRef): the option's edition when taken
-   * (OptionSource.format). A class's is kept in step with its record on load (data/options/editions.ts
-   * withClassEditions): a 2024 book's class plays by the SRD class of its name (engine/classData.ts rulesClassFor).
+   * (OptionSource.format). A class's and a subclass's are kept in step with their records on load and after a review
+   * (data/options/editions.ts withClassEditions): a 2024 book's class plays by the SRD class of its name
+   * (engine/classData.ts rulesClassFor), and an older edition's Danger Sense or Remarkable Athlete copied from a book
+   * class or subclass isn't counted (engine/rules.ts hasAdvantageFeature).
    */
   format?: SourceFormat;
   part?: string;                      // feature, trait, lineage or background-feature name; absent = whole option

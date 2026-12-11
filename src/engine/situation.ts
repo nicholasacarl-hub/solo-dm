@@ -1,6 +1,6 @@
 /**
- * What the character's own conditions, gear and traits do to a d20 test (SRD 5.2.1 conditions, Armor,
- * Armor Training, Champion, Halfling): Advantage / Disadvantage sources, automatic failures, a wider
+ * What the character's own conditions, gear and traits do to a d20 test (SRD 5.2.1 conditions, Armor, Armor Training,
+ * Barbarian, Champion, Dwarf, Elf, Gnome, Halfling): Advantage / Disadvantage sources, automatic failures, a wider
  * critical range, Luck, and situational notes the DM must judge.
  *
  * Use it for every player d20 test, before rolling or opening the roll dialog:
@@ -25,10 +25,10 @@ import { nameKey } from '@/lib/id';
 import { wornArmor } from './armorData';
 import { AUTO_FAIL_STR_DEX_SAVES, conditionKey, conditionName } from './conditions';
 import { applyAttackRollRules, rerollNaturalOne, type Rng } from './dice';
-import { attackCritRange, findAttack, hasArmorTraining, isIncapacitated } from './rules';
+import { attackCritRange, findAttack, hasAdvantageFeature, hasArmorTraining, hasUncountedFeature, isIncapacitated } from './rules';
 
 export interface RollSituation {
-  /** Sources of Advantage, e.g. "Invisible". */
+  /** Sources of Advantage, e.g. "Invisible", "Gnomish Cunning". */
   advantage: string[];
   /** Sources of Disadvantage, e.g. "Poisoned", "Chain Mail (Stealth)". */
   disadvantage: string[];
@@ -48,10 +48,46 @@ export interface RollSituation {
   luck?: string;
 }
 
+/**
+ * A species trait, found as Halfling Luck always was: a species trait of that name on the sheet, or a hero of that
+ * species (the word in its species name) whose sheet records no species traits.
+ */
+function hasSpeciesTrait(c: Character, trait: string, species: string): boolean {
+  if (c.features.some((f) => f.source === 'species' && nameKey(f.name) === nameKey(trait))) return true;
+  return new RegExp(`\\b${species}\\b`, 'i').test(c.species ?? '') && !c.features.some((f) => f.source === 'species');
+}
+
+/**
+ * Gnomish Cunning (srd:species:gnome): a feature of that name from any source, as the engine's other names are found
+ * (the import review warns of the name), or a Gnome whose sheet records no species traits, as Luck is found, when the
+ * SRD's words fit its species (srdSpeciesWords): an older edition's gnome has a narrower trait.
+ */
+function hasGnomishCunning(c: Character): boolean {
+  return c.features.some((f) => nameKey(f.name) === nameKey('Gnomish Cunning')) || (srdSpeciesWords(c) && hasSpeciesTrait(c, 'Gnomish Cunning', 'gnome'));
+}
+
+/**
+ * Species traits whose Advantage on a save hangs on what the save is against, which only the DM knows: a note on a save
+ * the dice decide without Advantage (SRD 5.2.1 Halfling, Elf, Dwarf: "saving throws you make to avoid or end the …
+ * condition"). Each is the trait, its species' word and the condition.
+ */
+const SAVE_TRAITS = [
+  ['Brave', 'halfling', 'Frightened'],
+  ['Fey Ancestry', 'elf', 'Charmed'],
+  ['Dwarven Resilience', 'dwarf', 'Poisoned'],
+] as const;
+
+/**
+ * Whether those SRD words fit the hero's traits: an SRD or DM's species (no speciesRef), or a book's recorded as 2024.
+ * Another book's trait of the name may say otherwise, so its note sends the DM to the trait.
+ */
+function srdSpeciesWords(c: Character): boolean {
+  return !c.speciesRef || c.speciesRef.format === '2024';
+}
+
 /** Halfling's Luck trait (SRD 5.2.1 Halfling): a species trait named "Luck", or a Halfling without the feature list. */
 export function hasLuckTrait(c: Character): boolean {
-  if (c.features.some((f) => nameKey(f.name) === 'luck' && f.source === 'species')) return true;
-  return /\bhalfling\b/i.test(c.species ?? '') && !c.features.some((f) => f.source === 'species');
+  return hasSpeciesTrait(c, 'Luck', 'halfling');
 }
 
 /** Advantage and Disadvantage from any number of sources: one of each cancels out (SRD 5.2.1 Advantage). */
@@ -141,6 +177,29 @@ export function rollSituation(c: Character, req: PlayerRollRequest): RollSituati
     const failing = [...has].find((id) => AUTO_FAIL_STR_DEX_SAVES.has(id));
     if (failing) situation.autoFail = `${name(failing)}: automatically fails Strength and Dexterity saving throws.`;
     if (ability === 'dex' && has.has('restrained')) situation.disadvantage.push(name('restrained'));
+  }
+  // Traits that give Advantage on their own (SRD 5.2.1 Gnome, Barbarian, Champion), listed after the conditions.
+  const mental = ability === 'int' || ability === 'wis' || ability === 'cha';
+  if (kind === 'save' && mental && hasGnomishCunning(c)) situation.advantage.push('Gnomish Cunning');
+  // "Unless you have the Incapacitated condition" (srd:rule:barbarian-danger-sense).
+  if (kind === 'save' && ability === 'dex' && !isIncapacitated(c) && hasAdvantageFeature(c, 'Danger Sense')) {
+    situation.advantage.push('Danger Sense');
+  }
+  // Initiative and Strength (Athletics) checks: an Athletics check made with another ability isn't one.
+  const athletics = kind === 'check' && req.skill === 'athletics' && ability === 'str';
+  if ((kind === 'initiative' || athletics) && hasAdvantageFeature(c, 'Remarkable Athlete')) situation.advantage.push('Remarkable Athlete');
+  if (kind === 'initiative' && hasAdvantageFeature(c, 'Feral Instinct')) situation.advantage.push('Feral Instinct');
+  // What a save is against is the DM's to judge: a note on a save the dice decide without Advantage. None on an
+  // automatic failure, and none where the DM or the sheet already gives Advantage: the trait's wouldn't stack with it.
+  if (kind === 'save' && !situation.autoFail && req.advantage !== 'advantage' && !situation.advantage.length) {
+    const srd = srdSpeciesWords(c);
+    for (const [trait, species, condition] of SAVE_TRAITS) {
+      if (!hasSpeciesTrait(c, trait, species)) continue;
+      situation.notes.push(srd ? `${trait}: Advantage on saving throws to avoid or end the ${condition} condition.` : `${trait}: Advantage on some saving throws; see the trait.`);
+    }
+    // An older edition's Danger Sense isn't counted (hasUncountedFeature), but its own, narrower Advantage is the DM's
+    // to judge: a note on the Dexterity saves the SRD's would cover.
+    if (ability === 'dex' && !isIncapacitated(c) && hasUncountedFeature(c, 'Danger Sense')) situation.notes.push('Danger Sense: Advantage on some saving throws; see the trait.');
   }
 
   for (const worn of wornArmor(c.inventory).known) {

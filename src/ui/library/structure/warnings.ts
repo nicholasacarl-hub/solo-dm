@@ -2,15 +2,19 @@
  * Which warnings a record carries after the player edits it (pure). validateData re-checks the fields
  * it can (ranges, cross-checks, spans); the producer's notices about fields the player didn't touch
  * stay (an excerpt for HP that wasn't in the text is still worth checking after AC was fixed);
- * detection's name notices and Claude's note always stay; "not read", "failed", "declined" and
- * "isn't this kind" go once the player has filled the fields in.
+ * detection's name-collision notices and Claude's note always stay; its engine-name notices go, as the
+ * caller passes them fresh, rebuilt from the edit (data/structured/notices.ts engineNotices: a name or
+ * the Edition may have changed); "not read", "failed", "declined" and "isn't this kind" go once the
+ * player has filled the fields in.
  */
 import type { RecordWarning, StructuredDataByKind, StructuredKind } from '@/types';
 import { dataPathsFor } from './forms/fieldMap';
 import { getPath } from './forms/paths';
 
-const CONTEXT = new Set<RecordWarning['code']>(['name-collision', 'engine-name', 'spell-list', 'model-note', 'stale-text']);
+const CONTEXT = new Set<RecordWarning['code']>(['name-collision', 'spell-list', 'model-note', 'stale-text']);
 const RUN = new Set<RecordWarning['code']>(['needs-claude', 'failed', 'refused', 'not-this-kind', 'newer-version']);
+/** Rebuilt from the edit and passed fresh by the caller (engineNotices), never kept. */
+const REBUILT = new Set<RecordWarning['code']>(['engine-name']);
 
 const same = (a: RecordWarning, b: RecordWarning) => a.code === b.code && (a.field ?? '') === (b.field ?? '');
 
@@ -30,7 +34,7 @@ export function mergeWarnings<K extends StructuredKind>(
 ): RecordWarning[] {
   const out: RecordWarning[] = [...fresh];
   for (const w of stored) {
-    if (RUN.has(w.code)) continue;
+    if (RUN.has(w.code) || REBUILT.has(w.code)) continue;
     if (out.some((x) => same(x, w))) continue;
     if (CONTEXT.has(w.code) || (before !== null && w.field !== undefined && untouched(kind, w.field, before, after))) out.push(w);
   }

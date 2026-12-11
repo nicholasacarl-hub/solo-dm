@@ -1476,6 +1476,97 @@ describe('a hand-set AC the new gear only matches: what it may have counted (H1/
   });
 });
 
+describe('one word on the AC per call: the AC check speaks for the gear steps before it (srd:rule:armor-class; srd:item:shield)', () => {
+  const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const, armor: { kind: 'armor' as const, armorType: 'heavy' as const, baseAc: 16, dexCap: 0 } };
+  const shield = { id: 'sh', name: 'Shield', quantity: 1, equipped: false, category: 'shield' as const, armor: { kind: 'shield' as const, baseAc: 2, dexCap: 0 } };
+  const ring = { id: 'rp', name: 'Ring of Protection', quantity: 1, equipped: true, attuned: false, category: 'magic-item' as const, magic: true, requiresAttunement: true };
+  const fighter4 = (extra: Partial<Character> = {}) => hero({ classId: FIGHTER.id, name: 'Fighter', level: 4, hitDie: 10 }, extra);
+  const warnings = (text: string) => text.split('\n').filter((l) => l.startsWith('Warning: '));
+
+  it("a Shield donned over a hand-set 17: the check's one warning, whatever the DM's words; the play log keeps the step's", async () => {
+    for (const acFormula of ['set by the DM', 'set by the DM: Shield of Faith']) {
+      const h = setup({ character: fighter4({ inventory: [mail, shield], armorClass: 17, acFormula }) });
+      const out = await h.run('update_character', { inventory_update: [{ name: 'Shield', equipped: true }] });
+      expect(warnings(out.content), acFormula).toEqual([
+        'Warning: AC stays 17 (set by hand); by armor and ability scores it would now be 18 (Chain Mail 16 + Shield 2). Set armor_class if that is right.',
+      ]);
+      expect(out.content).toContain('Updated Shield: equipped\nWarning: AC stays 17');
+      expect(h.sheet().armorClass).toBe(17);
+      const logged = (h.s().log as { kind: string; icon?: string; summary?: string; detail?: string }[]).filter((e) => e.kind === 'tool' && e.icon === 'item').at(-1);
+      expect(logged, acFormula).toMatchObject({
+        summary: 'Updated Shield: equipped',
+        detail: expect.stringMatching(/^Warnings: AC kept at 17: it differs from the 16 that gear and features gave/),
+      });
+    }
+  });
+
+  it("an AC the gear no longer gives, not set by hand: the check's words (srd:feat:defense)", async () => {
+    // "Defense 1" in the formula, but no Defense feature on the sheet: gear and features gave 16 before the Shield.
+    const h = setup({ character: fighter4({ inventory: [mail, shield], armorClass: 17, acFormula: 'Chain Mail 16 + Defense 1' }) });
+    const out = await h.run('update_character', { inventory_update: [{ name: 'Shield', equipped: true }] });
+    expect(warnings(out.content)).toEqual([
+      'Warning: AC stays 17 (not the 16 gear and features gave before this change); by armor and ability scores it would now be 18 (Chain Mail 16 + Shield 2). Set armor_class if that is right.',
+    ]);
+  });
+
+  it('two gear steps in one call: one warning, with the AC the whole call leaves (srd:magic-item:ring-of-protection)', async () => {
+    const h = setup({ character: fighter4({ inventory: [mail, shield, ring], armorClass: 17, acFormula: 'set by the DM' }) });
+    const out = await h.run('update_character', {
+      inventory_update: [
+        { name: 'Shield', equipped: true },
+        { name: 'Ring of Protection', attuned: true },
+      ],
+    });
+    expect(out.content).toContain(
+      'Updated Shield: equipped\nUpdated Ring of Protection: attuned\nWarning: AC stays 17 (set by hand); by armor and ability scores it would now be 19 (Chain Mail 16 + Shield 2 + Ring of Protection 1). Set armor_class if that is right.',
+    );
+    expect(warnings(out.content)).toHaveLength(1);
+  });
+
+  it('a Shield taken off under a hand-set 20: the same one warning', async () => {
+    const h = setup({ character: fighter4({ inventory: [mail, { ...shield, equipped: true }], armorClass: 20, acFormula: 'set by the DM' }) });
+    const out = await h.run('update_character', { inventory_update: [{ name: 'Shield', equipped: false }] });
+    expect(warnings(out.content)).toEqual([
+      'Warning: AC stays 20 (set by hand); by armor and ability scores it would now be 16 (Chain Mail 16). Set armor_class if that is right.',
+    ]);
+  });
+
+  it('an AC the check moves: the move alone, no kept-AC warning beside it (srd:feat:defense)', async () => {
+    // Defense: "While you're wearing Light, Medium, or Heavy armor, you gain a +1 bonus to Armor Class."
+    const h = setup({ character: fighter4({ inventory: [mail, shield], armorClass: 16, acFormula: 'Chain Mail 16' }) });
+    const out = await h.run('update_character', {
+      features_add: [{ name: 'Defense', description: 'A Fighting Style feat.', source: 'feat' }],
+      inventory_update: [{ name: 'Shield', equipped: true }],
+    });
+    expect(out.content).toContain('Updated Shield: equipped\nAC 16 → 19 (Chain Mail 16 + Shield 2 + Defense 1)');
+    expect(out.content).not.toContain('AC kept at');
+    expect(h.sheet()).toMatchObject({ armorClass: 19, acFormula: 'Chain Mail 16 + Shield 2 + Defense 1' });
+  });
+
+  it("what the check doesn't speak for keeps its kept-AC warning: a Shield removed, donned and doffed, or beside armor_class", async () => {
+    // inventory_remove: no AC check in the call, so the step's own warning is the only word on the AC.
+    const worn = setup({ character: fighter4({ inventory: [mail, { ...shield, equipped: true }], armorClass: 20, acFormula: 'set by the DM' }) });
+    const removed = await worn.run('update_character', { inventory_remove: [{ name: 'Shield' }] });
+    expect(removed.content).toContain(
+      "Removed 1 × Shield\nWarning: AC kept at 20: it differs from the 18 that gear and features gave, so it may include an effect the app doesn't count or a manual change. Gear and features now give AC 16 (Chain Mail 16); update the AC if that is right.",
+    );
+    // Donned and doffed in one call: the AC the call leaves is the one it found, so the check is silent.
+    const twice = setup({ character: fighter4({ inventory: [mail, shield], armorClass: 17, acFormula: 'set by the DM' }) });
+    const both = await twice.run('update_character', {
+      inventory_update: [
+        { name: 'Shield', equipped: true },
+        { name: 'Shield', equipped: false },
+      ],
+    });
+    expect(warnings(both.content).filter((l) => l.startsWith('Warning: AC kept at'))).toHaveLength(2);
+    // An armor_class in the same call is final: the check stands aside.
+    const hasted = setup({ character: fighter4({ inventory: [mail, shield], armorClass: 17, acFormula: 'set by the DM' }) });
+    const set = await hasted.run('update_character', { inventory_update: [{ name: 'Shield', equipped: true }], armor_class: 19, reason: 'Haste' });
+    expect(set.content).toContain('Warning: AC kept at 17: it differs from the 16 that gear and features gave');
+    expect(set.content).toContain('AC 17 → 19');
+  });
+});
+
 describe("a hand-set AC naming a spell the app now counts, and an older save's Concentration on Mage Armor (spell effects round 3)", () => {
   const mail = { id: 'cm', name: 'Chain Mail', quantity: 1, equipped: true, category: 'armor' as const, armor: { kind: 'armor' as const, armorType: 'heavy' as const, baseAc: 16, dexCap: 0 } };
   const fighter4 = (extra: Partial<Character> = {}) => hero({ classId: FIGHTER.id, name: 'Fighter', level: 4, hitDie: 10 }, extra);
