@@ -59,10 +59,11 @@ function hasSpeciesTrait(c: Character, trait: string, species: string): boolean 
 
 /**
  * Gnomish Cunning (srd:species:gnome): a feature of that name from any source, as the engine's other names are found
- * (the import review warns of the name), or a Gnome whose sheet records no species traits, as Luck is found.
+ * (the import review warns of the name), or a Gnome whose sheet records no species traits, as Luck is found, when the
+ * SRD's words fit its species (srdSpeciesWords): an older edition's gnome has a narrower trait.
  */
 function hasGnomishCunning(c: Character): boolean {
-  return c.features.some((f) => nameKey(f.name) === nameKey('Gnomish Cunning')) || hasSpeciesTrait(c, 'Gnomish Cunning', 'gnome');
+  return c.features.some((f) => nameKey(f.name) === nameKey('Gnomish Cunning')) || (srdSpeciesWords(c) && hasSpeciesTrait(c, 'Gnomish Cunning', 'gnome'));
 }
 
 /**

@@ -364,7 +364,8 @@ The app also gives four traits' Advantage on its own, named as Poisoned is ("wit
 the DM's requests, `start_combat`'s Initiative roll for the hero and the sheet's rolls alike: Gnomish Cunning on
 Intelligence, Wisdom and Charisma saves, Danger Sense on Dexterity saves unless the hero is Incapacitated, Remarkable
 Athlete on Initiative and Strength (Athletics) checks, and Feral Instinct on Initiative. Gnomish Cunning is a feature
-of its name from any source, or the species while the sheet records no species trait (as Luck is found); a class
+of its name from any source, or the species while the sheet records no species trait (as Luck is found) when it is an
+SRD or DM's species or a book's recorded as 2024 (an older edition's gnome has a narrower trait); a class
 feature is found as the Champion's critical range is (`hasAdvantageFeature`: the class's own levels, a 2024 book's
 class standing in, or a feature of its name), but a Danger Sense or Remarkable Athlete copied from the hero's own
 class or subclass of a book not recorded as 2024 isn't counted: an older edition prints them with other rules (its
@@ -372,8 +373,9 @@ Feral Instinct gives the same Advantage), and a book read before these names had
 An older edition's Danger Sense still gives a narrower Advantage of its own, so a Dexterity save the dice decide
 without Advantage notes it for the DM unless the hero is Incapacitated ("Check: Danger Sense: Advantage on some saving
 throws; see the trait."), and the DM instructions say it is only noted; an older Remarkable Athlete gives no
-Advantage, so nothing is noted for it. Only a class's ref is kept in step with its book (`withClassEditions`), so a
-subclass ref that records no edition (one taken before refs recorded them) reads its class's of the same book.
+Advantage, so nothing is noted for it. A book class's ref and a book subclass's (on an SRD class too) are both kept in
+step with their book's records on load and after review (`withClassEditions`); a subclass ref that still records no
+edition (one taken before refs recorded them, its book since switched off or gone) reads its class's of the same book.
 Brave, Fey Ancestry and Dwarven Resilience hang on what the save is against, so a save the dice decide without
 Advantage notes them for the DM ("Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed
 condition."; for a book's species not recorded as 2024, "Advantage on some saving throws; see the trait."). The DM
@@ -1163,7 +1165,8 @@ Movement and Roving, Draconic Resilience's Hit Points, Aura of Protection and th
 the edition (`ImportedRef.format`), set when the class is taken and kept in step with the book's record on load
 and after review (`withClassEditions`, `src/data/options/editions.ts`): by the class's id, and otherwise only filled,
 never changed, from a copy of the same text (the book's fingerprint), so another book's class of the name never lends
-its edition. An older-edition book's class gets only the rules that go by feature name. When a class's edition is
+its edition; a book subclass's ref is kept in step the same way, by the subclass's id, whichever class it was taken
+with. An older-edition book's class gets only the rules that go by feature name. When a class's edition is
 recorded for the first time (a hero made before refs recorded it) and its book Sorcerer now plays by the SRD's rules,
 the Draconic Resilience Hit Points its earlier levels missed are added once, with a notice for that campaign's DM put in
 memory with them and saved by the same write (the campaign row carries it). All or nothing: if that write is refused or

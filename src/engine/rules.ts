@@ -551,8 +551,9 @@ const EDITION_BOUND: ReadonlySet<AdvantageFeature> = new Set(['Danger Sense', 'R
 /**
  * A feature copied from one of the hero's own book classes or subclasses whose edition isn't recorded as 2024: a copy's
  * ref names the option it came from (refFor), and the class entry's ref for that option records the edition, an
- * unmarked one read as not 2024 (rulesClassFor). Only a class's ref is kept in step (withClassEditions), so a subclass
- * ref that records none (taken before refs recorded editions) reads its class's when both are of the same book.
+ * unmarked one read as not 2024 (rulesClassFor). Both refs are kept in step with their book's records
+ * (withClassEditions), but a subclass ref can still record none (taken before refs recorded editions, its book since
+ * switched off or gone): it reads its class's when both are of the same book.
  */
 function fromOlderBookEntry(c: Character, f: Feature): boolean {
   const entryId = f.ref?.entryId;

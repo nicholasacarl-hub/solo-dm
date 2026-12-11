@@ -288,6 +288,14 @@ describe('traits the app applies on its own, and the ones it notes for the DM', 
     // A sheet that lists its species traits without it, or another name, doesn't have it.
     expect(adv(gnome({ features: [trait('Darkvision', 'Gnome')] }), save('int'))).toEqual([]);
     expect(adv(gnome({ features: [trait('Gnomish Wiles', 'Gnome')] }), save('int'))).toEqual([]);
+    // By the species word only where the SRD's words fit: a book's species recorded as 2024 (an older gnome's trait is
+    // narrower), with no species traits on the sheet.
+    const bookGnome = (format?: '2024' | '2014') =>
+      human({ species: 'Gnome', speciesId: 'lib:lamp:species:gnome', speciesRef: lampRef('lib:lamp:species:gnome', 'species', 'Gnome', format) });
+    for (const g of [bookGnome('2014'), bookGnome()]) expect(adv(g, save('int')), g.speciesRef?.format).toEqual([]);
+    expect(adv(bookGnome('2024'), save('int'))).toEqual(['Gnomish Cunning']);
+    // A feature of the name still counts, from any source.
+    expect(adv({ ...bookGnome('2014'), features: [trait('Gnomish Cunning', 'Gnome')] }, save('int'))).toEqual(['Gnomish Cunning']);
     expect(planUnpromptedRoll(gnome(), req({ rollType: 'save', ability: 'wis', reason: 'Unprompted roll' }))).toMatchObject({
       advantage: 'advantage',
       words: ['with Advantage (Gnomish Cunning)'],

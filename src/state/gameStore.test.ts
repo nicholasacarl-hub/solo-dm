@@ -107,6 +107,24 @@ describe('refreshClassEditions', () => {
     expect(await game().refreshClassEditions()).toBe(false);
   });
 
+  it("records a book subclass's edition on the SRD Fighter, the hero's only imported option, as is (srd:rule:fighter-champion-remarkable-athlete; srd:subclass:champion)", async () => {
+    // The engine reads a subclass's edition (an older Remarkable Athlete isn't counted), so it is kept in step too.
+    const subclassRef = { sourceId: 'gloam', sourceTitle: GLOAMWOOD_TITLE, entryId: 'lib:gloam:subclass:ember-warden', kind: 'subclass' as const, entryName: 'Ember Warden', textHash: '', textCopied: false };
+    const classes = [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10 as const, casterType: 'none' as const, subclass: 'Ember Warden', subclassId: 'lib:gloam:subclass:ember-warden', subclassRef }];
+    const graph = await seedCampaign('a', { character: { classes } });
+    const storedCharacter = await db.characters.get(graph.character?.id as string);
+    await game().loadCampaign('a-camp');
+    await vi.waitFor(() => expect(game().character?.classes[0].subclassRef?.format).toBe('2024'));
+    await whenPersisted();
+    const after = await db.characters.get(graph.character?.id as string);
+    expect(after?.classes).toEqual([{ ...classes[0], subclassRef: { ...subclassRef, format: '2024' } }]);
+    expect(after?.hp).toEqual(storedCharacter?.hp);
+    expect(after?.updatedAt).toBe(storedCharacter?.updatedAt);
+    expect(game().pendingDmNotices.filter((n) => n.includes('Hit Point maximum rose'))).toEqual([]);
+    // Run again: nothing to change.
+    expect(await game().refreshClassEditions()).toBe(false);
+  });
+
   it("adds Draconic Resilience's Hit Points the Sorcerer levels gained before missed, once, with a normal save and a DM notice", async () => {
     const ref = { sourceId: 'gloam', sourceTitle: GLOAMWOOD_TITLE, entryId: 'lib:gloam:class:sorcerer', kind: 'class' as const, entryName: 'Sorcerer', textHash: '', textCopied: false };
     const classes = [{ classId: 'lib:gloam:class:sorcerer', name: 'Sorcerer', level: 5, hitDie: 6 as const, casterType: 'full' as const, spellcastingAbility: 'cha' as const, ref }];

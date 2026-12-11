@@ -237,9 +237,10 @@ export interface GameStoreActions {
    */
   restoreImportedText(): Promise<RestoreReport | null>;
   /**
-   * Bring the loaded character's imported classes' editions in step with their books' records (withClassEditions:
-   * the engine's class rules read them). Loads @/data with a dynamic import and writes the character AS IS, as
-   * restoreImportedText does. Resolves true when anything changed.
+   * Bring the loaded character's imported classes' and subclasses' editions in step with their books' records
+   * (withClassEditions: the engine's class rules read them), a book's subclass on an SRD class included. Loads @/data
+   * with a dynamic import and writes the character AS IS, as restoreImportedText does. Resolves true when anything
+   * changed.
    */
   refreshClassEditions(): Promise<boolean>;
   /**
@@ -735,7 +736,7 @@ export const useGame = create<GameStore>()((set, get) => ({
       // A device that has the book fills its text back into the sheet (spec §7.4). This covers GitHub pulls and
       // bundle imports too, since both reload the campaign. It never touches the campaign row.
       void get().restoreImportedText().catch(noop);
-      // Its imported classes' editions too, for the class rules (a hero made before refs recorded them).
+      // Its book classes' and subclasses' editions too, for the class rules (a hero made before refs recorded them).
       void get().refreshClassEditions().catch(noop);
     } catch (error) {
       if (token !== loadToken) return;
@@ -1300,7 +1301,7 @@ export const useGame = create<GameStore>()((set, get) => ({
 
   async refreshClassEditions() {
     const { campaign, character } = get();
-    if (!campaign || !character || !character.classes.some((cl) => cl.ref && cl.classId.startsWith('lib:'))) return false;
+    if (!campaign || !character || !character.classes.some((cl) => (cl.ref && cl.classId.startsWith('lib:')) || (cl.subclassRef && cl.subclassId?.startsWith('lib:')))) return false;
     const replacement = replacementOf(campaign.id);
     const data = await import('@/data');
     const builder = await data.loadBuilderData();
