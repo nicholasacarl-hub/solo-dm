@@ -1226,6 +1226,15 @@ export function syncArmorClass(before: Character, after: Character, catalog: rea
   });
 }
 
+/**
+ * syncArmorClass's step 5 warning (an AC set by hand kept while gear and features now give another: "AC kept at 17: it
+ * differs from the 16 that gear and features gave, …"), for a caller that checks such an AC itself over a whole change.
+ * Matches the words built above, and no other warning of theirs.
+ */
+export function isKeptAcWarning(e: GameEvent): boolean {
+  return e.type === 'warning' && /^AC kept at \d+: it differs from the \d+ that gear and features gave\b/.test(e.message);
+}
+
 // ---------------------------------------------------------------------------
 // Player roll requests
 // ---------------------------------------------------------------------------

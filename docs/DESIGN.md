@@ -590,7 +590,8 @@ still reaches every speed on the map. Every reader takes these numbers: the map 
 the raised Speed and a granted walk, less the penalties, and Dash follows), the status line ("Speed 45 ft (Unarmored
 Movement)", printed for a hero with one of the features even while gear suspends it), the sheet text ("45 ft (base 30
 ft; Unarmored Movement: +15 ft)", or "(base 30 ft; Unarmored Movement: no +15 ft in armor or with a Shield)"), the Speed
-tile (the base and the danger border only below the raised Speed; its title and a screen reader get the notes), Senses &
+tile (the base and the danger border only below the raised Speed; its title, a screen reader and the line a press
+shows under the tiles get the notes, for any hero (one without these features too: "Exhaustion 1: −5 ft")), Senses &
 size (Roving's speeds), the gear notices ("AC 13 → 12; Speed 45 → 30 ft", for any hero whose Speed the change moves), a
 level-up ("Speed 40 ft → 45 ft (Unarmored Movement)": the engine's event, the dialog's notice and Summary, `level_up`'s
 result) and `update_character` speed and a transformation's change to it, whose results say the number set is the Speed
@@ -1210,7 +1211,10 @@ keeps the AC in step after features_add (Defense); an AC set by hand (its formul
 note of what the gear and features give, even when they now give the same (it may have counted a spell), and that
 armor with unknown stats gives nothing to compare; any other AC they didn't give (the app's own from before it counted
 SRD magic armor) stays too, never called set by hand, and with nothing said once they give it; an armor_class in the
-same call is final. A species trait or class feature the DM adds (a level_up extra is one) is a book feat of its name
+same call is final. That note, or an AC the check moves, is the DM's one word on the AC for the call's steps before
+it: their own kept-AC warnings ("AC kept at 17: it differs from the 16 …", `isKeptAcWarning`) stay in the play log
+only, and the AC spells' step after it keeps its own. A species trait or class feature the DM adds (a level_up extra
+is one) is a book feat of its name
 only by the feat's own words, and only when they outnumber a book part's of its name (see Provenance below): a trait's
 own text that shares a sentence with the feat stays the trait's. A rewrite in the words of the feature it rewrites (a
 trait or a class's printed fighting style resent as the sheet holds it, or a ruling quoting it) keeps that feature's
