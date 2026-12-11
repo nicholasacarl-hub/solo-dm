@@ -369,6 +369,11 @@ feature is found as the Champion's critical range is (`hasAdvantageFeature`: the
 class standing in, or a feature of its name), but a Danger Sense or Remarkable Athlete copied from the hero's own
 class or subclass of a book not recorded as 2024 isn't counted: an older edition prints them with other rules (its
 Feral Instinct gives the same Advantage), and a book read before these names had an import notice never showed one.
+An older edition's Danger Sense still gives a narrower Advantage of its own, so a Dexterity save the dice decide
+without Advantage notes it for the DM unless the hero is Incapacitated ("Check: Danger Sense: Advantage on some saving
+throws; see the trait."), and the DM instructions say it is only noted; an older Remarkable Athlete gives no
+Advantage, so nothing is noted for it. Only a class's ref is kept in step with its book (`withClassEditions`), so a
+subclass ref that records no edition (one taken before refs recorded them) reads its class's of the same book.
 Brave, Fey Ancestry and Dwarven Resilience hang on what the save is against, so a save the dice decide without
 Advantage notes them for the DM ("Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed
 condition."; for a book's species not recorded as 2024, "Advantage on some saving throws; see the trait."). The DM

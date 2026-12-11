@@ -164,16 +164,18 @@ describe('buildSystemPrompt', () => {
     expect(advantage).toContain('the app applies only what it tracks, and names it in the result');
     // What the app applies, start_combat's Initiative roll included, and what it only notes, after the roll, on a save
     // (srd:species:gnome; srd:rule:barbarian-danger-sense; srd:rule:fighter-champion-remarkable-athlete;
-    // srd:rule:barbarian-feral-instinct; srd:species:halfling; srd:species:elf; srd:species:dwarf).
+    // srd:rule:barbarian-feral-instinct; srd:species:halfling; srd:species:elf; srd:species:dwarf). An older edition's
+    // Danger Sense, which the app doesn't count, is one it only notes: the DM isn't left thinking the app applied it.
     expect(advantage).toContain(
-      "Halfling Luck, a Champion's critical range, and the Advantage of Gnomish Cunning (Intelligence, Wisdom and Charisma saves), Danger Sense (Dexterity saves, unless the hero is Incapacitated), Remarkable Athlete (Initiative, and Athletics checks made with Strength) and Feral Instinct (Initiative), start_combat's Initiative roll included.",
+      "Halfling Luck, a Champion's critical range, and the Advantage of Gnomish Cunning (Intelligence, Wisdom and Charisma saves), Danger Sense (Dexterity saves, unless the hero is Incapacitated; an older edition's is only noted, after the roll), Remarkable Athlete (Initiative, and Athletics checks made with Strength) and Feral Instinct (Initiative), start_combat's Initiative roll included.",
     );
     expect(advantage).toContain(
       'Pass anything else before the roll: Brave (Frightened), Fey Ancestry (Charmed) or Dwarven Resilience (Poisoned) on a save to avoid or end that condition, Frightened or Grappled when it applies (the result only notes them, after the roll), another trait or feature (such as Rage), help, the fiction; passing one the app also applies changes nothing.',
     );
-    // A save trait the DM missed: the save is asked again, the first roll set aside whatever it showed.
+    // A save trait the DM missed, a noted Danger Sense included: the save is asked again, the first roll set aside
+    // whatever it showed.
     expect(advantage).toContain(
-      "If the result notes Brave, Fey Ancestry or Dwarven Resilience on a save that was to avoid or end that condition and you didn't count it, ask for the save again with it counted before you narrate: only the new roll counts, whatever the first showed.",
+      "If the result notes Brave, Fey Ancestry or Dwarven Resilience on a save that was to avoid or end that condition, or Danger Sense on a save its text covers, and you didn't count it, ask for the save again with it counted before you narrate: only the new roll counts, whatever the first showed.",
     );
     // One Advantage state per roll: the DM's own circumstances that hold both cancel what the app adds too
     // (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack).

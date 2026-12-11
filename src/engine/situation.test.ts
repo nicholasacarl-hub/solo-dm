@@ -370,6 +370,46 @@ describe('traits the app applies on its own, and the ones it notes for the DM', 
     expect(adv({ ...book('2014'), features: [trait('Danger Sense', 'Barbarian 2', 'class')] }, save('dex'))).toEqual(['Danger Sense']);
   });
 
+  it("an older edition's Danger Sense, not counted, is noted for the DM on a Dexterity save the dice decide without Advantage; an older Remarkable Athlete isn't (srd:rule:barbarian-danger-sense; srd:condition:incapacitated; srd:rule:fighter-champion-remarkable-athlete)", () => {
+    const older = { ...NONE, notes: ['Danger Sense: Advantage on some saving throws; see the trait.'] };
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex'))).toEqual(older);
+    expect(rollSituation(book(undefined, 'Danger Sense'), save('dex'))).toEqual(older);
+    // The trait would cancel a Disadvantage; Advantage already holds, so it would change nothing.
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex', { advantage: 'disadvantage' }))).toEqual(older);
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex', { advantage: 'advantage' }))).toEqual(NONE);
+    // Not another save, not while Incapacitated, not without the copy.
+    expect(rollSituation(book('2014', 'Danger Sense'), save('str'))).toEqual(NONE);
+    expect(rollSituation({ ...book('2014', 'Danger Sense'), conditions: [{ id: 'incapacitated' }] }, save('dex'))).toEqual(NONE);
+    expect(rollSituation(book('2014'), save('dex'))).toEqual(NONE);
+    // Counted ones carry their Advantage and no note: a 2024 book's copy, or the hero's SRD Barbarian levels.
+    expect(rollSituation(book('2024', 'Danger Sense'), save('dex'))).toEqual({ ...NONE, advantage: ['Danger Sense'] });
+    const multiclass = book('2014', 'Danger Sense');
+    expect(rollSituation({ ...multiclass, classes: [...multiclass.classes, cls('Barbarian', 2, { hitDie: 12 })] }, save('dex'))).toEqual({ ...NONE, advantage: ['Danger Sense'] });
+    // The sheet's own roll: in the DM's notice only.
+    const plan = planUnpromptedRoll(book('2014', 'Danger Sense'), req({ rollType: 'save', ability: 'dex', reason: 'Unprompted roll' }));
+    expect(finishUnpromptedRoll(plan, rollD20Test(2, { rng: { next: () => 0.5 } }))).toMatchObject({ words: [], notes: ['Check: ' + older.notes[0]] });
+    // An older Remarkable Athlete gives no Advantage: nothing to note.
+    expect(rollSituation(bookChampion('2014'), initiative)).toEqual(NONE);
+    expect(rollSituation(bookChampion('2014'), req({ skill: 'athletics' }))).toEqual(NONE);
+  });
+
+  it("a subclass ref that records no edition reads its class's of the same book, the ref kept in step (srd:rule:fighter-champion-remarkable-athlete)", () => {
+    /** The book's Champion, taken before refs recorded editions, on a Fighter of `sourceId` recorded as `format`. */
+    const unmarked = (format: '2024' | '2014', sourceId = 'lamp') => {
+      const hero = bookChampion();
+      return { ...hero, classes: hero.classes.map((cl) => ({ ...cl, ref: { ...lampRef('lib:lamp:class:fighter', 'class', 'Fighter', format), sourceId } })) };
+    };
+    expect(adv(unmarked('2024'), initiative)).toEqual(['Remarkable Athlete']);
+    expect(adv(unmarked('2024'), req({ skill: 'athletics' }))).toEqual(['Remarkable Athlete']);
+    expect(adv(unmarked('2014'), initiative)).toEqual([]);
+    // Another book's class says nothing of the subclass's edition: unmarked, it isn't 2024.
+    expect(adv(unmarked('2024', 'another'), initiative)).toEqual([]);
+    // A subclass ref that records its edition keeps it: an older subclass on a 2024 book's Fighter.
+    const mixed = bookChampion('2014');
+    const fighter2024 = { ...mixed, classes: mixed.classes.map((cl) => ({ ...cl, ref: lampRef('lib:lamp:class:fighter', 'class', 'Fighter', '2024') })) };
+    expect(adv(fighter2024, initiative)).toEqual([]);
+  });
+
   it('Brave, Fey Ancestry and Dwarven Resilience: a note on a save the dice decide without Advantage, of any ability (srd:species:halfling; srd:species:elf; srd:species:dwarf; srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)', () => {
     const fey = 'Fey Ancestry: Advantage on saving throws to avoid or end the Charmed condition.';
     for (const a of ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const) {

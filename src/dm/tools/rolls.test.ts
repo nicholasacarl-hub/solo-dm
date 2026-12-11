@@ -161,6 +161,29 @@ describe("the hero's traits on the DM's rolls: request_player_roll and start_com
     );
   });
 
+  it("an older edition's Danger Sense isn't applied, but a Dexterity save without Advantage notes it for the DM (srd:rule:barbarian-danger-sense)", async () => {
+    const blast = { roll_type: 'save', ability: 'dex', dc: 15, reason: 'Leap clear of the blast' };
+    const book = { sourceId: 'lamp', sourceTitle: 'The Lamp Folio', entryId: 'lib:lamp:class:barbarian', kind: 'class' as const, entryName: 'Barbarian', textHash: '', textCopied: false };
+    /** The Lamp Folio's older Barbarian 7 and the Danger Sense copied from it (its ref names the class). */
+    const older = () =>
+      human({
+        classes: [{ classId: 'lib:lamp:class:barbarian', name: 'Barbarian', level: 7, hitDie: 12, casterType: 'none', ref: { ...book, format: '2014' } }],
+        features: [{ id: 'ds', name: 'Danger Sense', source: 'class', sourceName: 'Barbarian', description: '', ref: { ...book, part: 'Danger Sense' } }],
+        spellcasting: undefined,
+      });
+    let h = heroSetup(older(), 3, 18);
+    let out = await h.run('request_player_roll', blast);
+    expect(out.content).toContain('\nCheck: Danger Sense: Advantage on some saving throws; see the trait.');
+    expect(out.content).not.toContain(SHEET);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 3, advantage: 'normal' } });
+
+    // The DM counted it: no note.
+    h = heroSetup(older(), 3, 18);
+    out = await h.run('request_player_roll', { ...blast, advantage: 'advantage' });
+    expect(out.content).not.toContain('Check: Danger Sense');
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 18, advantage: 'advantage' } });
+  });
+
   it("Feral Instinct on the hero's Initiative, request_player_roll's and start_combat's, NPC initiative as before (srd:rule:barbarian-feral-instinct; srd:rule:surprise)", async () => {
     let h = heroSetup(barbarian(7), 5, 15);
     let out = await h.run('request_player_roll', { roll_type: 'initiative', reason: 'Ambush at the ford' });

@@ -551,12 +551,16 @@ const EDITION_BOUND: ReadonlySet<AdvantageFeature> = new Set(['Danger Sense', 'R
 /**
  * A feature copied from one of the hero's own book classes or subclasses whose edition isn't recorded as 2024: a copy's
  * ref names the option it came from (refFor), and the class entry's ref for that option records the edition, an
- * unmarked one read as not 2024 (rulesClassFor).
+ * unmarked one read as not 2024 (rulesClassFor). Only a class's ref is kept in step (withClassEditions), so a subclass
+ * ref that records none (taken before refs recorded editions) reads its class's when both are of the same book.
  */
 function fromOlderBookEntry(c: Character, f: Feature): boolean {
   const entryId = f.ref?.entryId;
   if (!entryId) return false;
-  return c.classes.some((cl) => [cl.ref, cl.subclassRef].some((r) => r !== undefined && r.entryId === entryId && r.format !== '2024'));
+  return c.classes.some(({ ref, subclassRef }) => {
+    const sub = subclassRef && !subclassRef.format && ref && ref.sourceId === subclassRef.sourceId ? { ...subclassRef, format: ref.format } : subclassRef;
+    return [ref, sub].some((r) => r !== undefined && r.entryId === entryId && r.format !== '2024');
+  });
 }
 
 /**
@@ -571,6 +575,14 @@ export function hasAdvantageFeature(c: Character, feature: AdvantageFeature): bo
   if (hasFeatureBase(counted, feature)) return true;
   if (feature === 'Remarkable Athlete') return championLevel(c) >= 3;
   return classLevelOf(c, 'Barbarian') >= (feature === 'Danger Sense' ? 2 : 7);
+}
+
+/**
+ * A feature of that name on the sheet that hasAdvantageFeature doesn't count (a copy from an older edition's class or
+ * subclass of the hero's): its own text says what it gives, so the DM judges it.
+ */
+export function hasUncountedFeature(c: Character, feature: AdvantageFeature): boolean {
+  return !hasAdvantageFeature(c, feature) && hasFeatureBase(c, feature);
 }
 
 /** A class feature's standing bonus to walking Speed, while it is in force. */

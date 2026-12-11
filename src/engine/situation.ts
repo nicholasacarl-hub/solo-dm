@@ -25,7 +25,7 @@ import { nameKey } from '@/lib/id';
 import { wornArmor } from './armorData';
 import { AUTO_FAIL_STR_DEX_SAVES, conditionKey, conditionName } from './conditions';
 import { applyAttackRollRules, rerollNaturalOne, type Rng } from './dice';
-import { attackCritRange, findAttack, hasAdvantageFeature, hasArmorTraining, isIncapacitated } from './rules';
+import { attackCritRange, findAttack, hasAdvantageFeature, hasArmorTraining, hasUncountedFeature, isIncapacitated } from './rules';
 
 export interface RollSituation {
   /** Sources of Advantage, e.g. "Invisible", "Gnomish Cunning". */
@@ -196,6 +196,9 @@ export function rollSituation(c: Character, req: PlayerRollRequest): RollSituati
       if (!hasSpeciesTrait(c, trait, species)) continue;
       situation.notes.push(srd ? `${trait}: Advantage on saving throws to avoid or end the ${condition} condition.` : `${trait}: Advantage on some saving throws; see the trait.`);
     }
+    // An older edition's Danger Sense isn't counted (hasUncountedFeature), but its own, narrower Advantage is the DM's
+    // to judge: a note on the Dexterity saves the SRD's would cover.
+    if (ability === 'dex' && !isIncapacitated(c) && hasUncountedFeature(c, 'Danger Sense')) situation.notes.push('Danger Sense: Advantage on some saving throws; see the trait.');
   }
 
   for (const worn of wornArmor(c.inventory).known) {
