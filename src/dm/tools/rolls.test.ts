@@ -1,7 +1,8 @@
 /**
  * The DM's roll tools on the real engine: a damage total below 0 counts as 0, in the tool result and in the log
  * (srd:rule:damage-and-healing-damage-rolls, SRD 5.2.1 "Damage Rolls": "If there's a penalty to the damage, it's
- * possible to deal 0 damage but not negative damage."). Other rolls keep their totals.
+ * possible to deal 0 damage but not negative damage."). Other rolls keep their totals. The hero's traits apply to
+ * request_player_roll and to start_combat's Initiative roll as they do to the sheet's rolls (engine rollSituation).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ vi.mock('@/data', () => import('../testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 
 import { sampleCharacter } from '@/test/fixtures';
+import type { Character } from '@/types';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { setupHarness } from '../testing/harness';
 import type { ToolContext } from './context';
@@ -98,5 +100,123 @@ describe('what the tool result names and repeats', () => {
     const out = await h.run('request_player_roll', { roll_type: 'custom', expression: '4d6dl1', reason: 'A new ability score' });
     expect(out.content).toBe('Roll 4d6dl1: 3 [4d6 (1, 1, 1, ~~1~~) = 3]');
     expect(h.lastRoll()).toMatchObject({ purpose: 'Roll 4d6dl1 — A new ability score', rollType: 'custom', roll: { expression: '4d6kh3', total: 3 } });
+  });
+});
+
+describe("the hero's traits on the DM's rolls: request_player_roll and start_combat (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)", () => {
+  /** Auto mode on the real engine; the d20s show `faces` in turn, then 10 (randomInt reads ⌊next × 20⌋). */
+  function heroSetup(character: Character, ...faces: number[]) {
+    const h = setupHarness({ withSession: true, campaignSettings: { playerRollMode: 'auto' }, character });
+    setDmDeps({ rng: { next: () => ((faces.shift() ?? 10) - 0.5) / 20 } });
+    const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status: vi.fn() };
+    const playerRoll = () => h.s().log.filter((e) => e.kind === 'roll' && e.actor === 'player').at(-1);
+    return { ...h, playerRoll, run: (name: string, input: unknown) => runTool(name, input, ctx) };
+  }
+  const human = (extra: Partial<Character> = {}) => sampleCharacter({ species: 'Human', speciesId: 'srd:species:human', features: [], ...extra });
+  const gnome = () =>
+    human({ species: 'Gnome (Rock Gnome lineage)', speciesId: 'srd:species:gnome', features: [{ id: 'gc', name: 'Gnomish Cunning', source: 'species', sourceName: 'Gnome', description: '' }] });
+  const barbarian = (level: number, extra: Partial<Character> = {}) =>
+    human({ classes: [{ classId: 'srd:class:barbarian', name: 'Barbarian', level, hitDie: 12, casterType: 'none' }], spellcasting: undefined, ...extra });
+  const champion = () =>
+    human({ classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10, casterType: 'none', subclass: 'Champion', subclassId: 'srd:subclass:champion' }], spellcasting: undefined });
+  const SHEET = "The hero's sheet adds";
+  const FEY = '\nCheck: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed condition.';
+  const WOLF = { name: 'Wolf', side: 'enemy', ac: 13, hp_max: 11, initiative_bonus: 2 };
+
+  it("Gnomish Cunning on a Wisdom save, named, and a DM's own Advantage changes nothing (srd:species:gnome)", async () => {
+    const lure = { roll_type: 'save', ability: 'wis', dc: 13, reason: 'Resist the lure' };
+    let h = heroSetup(gnome(), 4, 16);
+    let out = await h.run('request_player_roll', lure);
+    expect(out.content).toContain(`\n${SHEET} Advantage (Gnomish Cunning), so this is rolled with Advantage (they don't stack; one of each cancels out).`);
+    expect(h.playerRoll()).toMatchObject({ rollType: 'save', roll: { natural: 16, total: 19, advantage: 'advantage' } });
+
+    h = heroSetup(gnome(), 4, 16);
+    out = await h.run('request_player_roll', { ...lure, advantage: 'advantage' });
+    expect(out.content).toContain(`${SHEET} Advantage (Gnomish Cunning); you asked for Advantage, so this is rolled with Advantage (they don't stack; one of each cancels out).`);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 16, advantage: 'advantage' } });
+
+    // Not a Dexterity save.
+    h = heroSetup(gnome(), 4, 16);
+    out = await h.run('request_player_roll', { roll_type: 'save', ability: 'dex', dc: 13, reason: 'Dodge the falling net' });
+    expect(out.content).not.toContain(SHEET);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 4, advantage: 'normal' } });
+  });
+
+  it('Danger Sense on a Dexterity save from Barbarian 2, not while Incapacitated, cancelled by Restrained (srd:rule:barbarian-danger-sense; srd:condition:incapacitated; srd:condition:restrained)', async () => {
+    const blast = { roll_type: 'save', ability: 'dex', dc: 15, reason: 'Leap clear of the blast' };
+    let h = heroSetup(barbarian(2), 3, 18);
+    let out = await h.run('request_player_roll', blast);
+    expect(out.content).toContain(`${SHEET} Advantage (Danger Sense), so this is rolled with Advantage (they don't stack; one of each cancels out).`);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 18, advantage: 'advantage' } });
+
+    h = heroSetup(barbarian(2, { conditions: [{ id: 'incapacitated' }] }), 3, 18);
+    out = await h.run('request_player_roll', blast);
+    expect(out.content).not.toContain(SHEET);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 3, advantage: 'normal' } });
+
+    h = heroSetup(barbarian(2, { conditions: [{ id: 'restrained' }] }), 3, 18);
+    out = await h.run('request_player_roll', blast);
+    expect(out.content).toContain(
+      `${SHEET} Advantage (Danger Sense) and Disadvantage (Restrained), so this is rolled with a normal roll (they don't stack; one of each cancels out).`,
+    );
+  });
+
+  it("Feral Instinct on the hero's Initiative, request_player_roll's and start_combat's, NPC initiative as before (srd:rule:barbarian-feral-instinct; srd:rule:surprise)", async () => {
+    let h = heroSetup(barbarian(7), 5, 15);
+    let out = await h.run('request_player_roll', { roll_type: 'initiative', reason: 'Ambush at the ford' });
+    expect(out.content).toContain(`${SHEET} Advantage (Feral Instinct), so this is rolled with Advantage (they don't stack; one of each cancels out).`);
+
+    // The Wolf's d20 comes after the hero's two, from the same rng, as before.
+    h = heroSetup(barbarian(7), 5, 15);
+    out = await h.run('start_combat', { encounter_name: 'Wolves at the ford', combatants: [WOLF] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain(
+      `Mira Voss: initiative 17\n${SHEET} Advantage (Feral Instinct), so this is rolled with Advantage (they don't stack; one of each cancels out).\nWolf: initiative 12 [d20 (10) + 2 = 12]`,
+    );
+    expect(h.playerRoll()).toMatchObject({ rollType: 'initiative', roll: { natural: 15, total: 17, advantage: 'advantage' } });
+
+    // Surprised: the Disadvantage start_combat asks for cancels Feral Instinct's Advantage, one d20 each.
+    h = heroSetup(barbarian(7), 5, 15);
+    out = await h.run('start_combat', { encounter_name: 'Wolves at the ford', combatants: [WOLF], player_surprised: true });
+    expect(out.content).toContain(
+      `Mira Voss: initiative 7\n${SHEET} Advantage (Feral Instinct); you asked for Disadvantage, so this is rolled with a normal roll (they don't stack; one of each cancels out).\nWolf: initiative 17 [d20 (15) + 2 = 17]`,
+    );
+  });
+
+  it('Remarkable Athlete on a Strength (Athletics) check, not a Dexterity one (srd:rule:fighter-champion-remarkable-athlete)', async () => {
+    const climb = { roll_type: 'skill', skill: 'athletics', dc: 12, reason: 'Climb the wet wall' };
+    let h = heroSetup(champion(), 6, 14);
+    let out = await h.run('request_player_roll', climb);
+    expect(out.content).toContain(`${SHEET} Advantage (Remarkable Athlete), so this is rolled with Advantage (they don't stack; one of each cancels out).`);
+
+    h = heroSetup(champion(), 6, 14);
+    out = await h.run('request_player_roll', { ...climb, ability: 'dex' });
+    expect(out.content).not.toContain(SHEET);
+  });
+
+  it("an Elf's save without Advantage notes Fey Ancestry for the DM; one asked with Advantage doesn't; an automatic failure reads exactly as before (srd:species:elf; srd:condition:stunned)", async () => {
+    let h = heroSetup(sampleCharacter(), 9);
+    let out = await h.run('request_player_roll', { roll_type: 'save', ability: 'con', dc: 12, reason: 'Hold the spell' });
+    expect(out.content).toContain(FEY);
+    expect(out.content).not.toContain(SHEET);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 9, advantage: 'normal' } });
+
+    const siren = { roll_type: 'save', ability: 'wis', dc: 13, reason: 'Resist the siren' };
+    h = heroSetup(sampleCharacter(), 9, 12);
+    out = await h.run('request_player_roll', { ...siren, advantage: 'advantage' });
+    expect(out.content).not.toContain('Check: Fey Ancestry');
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 12, advantage: 'advantage' } });
+
+    // Fey Ancestry would cancel a Disadvantage, so the note stays.
+    h = heroSetup(sampleCharacter(), 9, 12);
+    out = await h.run('request_player_roll', { ...siren, advantage: 'disadvantage' });
+    expect(out.content).toContain(FEY);
+    expect(h.playerRoll()).toMatchObject({ roll: { natural: 9, advantage: 'disadvantage' } });
+
+    h = heroSetup(sampleCharacter({ conditions: [{ id: 'stunned' }] }));
+    out = await h.run('request_player_roll', { roll_type: 'save', ability: 'dex', dc: 15, reason: 'A falling portcullis' });
+    expect(out.content).toBe(
+      'Dexterity saving throw: automatic failure vs DC 15 — Stunned: automatically fails Strength and Dexterity saving throws. No dice were rolled.',
+    );
   });
 });

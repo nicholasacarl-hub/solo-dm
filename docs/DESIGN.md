@@ -360,6 +360,23 @@ from the sheet unasked (a save, a check, an attack, a death save) follows the sa
 Disadvantage, a Strength or Dexterity save a condition fails is not rolled, Luck rerolls a natural 1 (on physical dice
 the dialog asks again) and a Champion's 19 is a Critical Hit; the toast and the DM's notice say what applied, and only
 the DM's notice carries the notes the DM must judge ("Check: …"). A roll nothing changes reads as before.
+The app also gives four traits' Advantage on its own, named as Poisoned is ("with Advantage (Gnomish Cunning)"), on
+the DM's requests, `start_combat`'s Initiative roll for the hero and the sheet's rolls alike: Gnomish Cunning on
+Intelligence, Wisdom and Charisma saves, Danger Sense on Dexterity saves unless the hero is Incapacitated, Remarkable
+Athlete on Initiative and Strength (Athletics) checks, and Feral Instinct on Initiative. Gnomish Cunning is a feature
+of its name from any source, or the species while the sheet records no species trait (as Luck is found); a class
+feature is found as the Champion's critical range is (`hasAdvantageFeature`: the class's own levels, a 2024 book's
+class standing in, or a feature of its name), but a Danger Sense or Remarkable Athlete copied from the hero's own
+class or subclass of a book not recorded as 2024 isn't counted: an older edition prints them with other rules (its
+Feral Instinct gives the same Advantage), and a book read before these names had an import notice never showed one.
+Brave, Fey Ancestry and Dwarven Resilience hang on what the save is against, so a save the dice decide without
+Advantage notes them for the DM ("Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed
+condition."; for a book's species not recorded as 2024, "Advantage on some saving throws; see the trait."). The DM
+instructions name all seven, say to ask for a save again when a noted trait was missed, and say what to pass when the
+DM's own circumstances give both Advantage and Disadvantage (the roll has neither, whatever the app adds). A session
+started before that keeps its frozen prompt, which tells the DM to pass Gnomish Cunning and Danger Sense: passing them
+changes nothing, but any of the four netted into "normal" against a Disadvantage the app doesn't track now rolls with
+Advantage.
 
 **Hit Point maximum adjustments.** `hp.max` stays the maximum in force, so every reader (healing's cap, Hit Point
 Dice, the Long Rest refill, massive damage, the dying rules, Bloodied, the map and tracker, older devices through sync)

@@ -2,7 +2,7 @@
  * Name notices (spec §3.9.2), added by detectStructure and the runner, which can see the rules index:
  * `info` name-collision when the SRD or another book has the same kind and name, and `warn` engine-name
  * for the names the engine treats specially (the name checks in engine/rules.ts, engine/character.ts,
- * engine/progression.ts and ui/builder/origin.ts). App-written messages; pure.
+ * engine/progression.ts, engine/situation.ts and ui/builder/origin.ts). App-written messages; pure.
  *
  * Owner: E2.
  */
@@ -12,8 +12,8 @@ import { quote, warning } from './normalize/text';
 
 /** Names the engine gives an automatic effect to (spec §3.9.2). */
 export const ENGINE_NAMES = [
-  'Alert', 'Aura of Protection', 'Defense', 'Draconic Resilience', 'Improved Critical', 'Luck', 'Skilled', 'Superior Critical', 'Tough',
-  'Unarmored Defense',
+  'Alert', 'Aura of Protection', 'Danger Sense', 'Defense', 'Draconic Resilience', 'Feral Instinct', 'Gnomish Cunning',
+  'Improved Critical', 'Luck', 'Remarkable Athlete', 'Skilled', 'Superior Critical', 'Tough', 'Unarmored Defense',
 ] as const;
 const ENGINE_KEYS = new Map(ENGINE_NAMES.map((n) => [nameKey(n), n]));
 /**
@@ -21,6 +21,11 @@ const ENGINE_KEYS = new Map(ENGINE_NAMES.map((n) => [nameKey(n), n]));
  * Hit Points.
  */
 const FEAT_ONLY: ReadonlySet<string> = new Set(['Alert', 'Tough']);
+/**
+ * Names the engine doesn't count on an older edition's class or subclass that prints them (engine/rules.ts
+ * hasAdvantageFeature: their rules differ there): no notice for them there.
+ */
+const EDITION_BOUND: ReadonlySet<string> = new Set(['Danger Sense', 'Remarkable Athlete']);
 
 /** What the engine gives a name: the SRD option's automatic effect, or for Tough (no SRD feat) the numbers it counts. */
 const engineEffect = (engine: string): string =>
@@ -79,8 +84,11 @@ export function nameNotices(
   } else if (book) {
     out.push(warning('name-collision', 'info', `“${book.sourceName}” also has ${KIND_NOUN[record.kind]} called ${quote(record.name)}. Both stay in the Library.`, 'name'));
   }
+  // An older edition's class or subclass keeps its own Danger Sense and Remarkable Athlete: the app gives them nothing.
+  const older = (record.kind === 'class' || record.kind === 'subclass') && (record.data as { format?: string } | null)?.format !== '2024';
   for (const name of [record.name, ...partNames(record.data)]) {
     const engine = ENGINE_KEYS.get(nameKey(name));
+    if (engine && older && EDITION_BOUND.has(engine)) continue;
     // A species trait or class feature named Alert or Tough gets nothing from the engine: no reason to rename it.
     const featOnly = engine !== undefined && FEAT_ONLY.has(engine);
     if (engine && (!featOnly || (record.kind === 'feat' && name === record.name))) {

@@ -499,17 +499,22 @@ function hasFeatureBase(c: Character, name: string): boolean {
   return c.features.some((f) => nameKey(f.name) === key || nameKey(f.name.replace(/\s*\([^)]*\)\s*$/, '')) === key);
 }
 
+/** Fighter levels with the SRD Champion subclass, a 2024 book's Fighter standing in (rulesClassFor). */
+function championLevel(c: Character): number {
+  // By id when the entry has one (an imported "Champion" isn't the SRD's); by name for older sheets.
+  const isChampion = (cl: Character['classes'][number]) => (cl.subclassId ? cl.subclassId === 'srd:subclass:champion' : /champion/i.test(cl.subclass ?? ''));
+  return c.classes
+    .filter((cl) => rulesClassFor(cl)?.name === 'Fighter' && isChampion(cl))
+    .reduce((sum, cl) => sum + Math.max(0, toInt(cl.level)), 0);
+}
+
 /**
  * The lowest natural d20 that scores a Critical Hit with the hero's weapon and Unarmed Strike attacks:
  * 18 with Superior Critical (Champion 15), 19 with Improved Critical (Champion 3), else 20
  * (SRD 5.2.1 Fighter, "Fighter Subclass: Champion").
  */
 export function weaponCritRange(c: Character): number {
-  // By id when the entry has one (an imported "Champion" isn't the SRD's); by name for older sheets.
-  const isChampion = (cl: Character['classes'][number]) => (cl.subclassId ? cl.subclassId === 'srd:subclass:champion' : /champion/i.test(cl.subclass ?? ''));
-  const champion = c.classes
-    .filter((cl) => rulesClassFor(cl)?.name === 'Fighter' && isChampion(cl))
-    .reduce((sum, cl) => sum + Math.max(0, toInt(cl.level)), 0);
+  const champion = championLevel(c);
   if (champion >= 15 || hasFeatureBase(c, 'Superior Critical')) return 18;
   if (champion >= 3 || hasFeatureBase(c, 'Improved Critical')) return 19;
   return 20;
@@ -532,6 +537,40 @@ export function attackCritRange(c: Character, req: Pick<PlayerRollRequest, 'roll
   if (req.rollType !== 'attack') return 20;
   const range = weaponCritRange(c);
   return range < 20 && !isSpellAttack(c, req.attackName) ? range : 20;
+}
+
+/** The class features whose Advantage the app applies on its own (rollSituation). */
+export type AdvantageFeature = 'Danger Sense' | 'Feral Instinct' | 'Remarkable Athlete';
+
+/**
+ * Those an older edition prints under the same name with other rules (no Advantage, or a narrower one). Feral Instinct
+ * gives the same Advantage in either edition.
+ */
+const EDITION_BOUND: ReadonlySet<AdvantageFeature> = new Set(['Danger Sense', 'Remarkable Athlete']);
+
+/**
+ * A feature copied from one of the hero's own book classes or subclasses whose edition isn't recorded as 2024: a copy's
+ * ref names the option it came from (refFor), and the class entry's ref for that option records the edition, an
+ * unmarked one read as not 2024 (rulesClassFor).
+ */
+function fromOlderBookEntry(c: Character, f: Feature): boolean {
+  const entryId = f.ref?.entryId;
+  if (!entryId) return false;
+  return c.classes.some((cl) => [cl.ref, cl.subclassRef].some((r) => r !== undefined && r.entryId === entryId && r.format !== '2024'));
+}
+
+/**
+ * Whether the hero has one of those features, found as the critical range is: by the levels that grant it (Barbarian 2
+ * Danger Sense, srd:rule:barbarian-danger-sense; Barbarian 7 Feral Instinct, srd:rule:barbarian-feral-instinct;
+ * Champion 3 Remarkable Athlete, srd:rule:fighter-champion-remarkable-athlete), each class's own levels when
+ * multiclassed (srd:rule:multiclassing-class-features) and a 2024 book's class standing in; or by a feature of that
+ * name from any source, but for an EDITION_BOUND one copied from an older edition's class or subclass of the hero's.
+ */
+export function hasAdvantageFeature(c: Character, feature: AdvantageFeature): boolean {
+  const counted = EDITION_BOUND.has(feature) ? { ...c, features: c.features.filter((f) => !fromOlderBookEntry(c, f)) } : c;
+  if (hasFeatureBase(counted, feature)) return true;
+  if (feature === 'Remarkable Athlete') return championLevel(c) >= 3;
+  return classLevelOf(c, 'Barbarian') >= (feature === 'Danger Sense' ? 2 : 7);
 }
 
 /** A class feature's standing bonus to walking Speed, while it is in force. */

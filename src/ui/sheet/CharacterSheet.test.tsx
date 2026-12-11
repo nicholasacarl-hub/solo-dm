@@ -177,7 +177,7 @@ describe('CharacterSheet', () => {
     const entry = vi.mocked(useGame.getState().appendLog).mock.calls[0][0];
     expect(entry).toMatchObject({ kind: 'roll', manual: true });
     expect(entry.kind === 'roll' && entry.roll.total).toBe(11 + 5);
-    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
+    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice. Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed condition.']);
   });
 
   // srd:rule:damage-and-healing-damage-rolls: "it's possible to deal 0 damage but not negative damage."
@@ -381,7 +381,7 @@ describe('CharacterSheet — manual-roll dialog (physical dice)', () => {
     await user.click(logRoll);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(save).toHaveFocus();
-    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice.']);
+    expect(notices()).toEqual(['The player rolled INT save on their own: 16 (d20 (11) + 5 = 16), on physical dice. Check: Fey Ancestry: Advantage on saving throws to avoid or end the Charmed condition.']);
   });
 
   it('refuses a total the dice cannot roll, says what they can total, and stays open for one they can', async () => {
@@ -451,6 +451,8 @@ describe("CharacterSheet — the sheet's own d20 tests follow its rules", () => 
   const luck: Feature = { id: 'luck', name: 'Luck', source: 'species', sourceName: 'Halfling', description: '' };
   const halfling = (overrides: Partial<Character> = {}) => sampleCharacter({ species: 'Halfling', features: [luck], ...overrides });
   const champion = () => sampleCharacter({ classes: [{ classId: 'srd:class:fighter', name: 'Fighter', level: 3, hitDie: 10, casterType: 'none', subclass: 'Champion' }] });
+  const gnomishCunning: Feature = { id: 'gnomish-cunning', name: 'Gnomish Cunning', source: 'species', sourceName: 'Gnome', description: '' };
+  const gnome = () => sampleCharacter({ species: 'Gnome (Rock Gnome lineage)', speciesId: 'srd:species:gnome', features: [gnomishCunning] });
   const entries = () => vi.mocked(useGame.getState().appendLog).mock.calls.map(([entry]) => entry);
   const withToasts = () =>
     render(
@@ -664,6 +666,46 @@ describe("CharacterSheet — the sheet's own d20 tests follow its rules", () => 
     expect(entries()).toEqual([expect.objectContaining({ rollType: 'death-save', roll: expect.objectContaining({ natural: 15, total: 15 }) })]);
     expect(useGame.getState().character?.deathSaves).toMatchObject({ successes: 1, failures: 0 });
     expect(notices()).toEqual(['Player rolled a death saving throw: 15 — success (1 successes, 0 failures)']);
+  });
+
+  it("a Gnome's Intelligence save keeps the higher of two d20s, and the toast and the DM hear why (srd:species:gnome)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: gnome() });
+    queueRolls(4, 16);
+    withToasts();
+    await user.click(screen.getByRole('button', { name: 'Roll Intelligence saving throw' }));
+    expect(entries()).toEqual([
+      expect.objectContaining({ purpose: 'INT save (unprompted)', rollType: 'save', roll: expect.objectContaining({ natural: 16, total: 21, advantage: 'advantage' }) }),
+    ]);
+    expect(notices()).toEqual(['The player rolled INT save on their own: 21 (d20 (~~4~~, 16) + 5 = 21), with Advantage (Gnomish Cunning).']);
+    expect(screen.getByText('INT save: 21 (d20 (4 dropped, 16) + 5 = 21) — with Advantage (Gnomish Cunning)')).toBeInTheDocument();
+  });
+
+  it("on physical dice, a Gnome's save asks for the higher of two d20s and says why (srd:species:gnome)", async () => {
+    const user = userEvent.setup();
+    restoreFocus = emulateModalFocus();
+    resetFakeGame({ campaign: physical(), character: gnome() });
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Intelligence saving throw' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleDescription('Advantage: roll two d20s and enter the higher. With Advantage (Gnomish Cunning). Modifier: +5.');
+    await user.type(within(dialog).getByLabelText('d20 result'), '16{Enter}');
+    expect(entries()).toEqual([expect.objectContaining({ manual: true, roll: expect.objectContaining({ natural: 16, total: 21, advantage: 'advantage' }) })]);
+    expect(notices()).toEqual(['The player rolled INT save on their own: 21 (d20 (16) + 5 = 21), on physical dice, with Advantage (Gnomish Cunning).']);
+  });
+
+  it("a Champion's Athletics check has Advantage, an Arcana check none (srd:rule:fighter-champion-remarkable-athlete)", async () => {
+    const user = userEvent.setup();
+    resetFakeGame({ campaign: sampleCampaign(), character: champion() });
+    queueRolls(7, 12);
+    withToasts();
+    await user.click(screen.getByRole('button', { name: 'Roll Athletics check' }));
+    expect(entries()[0]).toMatchObject({ roll: { natural: 12, total: 11, advantage: 'advantage' } });
+    expect(notices()[0]).toBe('The player rolled athletics check on their own: 11 (d20 (~~7~~, 12) − 1 = 11), with Advantage (Remarkable Athlete).');
+    expect(screen.getByText('athletics check: 11 (d20 (7 dropped, 12) − 1 = 11) — with Advantage (Remarkable Athlete)')).toBeInTheDocument();
+    queueRolls(9);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    expect(notices()[1]).toBe('The player rolled arcana check on their own: 14 (d20 (9) + 5 = 14).');
   });
 });
 
