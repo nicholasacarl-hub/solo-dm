@@ -37,6 +37,22 @@ describe('nameNotices: a name the engine treats specially', () => {
       "The app gives anything named “Improved Critical” the SRD Improved Critical's automatic effect. Rename this one if it works differently.",
     ]);
   });
+
+  it("warns for the four names whose Advantage the app applies, not for a trait it only notes, nor for an older edition's own Danger Sense or Remarkable Athlete (srd:species:gnome; srd:rule:barbarian-danger-sense; srd:rule:barbarian-feral-instinct; srd:rule:fighter-champion-remarkable-athlete; srd:species:elf)", () => {
+    const says = (name: string) => `The app gives anything named “${name}” the SRD ${name}'s automatic effect. Rename this one if it works differently.`;
+    const messages = (kind: StructuredKind, name: string, extra: Record<string, unknown>) => engineNotices(kind, name, extra).map((w) => w.message);
+    expect(messages('species', 'Lantern Folk', { traits: [{ name: 'Gnomish Cunning', description: 'Invented.' }] })).toEqual([says('Gnomish Cunning')]);
+    for (const name of ['Danger Sense', 'Feral Instinct', 'Remarkable Athlete']) {
+      expect(messages('class', 'Lamp Keeper', { features: [{ name, level: 2, description: 'Invented.' }] }), name).toEqual([says(name)]);
+    }
+    expect(messages('species', 'Lantern Folk', { traits: [{ name: 'Fey Ancestry', description: 'Invented.' }] })).toEqual([]);
+    // An older edition's class or subclass keeps its own two (the app gives them nothing); its Feral Instinct reads the
+    // same in either edition, and anything else of the name, an older book's feat included, gets the effect.
+    const older = [{ name: 'Danger Sense', level: 2, description: 'Invented.' }, { name: 'Feral Instinct', level: 7, description: 'Invented.' }];
+    expect(messages('class', 'Lamp Keeper', { format: '2014', features: older })).toEqual([says('Feral Instinct')]);
+    expect(messages('subclass', 'Lamp Champion', { format: '2014', features: [{ name: 'Remarkable Athlete', level: 7, description: 'Invented.' }] })).toEqual([]);
+    expect(messages('feat', 'Danger Sense', { format: '2014' })).toEqual([says('Danger Sense')]);
+  });
 });
 
 describe('nameNotices: a record named like an SRD entry', () => {

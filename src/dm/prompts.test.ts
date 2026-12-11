@@ -162,7 +162,29 @@ describe('buildSystemPrompt', () => {
     const rolls = section(DM_INSTRUCTIONS, '## Rolls and rulings');
     const advantage = rolls.split('\n').find((line) => line.startsWith('- Advantage and Disadvantage')) ?? '';
     expect(advantage).toContain('the app applies only what it tracks, and names it in the result');
-    expect(advantage).toContain('Pass anything else before the roll: a trait or feature (Gnomish Cunning, Danger Sense, Dwarven Resilience)');
+    // What the app applies, start_combat's Initiative roll included, and what it only notes, after the roll, on a save
+    // (srd:species:gnome; srd:rule:barbarian-danger-sense; srd:rule:fighter-champion-remarkable-athlete;
+    // srd:rule:barbarian-feral-instinct; srd:species:halfling; srd:species:elf; srd:species:dwarf). An older edition's
+    // Danger Sense, which the app doesn't count, is one it only notes: the DM isn't left thinking the app applied it.
+    expect(advantage).toContain(
+      "Halfling Luck, a Champion's critical range, and the Advantage of Gnomish Cunning (Intelligence, Wisdom and Charisma saves), Danger Sense (Dexterity saves, unless the hero is Incapacitated; an older edition's is only noted, after the roll), Remarkable Athlete (Initiative, and Athletics checks made with Strength) and Feral Instinct (Initiative), start_combat's Initiative roll included.",
+    );
+    expect(advantage).toContain(
+      'Pass anything else before the roll: Brave (Frightened), Fey Ancestry (Charmed) or Dwarven Resilience (Poisoned) on a save to avoid or end that condition, Frightened or Grappled when it applies (the result only notes them, after the roll), another trait or feature (such as Rage), help, the fiction; passing one the app also applies changes nothing.',
+    );
+    // A save trait the DM missed, a noted Danger Sense included: the save is asked again, the first roll set aside
+    // whatever it showed.
+    expect(advantage).toContain(
+      "If the result notes Brave, Fey Ancestry or Dwarven Resilience on a save that was to avoid or end that condition, or Danger Sense on a save its text covers, and you didn't count it, ask for the save again with it counted before you narrate: only the new roll counts, whatever the first showed.",
+    );
+    // One Advantage state per roll: the DM's own circumstances that hold both cancel what the app adds too
+    // (srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack).
+    expect(advantage).toContain(
+      'When what you would pass holds both Advantage and Disadvantage, the roll has neither, whatever the app adds: pass "disadvantage" where the app gives that roll Advantage, "advantage" where it gives Disadvantage, else "normal".',
+    );
+    // No pronoun for the hero, and no trait the app now applies left for the DM to pass.
+    expect(advantage).toContain("armor (Stealth, armor the hero isn't trained with)");
+    expect(advantage).not.toContain('a trait or feature (Gnomish Cunning, Danger Sense, Dwarven Resilience)');
     expect(advantage).toContain("Cover isn't Advantage: it adds to AC and Dexterity saves (see Bonuses).");
     // Invisible's Advantage is applied on every attack, so the DM cancels it against a creature that sees the hero, and
     // where another Disadvantage leaves no value that reaches the rules' roll, takes Invisible off for that attack; a

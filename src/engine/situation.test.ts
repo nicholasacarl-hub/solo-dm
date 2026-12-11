@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Character, PlayerRollRequest } from '@/types';
+import type { Character, ClassLevel, Feature, ImportedRef, PlayerRollRequest } from '@/types';
 import { sampleCharacter } from '@/test/fixtures';
 import { rollD20Test, type Rng } from './dice';
 import { combineAdvantage, finishUnpromptedRoll, hasLuckTrait, luckRerolls, planUnpromptedRoll, rollSituation } from './situation';
@@ -223,7 +223,7 @@ describe('planUnpromptedRoll and finishUnpromptedRoll: a d20 test the player mak
     // Not a spell attack, a check, or another hero's weapon.
     const fireBolt = planUnpromptedRoll(champion, unprompted({ rollType: 'attack', attackName: 'Fire Bolt' }));
     expect(finishUnpromptedRoll(fireBolt, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
-    // Arcana, not Athletics: Remarkable Athlete's Advantage there is the DM's to give (srd:subclass:champion).
+    // Arcana, not Athletics: Remarkable Athlete gives Advantage there (srd:rule:fighter-champion-remarkable-athlete).
     const check = planUnpromptedRoll(champion, unprompted({ skill: 'arcana' }));
     expect(finishUnpromptedRoll(check, rollD20Test(5, { rng: d20s(19) }))).toMatchObject({ result: { isCritical: false }, words: [] });
     const miraDagger = planUnpromptedRoll(mira(), unprompted({ rollType: 'attack', attackName: 'Dagger' }));
@@ -236,5 +236,217 @@ describe('planUnpromptedRoll and finishUnpromptedRoll: a d20 test the player mak
     const { result, words } = finishUnpromptedRoll(plan, rollD20Test(4, { rng: d20s(1) }), { rng: d20s(19) });
     expect(result).toMatchObject({ natural: 19, isCritical: true, isFumble: false });
     expect(words).toEqual(['Luck rerolled a natural 1', 'a natural 19 is a Critical Hit (wider critical range)']);
+  });
+});
+
+describe('traits the app applies on its own, and the ones it notes for the DM', () => {
+  /** Mira Voss as a Human with no features: no species trait or class feature of her own. */
+  const human = (overrides: Partial<Character> = {}) => mira({ species: 'Human', speciesId: 'srd:species:human', features: [], ...overrides });
+  const trait = (name: string, sourceName: string, source: Feature['source'] = 'species'): Feature => ({ id: name, name, source, sourceName, description: '' });
+  const gnome = (overrides: Partial<Character> = {}) =>
+    human({ species: 'Gnome (Rock Gnome lineage)', speciesId: 'srd:species:gnome', features: [trait('Gnomish Cunning', 'Gnome')], ...overrides });
+  const cls = (name: string, level: number, extra: Partial<ClassLevel> = {}): ClassLevel =>
+    ({ classId: `srd:class:${name.toLowerCase()}`, name, level, hitDie: 10, casterType: 'none', ...extra });
+  const barbarian = (level: number, overrides: Partial<Character> = {}) => human({ classes: [cls('Barbarian', level, { hitDie: 12 })], ...overrides });
+  const champion = (level = 3, overrides: Partial<Character> = {}) =>
+    human({ classes: [cls('Fighter', level, { subclass: 'Champion', subclassId: 'srd:subclass:champion' })], ...overrides });
+  const save = (ability: NonNullable<PlayerRollRequest['ability']>, patch: Partial<PlayerRollRequest> = {}) => req({ rollType: 'save', ability, ...patch });
+  const initiative = req({ rollType: 'initiative' });
+  const adv = (c: Character, r: PlayerRollRequest) => rollSituation(c, r).advantage;
+  /** A ref to an entry of The Lamp Folio: an option-level ref records the edition, a copied feature's records none. */
+  const lampRef = (entryId: string, kind: ImportedRef['kind'], entryName: string, format?: '2024' | '2014'): ImportedRef => ({
+    sourceId: 'lamp', sourceTitle: 'The Lamp Folio', entryId, kind, entryName, textHash: '', textCopied: false, ...(format ? { format } : {}),
+  });
+  /** The book's Barbarian 7 (its ref records the edition) and features copied from it (refFor: their refs name it). */
+  const book = (format?: '2024' | '2014', ...copied: string[]) =>
+    human({
+      classes: [cls('Barbarian', 7, { classId: 'lib:lamp:class:barbarian', hitDie: 12, ref: lampRef('lib:lamp:class:barbarian', 'class', 'Barbarian', format) })],
+      features: copied.map((name) => ({ ...trait(name, 'Barbarian', 'class'), ref: { ...lampRef('lib:lamp:class:barbarian', 'class', 'Barbarian'), part: name } })),
+    });
+  /** The book's Fighter 7 and Champion (both refs record the edition) and the subclass's copied Remarkable Athlete. */
+  const bookChampion = (format?: '2024' | '2014') =>
+    human({
+      classes: [
+        cls('Fighter', 7, {
+          classId: 'lib:lamp:class:fighter', ref: lampRef('lib:lamp:class:fighter', 'class', 'Fighter', format),
+          subclass: 'Champion', subclassId: 'lib:lamp:subclass:champion', subclassRef: lampRef('lib:lamp:subclass:champion', 'subclass', 'Champion', format),
+        }),
+      ],
+      features: [{ ...trait('Remarkable Athlete', 'Champion', 'subclass'), ref: { ...lampRef('lib:lamp:subclass:champion', 'subclass', 'Champion'), part: 'Remarkable Athlete' } }],
+    });
+  const NONE = { advantage: [], disadvantage: [], autoFail: null, notes: [] };
+
+  it('Gnomish Cunning: Advantage on Intelligence, Wisdom and Charisma saves only (srd:species:gnome)', () => {
+    for (const a of ['int', 'wis', 'cha'] as const) expect(adv(gnome(), save(a)), a).toEqual(['Gnomish Cunning']);
+    for (const a of ['str', 'dex', 'con'] as const) expect(adv(gnome(), save(a)), a).toEqual([]);
+    expect(adv(gnome(), req({ skill: 'arcana' }))).toEqual([]);
+    expect(adv(gnome(), initiative)).toEqual([]);
+    // By the species word, as Luck is found, while the sheet records no species traits.
+    expect(adv(human({ species: 'Gnome' }), save('int'))).toEqual(['Gnomish Cunning']);
+    // From any source: a DM's boon of the name.
+    expect(adv(human({ features: [trait('Gnomish Cunning', 'A boon', 'boon')] }), save('int'))).toEqual(['Gnomish Cunning']);
+    // A sheet that lists its species traits without it, or another name, doesn't have it.
+    expect(adv(gnome({ features: [trait('Darkvision', 'Gnome')] }), save('int'))).toEqual([]);
+    expect(adv(gnome({ features: [trait('Gnomish Wiles', 'Gnome')] }), save('int'))).toEqual([]);
+    expect(planUnpromptedRoll(gnome(), req({ rollType: 'save', ability: 'wis', reason: 'Unprompted roll' }))).toMatchObject({
+      advantage: 'advantage',
+      words: ['with Advantage (Gnomish Cunning)'],
+    });
+  });
+
+  it('Danger Sense: Advantage on Dexterity saves from Barbarian 2, unless the hero is Incapacitated (srd:rule:barbarian-danger-sense; srd:condition:incapacitated; srd:condition:restrained)', () => {
+    expect(adv(barbarian(2), save('dex'))).toEqual(['Danger Sense']);
+    expect(adv(barbarian(1), save('dex'))).toEqual([]);
+    expect(adv(barbarian(2), save('str'))).toEqual([]);
+    expect(rollSituation(barbarian(2, { conditions: [{ id: 'incapacitated' }] }), save('dex'))).toEqual(NONE);
+    // Stunned includes Incapacitated, and the save fails without a roll (srd:condition:stunned).
+    expect(rollSituation(barbarian(2, { conditions: [{ id: 'stunned' }] }), save('dex'))).toMatchObject({
+      advantage: [],
+      autoFail: 'Stunned: automatically fails Strength and Dexterity saving throws.',
+    });
+    const restrained = rollSituation(barbarian(2, { conditions: [{ id: 'restrained' }] }), save('dex'));
+    expect(restrained).toMatchObject({ advantage: ['Danger Sense'], disadvantage: ['Restrained'] });
+    expect(combineAdvantage('normal', restrained)).toBe('normal');
+  });
+
+  it('Feral Instinct: Advantage on Initiative from Barbarian 7 (srd:rule:barbarian-feral-instinct; srd:condition:invisible; srd:condition:incapacitated; srd:rule:surprise)', () => {
+    expect(adv(barbarian(7), initiative)).toEqual(['Feral Instinct']);
+    expect(adv(barbarian(6), initiative)).toEqual([]);
+    expect(adv(barbarian(7), save('dex'))).toEqual(['Danger Sense']);
+    const invisible = rollSituation(barbarian(7, { conditions: [{ id: 'invisible' }] }), initiative);
+    expect(invisible.advantage).toEqual(['Invisible', 'Feral Instinct']);
+    expect(combineAdvantage('normal', invisible)).toBe('advantage');
+    const incapacitated = rollSituation(barbarian(7, { conditions: [{ id: 'incapacitated' }] }), initiative);
+    expect(incapacitated).toMatchObject({ advantage: ['Feral Instinct'], disadvantage: ['Incapacitated (surprised)'] });
+    expect(combineAdvantage('normal', incapacitated)).toBe('normal');
+    // The DM's surprise Disadvantage cancels it too.
+    expect(combineAdvantage('disadvantage', rollSituation(barbarian(7), initiative))).toBe('normal');
+  });
+
+  it('Remarkable Athlete: Advantage on Initiative and Strength (Athletics) checks from Champion 3 (srd:rule:fighter-champion-remarkable-athlete; srd:condition:poisoned)', () => {
+    expect(adv(champion(), initiative)).toEqual(['Remarkable Athlete']);
+    expect(adv(champion(), req({ skill: 'athletics' }))).toEqual(['Remarkable Athlete']);
+    // Athletics made with Dexterity, a plain Strength check, a Strength save, another skill: none.
+    for (const r of [req({ skill: 'athletics', ability: 'dex' }), req({ rollType: 'ability', ability: 'str' }), save('str'), req({ skill: 'acrobatics' })]) {
+      expect(adv(champion(), r)).toEqual([]);
+    }
+    expect(adv(champion(2), initiative)).toEqual([]);
+    expect(adv(human({ classes: [cls('Fighter', 3, { subclass: 'Lamp Guard' })] }), initiative)).toEqual([]);
+    const poisoned = rollSituation(champion(3, { conditions: [{ id: 'poisoned' }] }), req({ skill: 'athletics' }));
+    expect(poisoned).toMatchObject({ advantage: ['Remarkable Athlete'], disadvantage: ['Poisoned'] });
+    expect(combineAdvantage('normal', poisoned)).toBe('normal');
+    const both = human({ classes: [cls('Fighter', 3, { subclass: 'Champion', subclassId: 'srd:subclass:champion' }), cls('Barbarian', 7, { hitDie: 12 })] });
+    expect(adv(both, initiative)).toEqual(['Remarkable Athlete', 'Feral Instinct']);
+  });
+
+  it("a class feature is found as the critical range is: each class's own levels, a 2024 book's class, or a feature of its name (srd:rule:multiclassing-class-features; srd:class:barbarian; srd:subclass:champion)", () => {
+    expect(adv(human({ classes: [cls('Barbarian', 2, { hitDie: 12 }), cls('Wizard', 3)] }), save('dex'))).toEqual(['Danger Sense']);
+    expect(adv(human({ classes: [cls('Fighter', 5), cls('Barbarian', 1)] }), save('dex'))).toEqual([]);
+    // A DM's own class of the name.
+    expect(adv(human({ classes: [cls('Barbarian', 2, { classId: 'class:barbarian' })] }), save('dex'))).toEqual(['Danger Sense']);
+    expect(adv(book('2024'), initiative)).toEqual(['Feral Instinct']);
+    expect(adv(book('2014'), initiative)).toEqual([]);
+    expect(adv(book(), initiative)).toEqual([]);
+    expect(adv({ ...book('2014'), features: [trait('Feral Instinct', 'Barbarian 7', 'class')] }, initiative)).toEqual(['Feral Instinct']);
+    expect(adv(human({ features: [trait('Danger Sense (Barbarian)', 'Barbarian 2', 'class')] }), save('dex'))).toEqual(['Danger Sense']);
+    // A book's Champion counts by its feature only.
+    const libChampion = human({ classes: [cls('Fighter', 3, { subclass: 'Champion', subclassId: 'lib:lamp:subclass:champion' })] });
+    expect(adv(libChampion, initiative)).toEqual([]);
+    expect(adv({ ...libChampion, features: [trait('Remarkable Athlete', 'Fighter 3', 'subclass')] }, initiative)).toEqual(['Remarkable Athlete']);
+  });
+
+  it("an older edition's Danger Sense or Remarkable Athlete, copied from the hero's own book class or subclass, isn't counted; its Feral Instinct is (srd:rule:barbarian-danger-sense; srd:rule:fighter-champion-remarkable-athlete; srd:rule:barbarian-feral-instinct)", () => {
+    expect(adv(book('2014', 'Danger Sense'), save('dex'))).toEqual([]);
+    // An unmarked edition isn't 2024, as rulesClassFor reads it.
+    expect(adv(book(undefined, 'Danger Sense'), save('dex'))).toEqual([]);
+    expect(adv(book('2024', 'Danger Sense'), save('dex'))).toEqual(['Danger Sense']);
+    expect(adv(book('2014', 'Feral Instinct'), initiative)).toEqual(['Feral Instinct']);
+    expect(adv(bookChampion('2014'), initiative)).toEqual([]);
+    expect(adv(bookChampion('2014'), req({ skill: 'athletics' }))).toEqual([]);
+    expect(adv(bookChampion('2024'), initiative)).toEqual(['Remarkable Athlete']);
+    // A copy whose entry isn't the hero's own: a feature the DM added in the book's words.
+    expect(adv(human({ features: book('2014', 'Danger Sense').features }), save('dex'))).toEqual(['Danger Sense']);
+    // A DM's feature with no ref, beside the older book's class.
+    expect(adv({ ...book('2014'), features: [trait('Danger Sense', 'Barbarian 2', 'class')] }, save('dex'))).toEqual(['Danger Sense']);
+  });
+
+  it("an older edition's Danger Sense, not counted, is noted for the DM on a Dexterity save the dice decide without Advantage; an older Remarkable Athlete isn't (srd:rule:barbarian-danger-sense; srd:condition:incapacitated; srd:rule:fighter-champion-remarkable-athlete)", () => {
+    const older = { ...NONE, notes: ['Danger Sense: Advantage on some saving throws; see the trait.'] };
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex'))).toEqual(older);
+    expect(rollSituation(book(undefined, 'Danger Sense'), save('dex'))).toEqual(older);
+    // The trait would cancel a Disadvantage; Advantage already holds, so it would change nothing.
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex', { advantage: 'disadvantage' }))).toEqual(older);
+    expect(rollSituation(book('2014', 'Danger Sense'), save('dex', { advantage: 'advantage' }))).toEqual(NONE);
+    // Not another save, not while Incapacitated, not without the copy.
+    expect(rollSituation(book('2014', 'Danger Sense'), save('str'))).toEqual(NONE);
+    expect(rollSituation({ ...book('2014', 'Danger Sense'), conditions: [{ id: 'incapacitated' }] }, save('dex'))).toEqual(NONE);
+    expect(rollSituation(book('2014'), save('dex'))).toEqual(NONE);
+    // Counted ones carry their Advantage and no note: a 2024 book's copy, or the hero's SRD Barbarian levels.
+    expect(rollSituation(book('2024', 'Danger Sense'), save('dex'))).toEqual({ ...NONE, advantage: ['Danger Sense'] });
+    const multiclass = book('2014', 'Danger Sense');
+    expect(rollSituation({ ...multiclass, classes: [...multiclass.classes, cls('Barbarian', 2, { hitDie: 12 })] }, save('dex'))).toEqual({ ...NONE, advantage: ['Danger Sense'] });
+    // The sheet's own roll: in the DM's notice only.
+    const plan = planUnpromptedRoll(book('2014', 'Danger Sense'), req({ rollType: 'save', ability: 'dex', reason: 'Unprompted roll' }));
+    expect(finishUnpromptedRoll(plan, rollD20Test(2, { rng: { next: () => 0.5 } }))).toMatchObject({ words: [], notes: ['Check: ' + older.notes[0]] });
+    // An older Remarkable Athlete gives no Advantage: nothing to note.
+    expect(rollSituation(bookChampion('2014'), initiative)).toEqual(NONE);
+    expect(rollSituation(bookChampion('2014'), req({ skill: 'athletics' }))).toEqual(NONE);
+  });
+
+  it("a subclass ref that records no edition reads its class's of the same book, the ref kept in step (srd:rule:fighter-champion-remarkable-athlete)", () => {
+    /** The book's Champion, taken before refs recorded editions, on a Fighter of `sourceId` recorded as `format`. */
+    const unmarked = (format: '2024' | '2014', sourceId = 'lamp') => {
+      const hero = bookChampion();
+      return { ...hero, classes: hero.classes.map((cl) => ({ ...cl, ref: { ...lampRef('lib:lamp:class:fighter', 'class', 'Fighter', format), sourceId } })) };
+    };
+    expect(adv(unmarked('2024'), initiative)).toEqual(['Remarkable Athlete']);
+    expect(adv(unmarked('2024'), req({ skill: 'athletics' }))).toEqual(['Remarkable Athlete']);
+    expect(adv(unmarked('2014'), initiative)).toEqual([]);
+    // Another book's class says nothing of the subclass's edition: unmarked, it isn't 2024.
+    expect(adv(unmarked('2024', 'another'), initiative)).toEqual([]);
+    // A subclass ref that records its edition keeps it: an older subclass on a 2024 book's Fighter.
+    const mixed = bookChampion('2014');
+    const fighter2024 = { ...mixed, classes: mixed.classes.map((cl) => ({ ...cl, ref: lampRef('lib:lamp:class:fighter', 'class', 'Fighter', '2024') })) };
+    expect(adv(fighter2024, initiative)).toEqual([]);
+  });
+
+  it('Brave, Fey Ancestry and Dwarven Resilience: a note on a save the dice decide without Advantage, of any ability (srd:species:halfling; srd:species:elf; srd:species:dwarf; srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack)', () => {
+    const fey = 'Fey Ancestry: Advantage on saving throws to avoid or end the Charmed condition.';
+    for (const a of ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const) {
+      expect(rollSituation(mira(), save(a)), a).toMatchObject({ advantage: [], notes: [fey] });
+    }
+    const halfling = human({ species: 'Halfling', features: [trait('Brave', 'Halfling'), trait('Luck', 'Halfling')] });
+    expect(rollSituation(halfling, save('wis')).notes).toEqual(['Brave: Advantage on saving throws to avoid or end the Frightened condition.']);
+    const resilience = ['Dwarven Resilience: Advantage on saving throws to avoid or end the Poisoned condition.'];
+    expect(rollSituation(human({ species: 'Dwarf', features: [trait('Dwarven Resilience', 'Dwarf')] }), save('con')).notes).toEqual(resilience);
+    // No species traits recorded: the species word.
+    expect(rollSituation(human({ species: 'Lamplit Dwarf' }), save('con')).notes).toEqual(resilience);
+    // Advantage already holds, so the trait changes nothing; it would cancel a Disadvantage.
+    expect(rollSituation(mira(), save('wis', { advantage: 'advantage' })).notes).toEqual([]);
+    expect(rollSituation(mira(), save('wis', { advantage: 'disadvantage' })).notes).toEqual([fey]);
+    // The sheet's own Advantage.
+    const cunning = mira({ features: [...mira().features, trait('Gnomish Cunning', 'A boon', 'boon')] });
+    expect(rollSituation(cunning, save('wis'))).toMatchObject({ advantage: ['Gnomish Cunning'], notes: [] });
+    expect(rollSituation(cunning, save('con'))).toMatchObject({ advantage: [], notes: [fey] });
+    // A book's species: the SRD sentence only for one recorded as 2024.
+    const dwarf = (format?: '2024' | '2014') =>
+      human({ species: 'Lamplit Dwarf', speciesRef: lampRef('lib:lamp:species:dwarf', 'species', 'Dwarf', format), features: [trait('Dwarven Resilience', 'Dwarf')] });
+    for (const d of [dwarf('2014'), dwarf()]) expect(rollSituation(d, save('con')).notes).toEqual(['Dwarven Resilience: Advantage on some saving throws; see the trait.']);
+    expect(rollSituation(dwarf('2024'), save('con')).notes).toEqual(resilience);
+    // An automatic failure: nothing is rolled (srd:condition:stunned).
+    expect(rollSituation(mira({ conditions: [{ id: 'stunned' }] }), save('dex')).notes).toEqual([]);
+    // Not a death save, a check, an attack or Initiative.
+    for (const r of [req({ rollType: 'death-save' }), req({ skill: 'arcana' }), req({ rollType: 'attack', attackName: 'Dagger' }), initiative]) {
+      expect(rollSituation(mira(), r).notes, r.rollType).toEqual([]);
+    }
+    const plan = planUnpromptedRoll(mira(), req({ rollType: 'save', ability: 'int', reason: 'Unprompted roll' }));
+    expect(plan).toMatchObject({ advantage: 'normal', words: [] });
+    expect(finishUnpromptedRoll(plan, rollD20Test(5, { rng: { next: () => 0.5 } }))).toMatchObject({ words: [], notes: ['Check: ' + fey] });
+  });
+
+  it('a roll none of them touches reads exactly as before (srd:rule:fighter-champion-improved-critical)', () => {
+    expect(rollSituation(human(), save('int'))).toEqual(NONE);
+    expect(rollSituation(barbarian(6), initiative)).toEqual(NONE);
+    expect(rollSituation(champion(), req({ rollType: 'attack', attackName: 'Dagger' }))).toEqual({ ...NONE, critRange: 19 });
   });
 });

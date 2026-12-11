@@ -413,14 +413,12 @@ function AcSpellChips({ character: c, spells, editable, onEnd }: { character: Ch
  */
 export function VitalsPanel(props: VitalsProps) {
   const { character: c, editable, onEdit } = props;
-  // The Speed with the class features' bonuses (Unarmored Movement, Fast Movement, Roving): "base" and the danger border
-  // only for what lowers it below that (a penalty, Speed 0). For a hero with such a feature, what explains it, as the
-  // sheet text orders it (the bonuses in force, those gear suspends, the penalties), on the tile's title (the button's
-  // description, for a screen reader) and in the line under the tiles.
+  // The Speed with the class features' bonuses (Unarmored Movement, Fast Movement, Roving): "base" and the danger
+  // border only for what lowers it below that (a penalty, Speed 0). What explains it, as the sheet text orders it (the
+  // bonuses in force, those gear suspends, the penalties), goes on the tile's title (the button's description, for a
+  // screen reader) and in the line under the tiles, for every hero; with nothing to explain, the tile stays plain.
   const speed = speedDetails(c);
-  const speedWhy = speed.classFeatures.length
-    ? [...speed.notes.slice(0, speed.bonuses.length), ...speed.off, ...speed.notes.slice(speed.bonuses.length)].join('; ')
-    : '';
+  const speedWhy = [...speed.notes.slice(0, speed.bonuses.length), ...speed.off, ...speed.notes.slice(speed.bonuses.length)].join('; ');
   // The AC's formula ("Chain Mail 16 + Shield 2"), in the same two places; read as the engine reads it.
   const acWhy = typeof c.acFormula === 'string' ? c.acFormula.trim() : '';
   /** The tile whose explanation the line shows: a press shows it, a second hides it, the other tile's swaps it. */
