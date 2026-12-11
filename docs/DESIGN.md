@@ -383,7 +383,8 @@ instructions name all seven, say to ask for a save again when a noted trait was 
 DM's own circumstances give both Advantage and Disadvantage (the roll has neither, whatever the app adds). A session
 started before that keeps its frozen prompt, which tells the DM to pass Gnomish Cunning and Danger Sense: passing them
 changes nothing, but any of the four netted into "normal" against a Disadvantage the app doesn't track now rolls with
-Advantage.
+Advantage. The DM instructions also say how to cancel Gnomish Cunning (new sessions only) while the hero is in a form
+that replaces the hero's game statistics: the app keeps no state for one, and Wild Shape keeps no species trait.
 
 **Hit Point maximum adjustments.** `hp.max` stays the maximum in force, so every reader (healing's cap, Hit Point
 Dice, the Long Rest refill, massive damage, the dying rules, Bloodied, the map and tracker, older devices through sync)
@@ -1185,7 +1186,8 @@ instead), as it lists it now: a style of one name another subclass prints too br
 changed in review later adds and takes back nothing, so a round trip never pays twice. That and the text restore write
 nothing when the campaign was replaced (a GitHub pull, a save import) while they loaded.
 Reference views (Library, the Rules tab, the DM's rules tools) still list both. Review warns about feature names the engine treats
-specially (Alert, Tough, Defense…). Older-format (2014) options get one coherent set of app-written
+specially (Alert, Tough, Defense…), as the fields stand after each edit (an Edition changed in review decides
+Danger Sense's and Remarkable Athlete's). Older-format (2014) options get one coherent set of app-written
 adaptations, shown in review, on builder cards, in the DM's stats line and on the sheet. Level-up adds
 an imported class's or subclass's features with their text (a feature of the same name from the subclass of the
 hero's other class isn't one it already has, while its own under an earlier name is; catching up subclass features a book

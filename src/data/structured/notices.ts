@@ -84,6 +84,15 @@ export function nameNotices(
   } else if (book) {
     out.push(warning('name-collision', 'info', `“${book.sourceName}” also has ${KIND_NOUN[record.kind]} called ${quote(record.name)}. Both stay in the Library.`, 'name'));
   }
+  return [...out, ...engineNotices(record)];
+}
+
+/**
+ * The engine-name notices for one record, from its name and fields alone. Review rebuilds them from an edit instead of
+ * keeping them (ui/library/structure/warnings.ts): a name may change there, and so may the Edition some hang on.
+ */
+export function engineNotices(record: { kind: StructuredKind; name: string; data: unknown }): RecordWarning[] {
+  const out: RecordWarning[] = [];
   // An older edition's class or subclass keeps its own Danger Sense and Remarkable Athlete: the app gives them nothing.
   const older = (record.kind === 'class' || record.kind === 'subclass') && (record.data as { format?: string } | null)?.format !== '2024';
   for (const name of [record.name, ...partNames(record.data)]) {

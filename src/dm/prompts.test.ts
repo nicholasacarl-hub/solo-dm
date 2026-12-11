@@ -169,6 +169,12 @@ describe('buildSystemPrompt', () => {
     expect(advantage).toContain(
       "Halfling Luck, a Champion's critical range, and the Advantage of Gnomish Cunning (Intelligence, Wisdom and Charisma saves), Danger Sense (Dexterity saves, unless the hero is Incapacitated; an older edition's is only noted, after the roll), Remarkable Athlete (Initiative, and Athletics checks made with Strength) and Feral Instinct (Initiative), start_combat's Initiative roll included.",
     );
+    // Gnomish Cunning is a species trait, which a form that replaces the hero's game statistics doesn't keep, and the
+    // app keeps no state for one: the DM cancels it there, and a save that also has Disadvantage rolls as a custom roll
+    // (srd:rule:druid-wild-shape; srd:species:gnome; srd:rule:d20-tests-advantage-disadvantage-they-don-t-stack).
+    expect(advantage).toContain(
+      `Gnomish Cunning is a species trait, which a form that replaces the hero's game statistics (Wild Shape) doesn't keep: while the hero is in one, pass "disadvantage" on an Intelligence, Wisdom or Charisma save to cancel it, or "advantage" if something else gives Advantage; if something else gives Disadvantage, use roll_type "custom" with expression "2d20kl1" plus the save's modifier.`,
+    );
     expect(advantage).toContain(
       'Pass anything else before the roll: Brave (Frightened), Fey Ancestry (Charmed) or Dwarven Resilience (Poisoned) on a save to avoid or end that condition, Frightened or Grappled when it applies (the result only notes them, after the roll), another trait or feature (such as Rage), help, the fiction; passing one the app also applies changes nothing.',
     );

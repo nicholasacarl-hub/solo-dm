@@ -218,6 +218,53 @@ describe('saving an edit', () => {
   });
 });
 
+describe('a name the engine treats specially', () => {
+  const says = (name: string) => `The app gives anything named “${name}” the SRD ${name}'s automatic effect. Rename this one if it works differently.`;
+  /** The subclass with one feature renamed. */
+  const renamed = (name: string, from: string, to: string): SubclassData => {
+    const data = byName(name).data as SubclassData;
+    return { ...data, features: data.features.map((f) => (f.name === from ? { ...f, name: to } : f)) };
+  };
+
+  it("drops a 2024 subclass's Remarkable Athlete notice once the form's Edition is Older, and accepts it without the notice (srd:rule:fighter-champion-remarkable-athlete)", async () => {
+    const user = userEvent.setup();
+    const message = says('Remarkable Athlete');
+    // Read as 2024, as detection leaves it: the notice is stored with the record.
+    replace('Ember Warden', {
+      data: renamed('Ember Warden', 'Kindled Strikes', 'Remarkable Athlete'),
+      warnings: [{ code: 'engine-name', severity: 'warn', field: 'features', message }],
+    });
+    const id = byName('Ember Warden').id;
+    open('Ember Warden');
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Older' }));
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Accept & next' }));
+    const confirm = screen.queryByRole('dialog', { name: /^Accept with/ });
+    if (confirm) await user.click(within(confirm).getByRole('button', { name: 'Accept anyway' }));
+    await waitFor(() => expect(storage.setRecordStatus).toHaveBeenCalledWith([id], 'accepted'));
+    expect((written(id)?.data as SubclassData).format).toBe('2014');
+    expect(written(id)?.warnings.filter((w) => w.code === 'engine-name')).toEqual([]);
+  });
+
+  it("shows an older subclass's Danger Sense notice once the form's Edition is 2024, in the accept dialog too, and saves it (srd:rule:barbarian-danger-sense)", async () => {
+    const user = userEvent.setup();
+    const message = says('Danger Sense');
+    // Read as older: no notice.
+    replace('Dusk Domain', { data: renamed('Dusk Domain', 'Evening Bell', 'Danger Sense'), warnings: [] });
+    const id = byName('Dusk Domain').id;
+    open('Dusk Domain');
+    await user.click(await screen.findByRole('radio', { name: '2024' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Accept & next' }));
+    const confirm = await screen.findByRole('dialog', { name: /^Accept with/ });
+    expect(within(confirm).getByText(message)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole('button', { name: 'Accept anyway' }));
+    await waitFor(() => expect(storage.setRecordStatus).toHaveBeenCalledWith([id], 'accepted'));
+    expect(written(id)?.warnings.filter((w) => w.code === 'engine-name').map((w) => w.message)).toEqual([message]);
+  });
+});
+
 describe('an entry Claude read without data', () => {
   it('S3: is "Needs a fix" (not "Not read yet") and is not offered for another paid reading', async () => {
     const user = userEvent.setup();

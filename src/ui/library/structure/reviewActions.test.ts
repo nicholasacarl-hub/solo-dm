@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sampleCampaign } from '@/test/fixtures';
 import { EXPECTED_DATA, gloamwoodEntries, gloamwoodRecords, gloamwoodSource } from '@/test/structuredFixtures';
 import type { CampaignSummary } from '@/storage';
-import type { MonsterData, RecordStatus, StructuredRecord } from '@/types';
+import type { MonsterData, RecordStatus, StructuredRecord, SubclassData } from '@/types';
 
 vi.mock('@/data', async () => ({
   ...(await import('@/ui/library/structure/testing/mocks')).structuredDataMock(),
@@ -237,6 +237,26 @@ describe('edits', () => {
     expect(saved.runState).toBeUndefined();
     expect(saved.runError).toBeUndefined();
     expect(saved.data).not.toBeNull();
+  });
+
+  it("rebuilds the notices for names the engine treats specially from the saved Edition: an older subclass's Remarkable Athlete or Danger Sense gets none, a 2024 one's gets it (srd:rule:fighter-champion-remarkable-athlete; srd:rule:barbarian-danger-sense)", async () => {
+    const says = (name: string) => `The app gives anything named “${name}” the SRD ${name}'s automatic effect. Rename this one if it works differently.`;
+    const renamed = (name: string, from: string, to: string): SubclassData => {
+      const data = byName(name).data as SubclassData;
+      return { ...data, features: data.features.map((f) => (f.name === from ? { ...f, name: to } : f)) };
+    };
+    const engineNames = (record: StructuredRecord) => record.warnings.filter((w) => w.code === 'engine-name').map((w) => w.message);
+    // Read as 2024, as detection leaves it (notice included); the player sets its Edition to Older and saves.
+    const warden = { ...byName('Ember Warden'), data: renamed('Ember Warden', 'Kindled Strikes', 'Remarkable Athlete') };
+    const notice = { code: 'engine-name' as const, severity: 'warn' as const, field: 'features', message: says('Remarkable Athlete') };
+    stored = stored.map((r) => (r.id === warden.id ? { ...warden, warnings: [notice] } : r));
+    const older = { ...warden.data, format: '2014' as const };
+    expect(engineNames(await actions.saveRecordEdit({ ...warden, data: older }, older))).toEqual([]);
+    // Read as older (no notice); the player sets its Edition to 2024 and saves.
+    const dusk = { ...byName('Dusk Domain'), data: renamed('Dusk Domain', 'Evening Bell', 'Danger Sense') };
+    stored = stored.map((r) => (r.id === dusk.id ? dusk : r));
+    const current = { ...dusk.data, format: '2024' as const };
+    expect(engineNames(await actions.saveRecordEdit({ ...dusk, data: current }, current))).toEqual([says('Danger Sense')]);
   });
 
   it('takes or drops a newer reading', async () => {
