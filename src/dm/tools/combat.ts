@@ -391,7 +391,9 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
         ? `${c.name} is away: bring ${c.name} back with update_companion rejoin, then start_combat brings ${c.name} in; leave ${c.name} out of combatants ${other}.`
         : c.hp.current < 1
           ? `${c.name} is at 0 HP and joins no fight until healed: leave ${c.name} out of combatants ${other}.`
-          : `${c.name} is the hero's companion: start_combat brings companions in on its own. Leave ${c.name} out of combatants ${other}; to start ${c.name} elsewhere on the battle map, move ${c.name} afterwards with move_tokens kind "place".`,
+          : exhaustionOf(c.conditions) >= 6
+            ? `${companionExhaustedLine(c.name)} Leave ${c.name} out of combatants ${other}.`
+            : `${c.name} is the hero's companion: start_combat brings companions in on its own. Leave ${c.name} out of combatants ${other}; to start ${c.name} elsewhere on the battle map, move ${c.name} afterwards with move_tokens kind "place".`,
     );
   }
   // Every map input is checked before the player is asked to roll: a typo never wastes the roll.
@@ -431,7 +433,8 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   }
   // Every companion with the hero and at least 1 HP joins on the hero's side, at its own HP and conditions, with
   // its own roll (srd:rule:combat-the-order-of-combat-initiative; companionInitiative counts its conditions).
-  const joining = companions.filter((c) => !c.away && c.hp.current >= 1);
+  // Not one at Exhaustion 6: "You die if your Exhaustion level is 6." (srd:condition:exhaustion).
+  const joining = companions.filter((c) => !c.away && c.hp.current >= 1 && exhaustionOf(c.conditions) < 6);
   const companionRows = joining.map((c) => {
     const { modifier, advantage } = companionInitiative(c, input.player_surprised === true);
     const roll = rollD20Test(modifier, { advantage, rng: ctx.deps.rng });
@@ -439,7 +442,8 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
     return companionCombatant(c, { id: ctx.deps.newId(), initiative: roll.total });
   });
   const left = companions.filter((c) => !joining.includes(c));
-  if (left.length) lines.push(`Companions not in this fight: ${left.map((c) => `${c.name} (${c.away ? 'away' : 'at 0 HP'})`).join(', ')}.`);
+  const why = (c: Companion) => (c.away ? 'away' : c.hp.current < 1 ? 'at 0 HP' : 'Exhaustion 6');
+  if (left.length) lines.push(`Companions not in this fight: ${left.map((c) => `${c.name} (${why(c)})`).join(', ')}.`);
 
   let state = createCombat([hero, ...groups.flatMap((g) => g.combatants), ...companionRows], input.encounter_name);
   let placed: PlacementResult[] = [];
@@ -659,7 +663,9 @@ async function prepareReinforcements(ctx: ToolContext, state: CombatState, input
           ? `${n} is the hero's companion and away: after update_companion rejoin, ${n} joins the next fight (any other creature needs another name).`
           : companion.hp.current < 1
             ? `${n} is the hero's companion and at 0 HP: ${n} joins no fight until healed (any other creature needs another name).`
-            : `${n} is the hero's companion and isn't in this fight: ${n} joins the next one (any other creature needs another name).`,
+            : exhaustionOf(companion.conditions) >= 6
+              ? `${n} is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).`
+              : `${n} is the hero's companion and isn't in this fight: ${n} joins the next one (any other creature needs another name).`,
     );
   }
   // The position is checked before anything is rolled.

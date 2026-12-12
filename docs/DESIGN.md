@@ -323,6 +323,8 @@ of its own (`update_companion`, src/engine/companions.ts). At most 4.
 - **0 HP.** A monster dies at 0 HP unless the DM treats it like a character (SRD 5.2.1 Dropping to 0 Hit Points;
   the DM then rolls its death saves): a companion at 0 HP stays on the list, joins no fight and gets no Long Rest
   until it is healed or removed.
+- **Exhaustion 6** kills (SRD 5.2.1 Exhaustion): such a companion joins no fight and gets no Long Rest, and the DM
+  is told to remove it.
 - **On screen.** The DM sees a `Companions:` line in every `<game_state>`; the player sees the Party section
   (desktop left rail, phone Journal tab): name, stat block (its text opens in a dialog), AC, HP and conditions,
   live during a fight, "Down" at 0 HP. Nothing changes for a campaign without companions.

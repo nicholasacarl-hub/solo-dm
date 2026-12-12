@@ -1420,6 +1420,26 @@ describe("start_combat with the hero's companions (srd:rule:combat-the-order-of-
     expect(h.s().campaign).toBe(before);
   });
 
+  it('leaves out a companion at Exhaustion 6, and refuses it by name (srd:condition:exhaustion)', async () => {
+    // "You die if your Exhaustion level is 6." The DM is told to remove it; until then it joins no fight.
+    fakeDice.queue(15, 13, 8);
+    const h = setup({ campaign: { companions: party({ Brindle: { conditions: [{ id: 'exhaustion', level: 6 }] } }) } });
+    const brindle = { name: 'Brindle', side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 };
+    expect(await h.run('start_combat', { combatants: [brindle] })).toEqual({
+      isError: true,
+      content:
+        'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove. Leave Brindle out of combatants (any other creature needs another name).',
+    });
+    const out = await h.run('start_combat', { combatants: [BANDIT] });
+    expect(out.content).toContain('Sella (companion): initiative 9 [d20 (8) + 1 = 9]\nCompanions not in this fight: Brindle (Exhaustion 6).\n');
+    expect(h.s().combat?.combatants.map((c) => c.name)).toEqual(['Mira Voss', 'Bandit', 'Sella']);
+    expect(await h.run('update_combat', { action: 'add', combatant: brindle })).toEqual({
+      isError: true,
+      content:
+        "Brindle is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).",
+    });
+  });
+
   it('refuses a companion listed in combatants before anyone rolls', async () => {
     const h = setup({ campaign: { companions: party({ Sella: { away: true } }, [TAM]) }, campaignSettings: { playerRollMode: 'prompt' } });
     const asked: string[] = [];
