@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame, type GameStoreState } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
-import { sampleMappedCombat } from '@/test/fixtures';
+import { sampleCampaign, sampleCompanions, sampleMappedCombat } from '@/test/fixtures';
 import type { CampaignSettings, CombatState } from '@/types';
 import { PlayTable } from './PlayTable';
 import { resetDmMock } from './testing/dmMock';
@@ -370,5 +370,59 @@ describe('PlayTable — the battle map on phones (D58)', () => {
     expect(screen.queryByRole('application')).not.toBeInTheDocument();
     act(() => useGame.setState({ dm: { ...useGame.getState().dm, phase: 'thinking' } }));
     expect(usePlayView.getState().plan).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The Party section: the hero's companions, between the scene card and the journal (Decision 17)
+// ---------------------------------------------------------------------------
+
+function renderWithCompanions() {
+  const spies = seedGame({ campaign: sampleCampaign({ sessionCount: 2, companions: sampleCompanions() }) });
+  render(
+    <MemoryRouter>
+      <PlayTable />
+    </MemoryRouter>,
+  );
+  return { spies, user: userEvent.setup() };
+}
+
+/** True when `b` comes after `a` in document order. */
+const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+describe('PlayTable — the Party section', () => {
+  it('sits in the left rail on desktop: the scene, then the Party, then the journal', () => {
+    setMatchMedia(DESKTOP);
+    renderWithCompanions();
+    const left = screen.getByRole('complementary', { name: 'Scene and journal' });
+    const scene = within(left).getByRole('heading', { name: 'Saltmarsh Docks' });
+    const party = within(left).getByRole('heading', { name: 'Party' });
+    const journal = within(left).getByRole('tablist', { name: 'Journal sections' });
+    expect(follows(scene, party)).toBe(true);
+    expect(follows(party, journal)).toBe(true);
+    expect(within(screen.getByRole('complementary', { name: 'Character' })).queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+  });
+
+  it('sits in the Journal tab on phones; the tab labels stay the same', async () => {
+    const { user } = renderWithCompanions();
+    const tabs = screen.getByRole('tablist', { name: 'Table views' });
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Story', 'Sheet', 'Combat(combat in progress)', 'Journal', 'Rules']);
+    expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+    await user.click(within(tabs).getByRole('tab', { name: /Journal/ }));
+    const panel = screen.getByRole('tabpanel', { name: /Journal/ });
+    const party = within(panel).getByRole('heading', { name: 'Party' });
+    expect(follows(within(panel).getByRole('heading', { name: 'Saltmarsh Docks' }), party)).toBe(true);
+    expect(follows(party, within(panel).getByRole('tablist', { name: 'Journal sections' }))).toBe(true);
+  });
+
+  it('is nowhere without companions, on desktop or on phones', async () => {
+    const setDesktop = liveBreakpoint(true);
+    const { user } = renderTable();
+    expect(screen.getByRole('complementary', { name: 'Scene and journal' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+    setDesktop(false);
+    await user.click(within(screen.getByRole('tablist', { name: 'Table views' })).getByRole('tab', { name: /Journal/ }));
+    expect(screen.getByRole('heading', { name: 'Saltmarsh Docks' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
   });
 });

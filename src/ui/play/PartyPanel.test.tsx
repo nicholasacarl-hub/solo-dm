@@ -1,0 +1,177 @@
+import './testing/setup';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useGame, type GameStoreState } from '@/state/gameStore';
+import { sampleCampaign, sampleCombat, sampleCompanions } from '@/test/fixtures';
+import type { Combatant, CombatState, Companion, CompendiumEntry } from '@/types';
+import { PartyPanel } from './PartyPanel';
+import { seedGame } from './testing/seed';
+
+/** The rules index the panel reads stat blocks from: null while it builds. */
+const mocks = vi.hoisted(() => ({ index: null as { get: (id: string) => CompendiumEntry | undefined } | null }));
+
+vi.mock('@/engine', () => import('./testing/engineMock'));
+vi.mock('@/data', () => ({ useRulesIndex: () => mocks.index }));
+
+/** The Mastiff as the rules index holds it: an excerpt of its entry in public/srd/compendium.json (SRD 5.2.1). */
+const mastiff: CompendiumEntry = {
+  id: 'srd:monster:mastiff',
+  sourceId: 'srd-5.2.1',
+  sourceName: 'SRD 5.2.1',
+  kind: 'monster',
+  name: 'Mastiff',
+  summary: 'CR 1/8 (25 XP) · Medium Beast',
+  text: '_Medium Beast, Unaligned_\n\n- **AC** 12\n- **HP** 5 (1d8 + 1)\n- **Speed** 40 ft.\n\n### Actions\n\n_**Bite.**_ _Melee Attack Roll:_ +3, reach 5 ft. _Hit:_ 4 (1d6 + 1) Piercing damage.',
+};
+/** The Guard (Sella's stat block) is left out: a book switched off on this device. */
+const entries: Record<string, CompendiumEntry> = { [mastiff.id]: mastiff };
+
+/** The fixture table, its campaign with these companions. */
+function seedParty(companions: Companion[] = sampleCompanions(), overrides: Partial<GameStoreState> = {}) {
+  seedGame({ campaign: sampleCampaign({ sessionCount: 2, companions }), ...overrides });
+}
+
+/** The party's own items (each companion's conditions are a nested list). */
+function members(): HTMLElement[] {
+  const list = screen.getByRole('list', { name: 'Companions' });
+  return within(list)
+    .getAllByRole('listitem')
+    .filter((item) => item.parentElement === list);
+}
+
+beforeEach(() => {
+  mocks.index = { get: (id: string) => entries[id] };
+});
+
+describe('PartyPanel', () => {
+  it('renders nothing without companions', () => {
+    seedGame();
+    const { container, unmount } = render(<PartyPanel />);
+    expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+
+    seedParty([]);
+    expect(render(<PartyPanel />).container).toBeEmptyDOMElement();
+  });
+
+  it('lists each companion: its stat block, Armor Class and Hit Points', () => {
+    seedParty();
+    render(<PartyPanel />);
+    expect(screen.getByRole('heading', { name: 'Party' })).toBeInTheDocument();
+    const items = members();
+    expect(items).toHaveLength(2);
+    const [brindle, sella] = items;
+    expect(within(brindle).getByRole('button', { name: "Brindle's stat block: Mastiff" })).toBeInTheDocument();
+    expect(brindle).toHaveTextContent('Armor Class 12');
+    expect(brindle).toHaveTextContent('5/5 hit points');
+    expect(within(sella).getByRole('button', { name: "Sella's stat block: Guard" })).toBeInTheDocument();
+    expect(sella).toHaveTextContent('Armor Class 16');
+    expect(sella).toHaveTextContent('11/11 hit points');
+    expect(screen.queryByText('Down')).not.toBeInTheDocument();
+    expect(screen.queryByText('Away')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Conditions' })).not.toBeInTheDocument();
+  });
+
+  it('shows "Away", the conditions (never the DM\'s source or duration) and "Down" at 0 HP', () => {
+    const [brindle, sella] = sampleCompanions();
+    seedParty([
+      { ...brindle, hp: { max: 5, current: 0, temp: 0 } },
+      { ...sella, away: true, conditions: [{ id: 'poisoned', source: 'Giant spider venom', duration: '1 hour' }] },
+    ]);
+    render(<PartyPanel />);
+    const [down, away] = members();
+    expect(within(down).getByText('Down')).toBeInTheDocument();
+    expect(down).toHaveTextContent('0/5 hit points');
+    expect(within(down).queryByText('Away')).not.toBeInTheDocument();
+    expect(within(away).getByText('Away')).toBeInTheDocument();
+    expect(within(away).queryByText('Down')).not.toBeInTheDocument();
+    const conditions = within(away).getByRole('list', { name: 'Conditions' });
+    expect(within(conditions).getByText('Poisoned')).toBeInTheDocument();
+    expect(away).not.toHaveTextContent('Giant spider venom');
+    expect(away).not.toHaveTextContent('1 hour');
+  });
+
+  it("shows the fight's row during a fight (live), not the record", () => {
+    const row: Combatant = {
+      id: 'c-7',
+      name: 'Brindle',
+      side: 'ally',
+      isPlayer: false,
+      initiative: 12,
+      initiativeBonus: 2,
+      ac: 12,
+      hp: { max: 5, current: 2, temp: 0 },
+      conditions: [{ id: 'prone' }],
+      statBlockId: 'srd:monster:mastiff',
+      statBlockName: 'Mastiff',
+      defeated: false,
+      hideHp: false,
+      companionId: 'comp-1',
+    };
+    const combat: CombatState = { ...sampleCombat(), combatants: [...sampleCombat().combatants, row] };
+    seedParty(sampleCompanions(), { combat });
+    render(<PartyPanel />);
+    const [brindle, sella] = members();
+    expect(brindle).toHaveTextContent('2/5 hit points');
+    expect(within(within(brindle).getByRole('list', { name: 'Conditions' })).getByText('Prone')).toBeInTheDocument();
+    // Sella has no row in this fight: the record.
+    expect(sella).toHaveTextContent('11/11 hit points');
+
+    // The row changes: so does the panel. The fight ends: the record again.
+    const hurt: Combatant = { ...row, hp: { max: 5, current: 1, temp: 0 } };
+    act(() => useGame.setState({ combat: { ...combat, combatants: [...sampleCombat().combatants, hurt] } }));
+    expect(members()[0]).toHaveTextContent('1/5 hit points');
+    act(() => useGame.setState({ combat: { ...combat, active: false } }));
+    expect(members()[0]).toHaveTextContent('5/5 hit points');
+    expect(within(members()[0]).queryByRole('list', { name: 'Conditions' })).not.toBeInTheDocument();
+  });
+});
+
+describe('PartyPanel — the stat block dialog', () => {
+  it("opens from the button with the entry's text and its source; Done closes it", async () => {
+    seedParty();
+    const user = userEvent.setup();
+    render(<PartyPanel />);
+    await user.click(screen.getByRole('button', { name: "Brindle's stat block: Mastiff" }));
+    const dialog = screen.getByRole('dialog', { name: 'Mastiff' });
+    expect(within(dialog).getByText("Brindle's stat block")).toBeInTheDocument();
+    expect(within(dialog).getByText('CR 1/8 (25 XP) · Medium Beast · SRD 5.2.1')).toBeInTheDocument();
+    expect(within(dialog).getByText('Medium Beast, Unaligned').tagName).toBe('EM');
+    expect(within(dialog).getByRole('heading', { name: 'Actions' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens with Enter on the focused button (keyboard)', async () => {
+    seedParty();
+    const user = userEvent.setup();
+    render(<PartyPanel />);
+    await user.tab();
+    expect(screen.getByRole('button', { name: "Brindle's stat block: Mastiff" })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Mastiff' })).toBeInTheDocument();
+  });
+
+  it('shows a loading status while the rules index builds', async () => {
+    mocks.index = null;
+    seedParty();
+    const user = userEvent.setup();
+    render(<PartyPanel />);
+    await user.click(screen.getByRole('button', { name: "Brindle's stat block: Mastiff" }));
+    const dialog = screen.getByRole('dialog', { name: 'Mastiff' });
+    expect(within(dialog).getByRole('status', { name: 'Loading the stat block' })).toBeInTheDocument();
+  });
+
+  it("says so when the stat block isn't in the library on this device", async () => {
+    seedParty();
+    const user = userEvent.setup();
+    render(<PartyPanel />);
+    await user.click(screen.getByRole('button', { name: "Sella's stat block: Guard" }));
+    const dialog = screen.getByRole('dialog', { name: 'Guard' });
+    expect(
+      within(dialog).getByText("This stat block isn't in your library on this device (its book may be switched off)."),
+    ).toBeInTheDocument();
+  });
+});

@@ -266,7 +266,7 @@ const CombatantRow = memo(function CombatantRow({
   );
 });
 
-function HealthLine({ hp, hidden }: { hp: HitPoints; hidden: boolean }) {
+export function HealthLine({ hp, hidden }: { hp: HitPoints; hidden: boolean }) {
   if (hidden) {
     const descriptor = healthDescriptor(hp);
     return (
@@ -297,7 +297,7 @@ function HealthLine({ hp, hidden }: { hp: HitPoints; hidden: boolean }) {
  * name a hidden creature or give away the DM's plans, so the player's tracker never shows them (the hero's own
  * conditions are on the sheet, not on the hero's row).
  */
-function ConditionChip({ condition }: { condition: ActiveCondition }) {
+export function ConditionChip({ condition }: { condition: ActiveCondition }) {
   const info = CONDITIONS[condition.id as ConditionId] as (typeof CONDITIONS)[ConditionId] | undefined;
   const name = info?.name ?? capitalize(condition.id);
   const level = condition.level ? ` ${condition.level}` : '';
