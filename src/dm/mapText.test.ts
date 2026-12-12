@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import mapTextSource from './mapText.ts?raw';
 import mapToolsSource from './tools/map.ts?raw';
 import combatToolsSource from './tools/combat.ts?raw';
+import companionToolsSource from './tools/companions.ts?raw';
 import rollToolsSource from './tools/rolls.ts?raw';
 import definitionsSource from './tools/definitions.ts?raw';
 import stateSource from './state.ts?raw';
@@ -147,6 +148,7 @@ describe('no gendered pronouns for anyone (amendment 1)', () => {
       ['mapText.ts', mapTextSource],
       ['tools/map.ts', mapToolsSource],
       ['tools/combat.ts', combatToolsSource],
+      ['tools/companions.ts', companionToolsSource],
       ['tools/rolls.ts', rollToolsSource],
       ['tools/definitions.ts', definitionsSource],
       ['state.ts', stateSource],

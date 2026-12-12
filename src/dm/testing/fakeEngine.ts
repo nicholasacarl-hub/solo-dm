@@ -94,6 +94,8 @@ export * from '@/engine/sight';
 export * from '@/engine/areas';
 export * from '@/engine/battleMap';
 export * from '@/engine/mapNormalize';
+// The hero's companions run the real engine as well (pure): the DM tests use it as is.
+export * from '@/engine/companions';
 
 // ---------------------------------------------------------------------------
 // Dice (queued values; default = the die's midpoint rounded up)

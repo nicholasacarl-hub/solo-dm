@@ -243,6 +243,7 @@ tool_result so Claude can correct itself.
 | `update_clocks` | Upsert progress clocks: threats/fronts that advance off-screen, countdowns, long projects. Filling a clock triggers its consequence. Secret clocks are hidden from the player. |
 | `show_image` | Ask for an illustration (scene, hero, NPC, creature, item, battle). Returns at once; the picture is painted in the background with the player's OpenAI key and appears in the log. Allowed only as the illustrations setting says. |
 | `consult_oracle` | Yes/no oracle with likelihood for questions the DM genuinely can't answer from the fiction. The DM sets the likelihood before rolling. |
+| `update_companion` | The hero's companions (at most 4): add, damage, heal, conditions, away, rejoin, remove. |
 
 Damage rolls: a damage total below 0 counts as 0 (SRD 5.2.1 "Damage Rolls": "it's possible to deal 0 damage but not
 negative damage"). The engine handles it (`rollDamage`, `manualDamageResult`): the result keeps what the dice and
@@ -294,6 +295,40 @@ Rulings: when the DM makes a call the rules don't settle, it records it with `up
   rule and illustrations mode. When either changes, the next turn's system note carries a one-line
   "Setting update — …" with the new guidance (src/dm/modes.ts); nothing earlier is edited.
 
+### Companions
+
+Companions are creatures the DM runs for the hero: a hireling, an animal, a rescued prisoner, each with a name
+of its own (`update_companion`, src/engine/companions.ts). At most 4.
+
+- **The record** (`Campaign.companions`, absent when empty) keeps the stat block's id and name, AC, initiative
+  bonus, size, speeds and reach, and the companion's own HP and conditions; `away` marks one that stays behind.
+  The stat block is the SRD's or a reviewed import's, as `start_combat` takes them (homebrew and unreviewed
+  imports give no numbers); a name without one is refused. No stat block text is copied: the Party section reads
+  it from the rules index by id. The campaign row carries the list, so saves, exports, GitHub sync and duplicates
+  keep it as they keep any campaign field; `readCompanions` reads it leniently (rows are never validated) and
+  keeps fields it doesn't know. An app version from before companions keeps the list but ignores it; a fight it
+  ends loses what that fight did to the companions.
+- **Hit Points** are the stat block's number. Outside a fight `update_companion` applies damage, healing and
+  conditions; healing from 0 HP ends a recorded Unconscious (still Prone), and Exhaustion gains a level each time
+  it is added, in a fight too (SRD 5.2.1 Exhaustion).
+- **Fights.** `start_combat` adds every companion that isn't away and has at least 1 HP as an ally (the row's
+  `companionId` links it), at its HP and conditions, with its own Initiative roll (its conditions count;
+  Disadvantage when the hero is surprised), next to the hero on a battle map. The DM runs it like any ally (it
+  can't be hidden); `update_combat remove` and `end_combat` write its HP and conditions back. Companions enter a
+  fight only as it starts: one back from away, healed or new joins the next fight. When a spell ends (at
+  `end_combat`, or the hero's Concentration through `update_character`), the DM is told which companions'
+  conditions name it, as for the hero and the fight's creatures.
+- **Rests.** A Long Rest restores every companion with at least 1 HP and removes one Exhaustion level (SRD 5.2.1
+  Long Rest); a Short Rest doesn't heal them (their Hit Point Dice aren't tracked).
+- **0 HP.** A monster dies at 0 HP unless the DM treats it like a character (SRD 5.2.1 Dropping to 0 Hit Points;
+  the DM then rolls its death saves): a companion at 0 HP stays on the list, joins no fight and gets no Long Rest
+  until it is healed or removed.
+- **Exhaustion 6** kills (SRD 5.2.1 Exhaustion): such a companion joins no fight and gets no Long Rest, and the DM
+  is told to remove it.
+- **On screen.** The DM sees a `Companions:` line in every `<game_state>`; the player sees the Party section
+  (desktop left rail, phone Journal tab): name, stat block (its text opens in a dialog), AC, HP and conditions,
+  live during a fight, "Down" at 0 HP. Nothing changes for a campaign without companions.
+
 ### Battle map
 
 Fights where positions matter get a square grid (5-ft squares, SRD 5.2.1 "Playing on a Grid"). The campaign's
@@ -332,9 +367,10 @@ the DM mid-session like the transformations rule.
 ### Grounding each turn
 
 The `<game_state>` block appended to each player message contains: the character status line,
-the scene, the combat summary (if any), open clocks, and **entity cards** — short journal entries
-for any known NPC / place / faction / item whose name (or tag alias) appears in the player's message
-or in the DM's previous narration. This is cheap retrieval that prevents contradictions.
+the companions line (only when the hero has companions), the scene, the combat summary (if any), open
+clocks, and **entity cards** — short journal entries for any known NPC / place / faction / item whose
+name (or tag alias) appears in the player's message or in the DM's previous narration. This is cheap
+retrieval that prevents contradictions.
 
 The combat summary (here, in combat tool results and in the frozen prompt's combat section) and the player's tracker
 show the hero's AC from the sheet, never the copy `start_combat` stored, so Shield of Faith or Mage Armor mid-fight
@@ -756,10 +792,11 @@ Screens (hash routing, so GitHub Pages refreshes work):
   take homebrew as the rules search shows it, this campaign's and shared homebrew only, and a spell that
   isn't the SRD's says where it comes from ("From Homebrew", "From <book>").
 - `#/play/:id` **Play** — the table.
-  - Desktop (≥1024px): left rail (scene header, quests, journal, homebrew), center narrative log +
-    composer, right rail (character sheet; combat tracker on top when combat is active).
-  - Mobile: narrative full-screen with a bottom tab bar (Story · Sheet · Combat · Journal · Rules);
-    the composer sits above the tab bar.
+  - Desktop (≥1024px): left rail (scene header, the Party section when the hero has companions, quests,
+    journal, homebrew), center narrative log + composer, right rail (character sheet; combat tracker on top
+    when combat is active).
+  - Mobile: narrative full-screen with a bottom tab bar (Story · Sheet · Combat · Journal · Rules; the
+    Journal tab holds the scene, the Party section and the journal); the composer sits above the tab bar.
   - Log rendering: DM narration in the serif narration style; player turns as right-aligned bubbles;
     rolls as compact dice cards (d20 face, modifier, total, DC, success/fail/crit styling; a damage total counted
     as 0 adds a line with what the dice came to); tool activity as small icon lines ("❤ HP 23 → 15 (8 slashing)");
@@ -1291,6 +1328,11 @@ say how both work (sessions whose frozen prompt never mentions them learn them t
 also gain a sentence in the Concentration and Bonuses lines). `update_character`'s schema grows to about 8,660 characters, so it alone
 may reach 8,750 (`definitions.test.ts`). The cost is the first one's: each session in progress rewrites its cached
 prefix once and drops its earlier thinking blocks, never a 400.
+The fourth, with companions: one new tool, `update_companion`, appended after `consult_oracle` (26 tools),
+and the `start_combat` `combatants` describe now leaves out the companions kept with `update_companion` as well
+as the hero. The tool's description carries every instruction, so sessions in progress learn it there (no
+system note; the DM instructions are unchanged). The cost is the first one's: each session in progress rewrites
+its cached prefix once and drops its earlier thinking blocks, never a 400.
 
 **Provenance, export redaction, restore.** Every copy of book text onto a character (features, traits,
 lineages, feats, a background's feature; the DM's words about an imported entry) carries an
@@ -1354,9 +1396,11 @@ Invariants, checked in CI (the definition of done):
   and said aloud, and the Dying line's stabilization by another creature (`update_character` conditions_add "Stable",
   then 1 HP after 1d4 hours); and the Saving throws line names what every save includes (a Ring or Cloak of Protection, Aura of
   Protection), so those sheets and the prompt differ.
-- **Deliberate `DM_TOOLS` changes** only (above: this release's, and the Hit Point maximum adjustments' and spell
-  effects' since), each reviewed with its cost; otherwise `DM_TOOLS` equals `src/dm/tools/__snapshots__/dm-tools.json`
-  (25 tools, same order).
+- **Deliberate `DM_TOOLS` changes** only (above: this release's, and the Hit Point maximum adjustments', spell
+  effects' and companions' since), each reviewed with its cost; otherwise `DM_TOOLS` equals
+  `src/dm/tools/__snapshots__/dm-tools.json` (26 tools, same order).
+- **No companions, no change.** A campaign without companions has no `companions` key, no `Companions:` line,
+  and the same tool results, log lines, rests, fights, saves and exports as before companions.
 - **Privacy.** No marker sentence of the test book appears in any exported bundle (the e2e test). Every
   copy of book text onto a character carries an `ImportedRef`; exports replace that text with a
   placeholder, and a device that has the book fills it back in.

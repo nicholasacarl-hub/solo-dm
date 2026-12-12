@@ -8,6 +8,7 @@ import type {
   Character,
   Clock,
   CombatState,
+  Companion,
   JournalEntry,
   LogEntry,
   Quest,
@@ -255,6 +256,36 @@ export const sampleCombat = (): CombatState => ({
     },
   ],
 });
+
+/** Two companions built from SRD 5.2.1 stat blocks (numbers as in public/srd/compendium.json). */
+export const sampleCompanions = (): Companion[] => [
+  {
+    id: 'comp-1',
+    name: 'Brindle',
+    statBlockId: 'srd:monster:mastiff',
+    statBlockName: 'Mastiff',
+    ac: 12,
+    initiativeBonus: 2,
+    hp: { max: 5, current: 5, temp: 0 },
+    conditions: [],
+    size: 'Medium',
+    speeds: { walk: 40 },
+    reachFt: 5,
+  },
+  {
+    id: 'comp-2',
+    name: 'Sella',
+    statBlockId: 'srd:monster:guard',
+    statBlockName: 'Guard',
+    ac: 16,
+    initiativeBonus: 1,
+    hp: { max: 11, current: 11, temp: 0 },
+    conditions: [],
+    size: 'Medium',
+    speeds: { walk: 30 },
+    reachFt: 5,
+  },
+];
 
 // ---------------------------------------------------------------------------
 // Battle map (spec §9.6; worked examples in §5.4). Literal data: no engine calls.

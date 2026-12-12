@@ -11,6 +11,7 @@
 import {
   acSpellNamed,
   acSpells,
+  companionConditionsNaming,
   concentrationAreas,
   conditionKey,
   conditionName,
@@ -26,7 +27,7 @@ import {
 import { matchByName, namesSpell } from '@/engine/util';
 import { isReviewedImport } from '@/data/structured/materialize';
 import { nameKey } from '@/lib/id';
-import { SRD_SOURCE_ID, type Character, type Combatant, type CombatState, type CompendiumEntry, type MapEffect } from '@/types';
+import { SRD_SOURCE_ID, type Character, type Combatant, type CombatState, type Companion, type CompendiumEntry, type MapEffect } from '@/types';
 import { dmName } from '../mapText';
 import type { ToolContext } from './context';
 import { findAllowedEntry } from './rules';
@@ -472,6 +473,16 @@ export function untilSpellEndsLines(spell: string, caster: string, hero: Charact
     lines.push(`${hero.name.trim() || 'The hero'}'s Shield of Faith +2: if it is ${caster}'s, end it with update_character ac_spells_end ["Shield of Faith"] when that spell ends.`);
   }
   return lines;
+}
+
+/**
+ * The end cascade (§3.5) for the hero's companions outside a fight (Campaign.companions; one in the fight is a
+ * combatant, which cascadeLines names): each condition that names `spell`, with the call that removes it. `ended`:
+ * the spell ended now; otherwise it goes on untracked. Nothing when nothing matches.
+ */
+export function companionSpellLines(companions: readonly Companion[], spell: string, ended: boolean): string[] {
+  const call = ended ? 'if the spell caused it, remove it with update_companion conditions' : 'remove it with update_companion conditions when that spell ends';
+  return companionConditionsNaming(companions, spell).map((n) => `${conditionPhrase(n, spell)}: ${call}.`);
 }
 
 /** The hero's combatant with its countdown set to `countdown`, or without one (the field removed). */

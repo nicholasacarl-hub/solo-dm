@@ -16,6 +16,7 @@ import { NarrativeLog } from './log/NarrativeLog';
 import { BattleChip, CombatTabPanel, MapDock, useMappedFight, useMapPlanExpiry } from './map';
 import { MobileTabBar } from './MobileTabBar';
 import { PanelBoundary } from './PanelBoundary';
+import { PartyPanel } from './PartyPanel';
 import { usePlayView } from './playView';
 import { RulesPanel } from './RulesPanel';
 import { SceneCard } from './SceneCard';
@@ -48,6 +49,9 @@ function DesktopTable() {
       >
         <PanelBoundary name="scene card">
           <SceneCard />
+        </PanelBoundary>
+        <PanelBoundary name="party">
+          <PartyPanel />
         </PanelBoundary>
         <PanelBoundary name="journal">
           <JournalPanel compact />
@@ -124,6 +128,9 @@ function MobileTable() {
             <div className="flex flex-col gap-3">
               <PanelBoundary name="scene card">
                 <SceneCard />
+              </PanelBoundary>
+              <PanelBoundary name="party">
+                <PartyPanel />
               </PanelBoundary>
               <PanelBoundary name="journal">
                 <JournalPanel />

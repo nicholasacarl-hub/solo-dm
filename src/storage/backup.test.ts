@@ -13,7 +13,7 @@ import {
 } from '@/storage';
 import { characterStatusLine } from '@/engine';
 import { wrapImported } from '@/lib/importedContent';
-import { sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCompanions, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
 import { BATTLE_MAPS_MODES, CREATURE_SIZES, type CombatState, type LogEntry, type TranscriptMessage } from '@/types';
 import { db } from './db';
 import { writeCampaignData } from './campaignData';
@@ -284,6 +284,52 @@ describe('importCampaignBundle', () => {
     expect(combat.combatants.map(({ statBlockId: _s, ...c }) => c)).toEqual(original.combatants.map(({ statBlockId: _s, ...c }) => c));
     // Only the homebrew stat block moved to the copy's own id.
     expect(combat.combatants.find((c) => c.id === 'c-2')?.statBlockId).toBe((await exportCampaignBundle(copy.id)).homebrew[0].id);
+  });
+
+  it("round-trips the companions and a fight's companion links, also in 'copy' mode", async () => {
+    const graph = campaignGraph('a', { campaign: { companions: sampleCompanions() } });
+    const fight = graph.combat as CombatState;
+    // The ally row plays Brindle (companion comp-1, from the SRD Mastiff).
+    const brindleRow = {
+      name: 'Brindle',
+      initiativeBonus: 2,
+      ac: 12,
+      hp: { max: 5, current: 2, temp: 0 },
+      conditions: [{ id: 'prone' }],
+      statBlockId: 'srd:monster:mastiff',
+      statBlockName: 'Mastiff',
+      hideHp: false,
+      companionId: 'comp-1',
+    };
+    const saved: CampaignData = {
+      ...graph,
+      combat: { ...fight, combatants: fight.combatants.map((c) => (c.id === 'c-4' ? { ...c, ...brindleRow } : c)) },
+    };
+    await writeCampaignData(saved);
+    // The GitHub sync path: the file's text, read back.
+    const bundle = parseCampaignBundle(serializeBundle(await exportCampaignBundle('a-camp')));
+    expect(bundle.campaign.companions).toEqual(sampleCompanions());
+    expect(bundle.combat).toEqual(saved.combat);
+    // Played on after the backup: the last companion left.
+    const { companions: _left, ...noCompanions } = saved.campaign;
+    await db.campaigns.put(noCompanions);
+    expect(await getCampaign('a-camp')).not.toHaveProperty('companions');
+
+    await importCampaignBundle(bundle, 'replace');
+
+    const { exportedAt: _e, format: _f, version: _v, ...data } = await exportCampaignBundle('a-camp');
+    expect(data).toEqual(saved);
+
+    const copy = await importCampaignBundle(bundle, 'copy');
+
+    expect(copy.id).not.toBe('a-camp');
+    expect(copy.companions).toEqual(sampleCompanions());
+    const copied = await exportCampaignBundle(copy.id);
+    expect(copied.campaign.companions).toEqual(sampleCompanions());
+    // Combatant ids, the SRD stat block id and the companion link all stay.
+    const row = saved.combat?.combatants.find((c) => c.id === 'c-4');
+    expect(row).toMatchObject({ ...brindleRow, side: 'ally' });
+    expect(copied.combat?.combatants.find((c) => c.id === 'c-4')).toEqual(row);
   });
 
   it('imports as a copy when record ids already belong to another campaign', async () => {
@@ -649,6 +695,13 @@ describe('parseCampaignBundle', () => {
     const combat = parseCampaignBundle(valid()).combat;
     expect(combat).toEqual(campaignGraph('a').combat);
     expect(combat).not.toHaveProperty('map');
+  });
+
+  it("keeps the hero's companions as saved, and an old save gains no companions key", () => {
+    const saved = campaignGraph('a', { campaign: { companions: sampleCompanions() } });
+    const bundle = roundTrip({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...saved });
+    expect(parseCampaignBundle(bundle).campaign.companions).toEqual(sampleCompanions());
+    expect(parseCampaignBundle(valid()).campaign).not.toHaveProperty('companions');
   });
 
   it('reads a mapped fight exactly as it was saved', () => {

@@ -7,13 +7,14 @@ vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 import compendiumRaw from '../../../public/srd/compendium.json?raw';
 import { createRulesIndex } from '@/data/search';
 import { materializeEntries } from '@/data/structured/materialize';
-import { sampleCharacter, sampleCombat, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleCombat, sampleCompanions, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
 import { gloamwoodEntries, gloamwoodEntryId, gloamwoodRecords, gloamwoodSource, GLOAMWOOD_TITLE } from '@/test/structuredFixtures';
-import type { Character, Combatant, CombatState, CompendiumEntry, KnownSpell, LogEntry, MapEffect, RollLogEntry, ToolLogEntry } from '@/types';
+import type { Character, Combatant, CombatState, Companion, CompendiumEntry, KnownSpell, LogEntry, MapEffect, RollLogEntry, ToolLogEntry } from '@/types';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { createFakeRulesIndex, SAMPLE_RULES } from '../testing/fakeData';
 import { fakeDice } from '../testing/fakeEngine';
 import { setupHarness, type Harness, type HarnessOptions } from '../testing/harness';
+import { companionDownLine, companionExhaustedLine } from './combat';
 import type { ToolContext } from './context';
 import { runTool } from './handlers';
 
@@ -1314,5 +1315,430 @@ describe('start_combat and end_combat with Concentration running (SPEC §3.4)', 
       ].join('\n'),
     );
     expect(JSON.stringify(h.s().log)).not.toContain('Hold Person');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The hero's companions (src/engine/companions.ts): allies start_combat brings in, written back as their rows go
+// ---------------------------------------------------------------------------
+
+/** The sample companions (Brindle the Mastiff, Sella the Guard) with changes by name, and any more after them. */
+function party(changes: Record<string, Partial<Companion>> = {}, more: Companion[] = []): Companion[] {
+  return [...sampleCompanions(), ...more].map((c) => ({ ...c, ...changes[c.name] }));
+}
+/** A third companion at 0 HP (an SRD Commoner: AC 10, HP 4). */
+const TAM: Companion = { ...sampleCompanions()[1], id: 'comp-3', name: 'Tam', statBlockId: 'srd:monster:commoner', statBlockName: 'Commoner', ac: 10, initiativeBonus: 0, hp: { max: 4, current: 0, temp: 0 } };
+/** A companion's row as start_combat makes it (an ally linked by companionId, numbers shown to the player). */
+function companionRow(c: Companion, id: string, initiative: number, changes: Partial<Combatant> = {}): Combatant {
+  return {
+    id,
+    name: c.name,
+    side: 'ally',
+    isPlayer: false,
+    initiative,
+    initiativeBonus: c.initiativeBonus,
+    ac: c.ac,
+    hp: { ...c.hp },
+    conditions: [],
+    statBlockId: c.statBlockId,
+    statBlockName: c.statBlockName,
+    defeated: false,
+    hideHp: false,
+    companionId: c.id,
+    ...changes,
+  };
+}
+/** sampleCombat() with these rows added after Old Tam. */
+const fightWith = (...rows: Combatant[]): CombatState => ({ ...sampleCombat(), combatants: [...sampleCombat().combatants, ...rows] });
+const [BRINDLE, SELLA] = sampleCompanions();
+const BANDIT = { name: 'Bandit', side: 'enemy', ac: 12, hp_max: 11, initiative_bonus: 1 };
+
+describe("start_combat with the hero's companions (srd:rule:combat-the-order-of-combat-initiative)", () => {
+  it('brings each companion in as an ally at its own HP and conditions, with its own initiative roll', async () => {
+    fakeDice.queue(15, 13, 12, 8);
+    const h = setup({ campaign: { companions: party({ Brindle: { hp: { max: 5, current: 3, temp: 0 }, conditions: [{ id: 'prone', source: 'Tripped' }] } }) } });
+    const before = h.s().campaign;
+    const out = await h.run('start_combat', { encounter_name: 'Dock ambush', combatants: [BANDIT] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain(
+      [
+        'Mira Voss: initiative 17',
+        'Bandit: initiative 14 [d20 (13) + 1 = 14]',
+        'Brindle (companion): initiative 14 [d20 (12) + 2 = 14]',
+        'Sella (companion): initiative 9 [d20 (8) + 1 = 9]',
+        '',
+      ].join('\n'),
+    );
+    const combat = h.s().combat as CombatState;
+    expect(combat.combatants.map((c) => c.name)).toEqual(['Mira Voss', 'Brindle', 'Bandit', 'Sella']);
+    expect(named(combat, 'Brindle')).toMatchObject({
+      side: 'ally',
+      isPlayer: false,
+      initiative: 14,
+      initiativeBonus: 2,
+      ac: 12,
+      hp: { max: 5, current: 3, temp: 0 },
+      conditions: [{ id: 'prone', source: 'Tripped' }],
+      statBlockId: 'srd:monster:mastiff',
+      statBlockName: 'Mastiff',
+      hideHp: false,
+      defeated: false,
+      companionId: 'comp-1',
+    });
+    expect(named(combat, 'Sella')).toMatchObject({ side: 'ally', initiative: 9, ac: 16, hp: { max: 11, current: 11, temp: 0 }, hideHp: false, companionId: 'comp-2' });
+    // Nothing is written to the campaign as the fight starts; the player's log counts the companions.
+    expect(h.s().campaign).toBe(before);
+    const [line] = toolLines(h.s().log);
+    expect(line.summary).toBe('Combat started: Dock ambush (4 combatants)');
+    expect(line.detail).toContain('Brindle');
+    expect(line.detail).toContain('Sella');
+  });
+
+  it('rolls with Disadvantage for a surprised hero, and for a Poisoned companion (srd:condition:poisoned)', async () => {
+    // "If a combatant is surprised by combat starting, that combatant has Disadvantage on their Initiative roll."
+    // (srd:rule:combat-the-order-of-combat-initiative): the companions are surprised with the hero. Dice: Mira Voss
+    // 15 and 4; the Bandit 13; Brindle 12 and 6; Sella 8 and 3.
+    fakeDice.queue(15, 4, 13, 12, 6, 8, 3);
+    const h = setup({ campaign: { companions: party() } });
+    const surprised = await h.run('start_combat', { combatants: [BANDIT], player_surprised: true });
+    expect(surprised.content).toContain('Bandit: initiative 14 [d20 (13) + 1 = 14]\nBrindle (companion): initiative 8 [d20 (12, 6) + 2 = 8]\nSella (companion): initiative 4 [d20 (8, 3) + 1 = 4]');
+    // Poisoned: "You have Disadvantage on attack rolls and ability checks." (Initiative is a Dexterity check.)
+    fakeDice.reset();
+    fakeDice.queue(15, 13, 12, 6, 8);
+    const poisoned = setup({ campaign: { companions: party({ Brindle: { conditions: [{ id: 'poisoned' }] } }) } });
+    const out = await poisoned.run('start_combat', { combatants: [BANDIT] });
+    expect(out.content).toContain('Brindle (companion): initiative 8 [d20 (12, 6) + 2 = 8]\nSella (companion): initiative 9 [d20 (8) + 1 = 9]');
+  });
+
+  it('leaves out a companion who is away or at 0 HP, and says so', async () => {
+    fakeDice.queue(15, 13);
+    const h = setup({ campaign: { companions: party({ Brindle: { hp: { max: 5, current: 0, temp: 0 } }, Sella: { away: true } }) } });
+    const before = h.s().campaign;
+    const out = await h.run('start_combat', { combatants: [BANDIT] });
+    expect(out.content).toContain('Bandit: initiative 14 [d20 (13) + 1 = 14]\nCompanions not in this fight: Brindle (at 0 HP), Sella (away).\n');
+    expect(h.s().combat?.combatants.map((c) => c.name)).toEqual(['Mira Voss', 'Bandit']);
+    expect(h.s().campaign).toBe(before);
+  });
+
+  it('leaves out a companion at Exhaustion 6, and refuses it by name (srd:condition:exhaustion)', async () => {
+    // "You die if your Exhaustion level is 6." The DM is told to remove it; until then it joins no fight.
+    fakeDice.queue(15, 13, 8);
+    const h = setup({ campaign: { companions: party({ Brindle: { conditions: [{ id: 'exhaustion', level: 6 }] } }) } });
+    const brindle = { name: 'Brindle', side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 };
+    expect(await h.run('start_combat', { combatants: [brindle] })).toEqual({
+      isError: true,
+      content:
+        'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove. Leave Brindle out of combatants (any other creature needs another name).',
+    });
+    const out = await h.run('start_combat', { combatants: [BANDIT] });
+    expect(out.content).toContain('Sella (companion): initiative 9 [d20 (8) + 1 = 9]\nCompanions not in this fight: Brindle (Exhaustion 6).\n');
+    expect(h.s().combat?.combatants.map((c) => c.name)).toEqual(['Mira Voss', 'Bandit', 'Sella']);
+    expect(await h.run('update_combat', { action: 'add', combatant: brindle })).toEqual({
+      isError: true,
+      content:
+        "Brindle is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).",
+    });
+  });
+
+  it('refuses a companion listed in combatants before anyone rolls', async () => {
+    const h = setup({ campaign: { companions: party({ Sella: { away: true } }, [TAM]) }, campaignSettings: { playerRollMode: 'prompt' } });
+    const asked: string[] = [];
+    h.store.subscribe((s) => {
+      if (s.interaction) asked.push(s.interaction.kind);
+    });
+    expect(await h.run('start_combat', { combatants: [BANDIT, { name: 'brindle', side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 }] })).toEqual({
+      isError: true,
+      content:
+        'Brindle is the hero\'s companion: start_combat brings companions in on its own. Leave Brindle out of combatants (any other creature needs another name); to start Brindle elsewhere on the battle map, move Brindle afterwards with move_tokens kind "place".',
+    });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Sella', side: 'ally', ac: 16, hp_max: 11, initiative_bonus: 1 }] })).toEqual({
+      isError: true,
+      content:
+        'Sella is away: bring Sella back with update_companion rejoin, then start_combat brings Sella in; leave Sella out of combatants (any other creature needs another name).',
+    });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Tam', side: 'ally', ac: 10, hp_max: 4, initiative_bonus: 0 }] })).toEqual({
+      isError: true,
+      content: 'Tam is at 0 HP and joins no fight until healed: leave Tam out of combatants (any other creature needs another name).',
+    });
+    expect(asked).toEqual([]);
+    expect(h.s().combat).toBeNull();
+    expect(h.s().log).toHaveLength(0);
+  });
+
+  it('refuses a companion away at 0 HP or Exhaustion 6 without promising it a fight (srd:condition:exhaustion)', async () => {
+    // After a rejoin start_combat still leaves both out: 0 HP until healed; "You die if your Exhaustion level is 6."
+    const h = setup({ campaign: { companions: party({ Brindle: { away: true, conditions: [{ id: 'exhaustion', level: 6 }] }, Sella: { away: true, hp: { max: 11, current: 0, temp: 0 } } }) } });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Sella', side: 'ally', ac: 16, hp_max: 11, initiative_bonus: 1 }] })).toEqual({
+      isError: true,
+      content: 'Sella is at 0 HP and joins no fight until healed: leave Sella out of combatants (any other creature needs another name).',
+    });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Brindle', side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 }] })).toEqual({
+      isError: true,
+      content:
+        'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove. Leave Brindle out of combatants (any other creature needs another name).',
+    });
+  });
+
+  it("numbers a group past the companions' names: a group never takes one", async () => {
+    // A group of two named like a companion fights beside it as Brindle 1 and Brindle 2.
+    fakeDice.queue(15, 10, 12, 8);
+    const h = setup({ campaign: { companions: party() } });
+    const wolves = await h.run('start_combat', { combatants: [{ name: 'Brindle', side: 'enemy', count: 2, ac: 13, hp_max: 11, initiative_bonus: 2 }] });
+    expect(wolves.isError).toBeUndefined();
+    expect(h.s().combat?.combatants.map((c) => c.name).sort()).toEqual(['Brindle', 'Brindle 1', 'Brindle 2', 'Mira Voss', 'Sella']);
+    // A companion named "Bandit 1": the Bandits become Bandit 2 and Bandit 3.
+    fakeDice.reset();
+    fakeDice.queue(15, 13, 12);
+    const odd = setup({ campaign: { companions: [{ ...BRINDLE, name: 'Bandit 1' }] } });
+    await odd.run('start_combat', { combatants: [{ ...BANDIT, count: 2 }] });
+    const rows = odd.s().combat?.combatants ?? [];
+    expect(rows.filter((c) => c.side === 'enemy').map((c) => c.name)).toEqual(['Bandit 2', 'Bandit 3']);
+    expect(rows.find((c) => c.companionId === 'comp-1')?.name).toBe('Bandit 1');
+  });
+
+  it('places the companions after the groups, next to the hero, with their stat blocks map stats', async () => {
+    // Initiative: Mira 15+2, the Bandits 13+1, the Cutthroat 9+3, Old Tam 5, the Ogre 4−1, Brindle 12+2, Sella 8+1.
+    fakeDice.queue(15, 13, 9, 5, 4, 12, 8);
+    const h = setup({ campaign: { companions: party() } });
+    const out = await h.run('start_combat', START);
+    expect(out.isError).toBeUndefined();
+    const combat = h.s().combat as CombatState;
+    const at = (name: string) => named(combat, name)?.position;
+    expect(at('Old Tam')).toEqual({ x: 1, y: 4 }); // B5, placed first: the groups come before the companions
+    expect(at('Brindle')).toEqual({ x: 0, y: 5 }); // A6, next to the hero at B6
+    expect(at('Sella')).toEqual({ x: 0, y: 4 }); // A5, next to Brindle
+    expect(named(combat, 'Brindle')).toMatchObject({ size: 'Medium', speeds: { walk: 40 }, reachFt: 5 });
+    expect(out.content).toContain(
+      'Placed automatically: Bandit 2 at F3 (next to Bandit 1) · Old Tam at B5 (next to Mira Voss) · Brindle at A6 (next to Mira Voss) · Sella at A5 (next to Brindle).',
+    );
+    expect(out.content).toContain(
+      ' · Dock Ogre Large, walk 40, reach 5 (stat block) · Brindle Medium, walk 40, reach 5 (stat block) · Sella Medium, walk 30, reach 5 (stat block)\n',
+    );
+  });
+});
+
+describe("update_combat with the hero's companions", () => {
+  it('refuses to add a companion by name, with words for each case', async () => {
+    const pip: Companion = { ...BRINDLE, id: 'comp-4', name: 'Pip' };
+    const h = setup({ campaign: { companions: party({ Sella: { away: true } }, [TAM, pip]) }, state: { combat: fightWith(companionRow(BRINDLE, 'c-5', 12)) } });
+    const fight = h.s().combat;
+    const add = (name: string) => h.run('update_combat', { action: 'add', combatant: { name, side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 } });
+    expect(await add('brindle')).toEqual({
+      isError: true,
+      content: "Brindle is the hero's companion and already in the fight (any other creature needs another name).",
+    });
+    expect(await add('Sella')).toEqual({
+      isError: true,
+      content: "Sella is the hero's companion and away: after update_companion rejoin, Sella joins the next fight (any other creature needs another name).",
+    });
+    expect(await add('Tam')).toEqual({
+      isError: true,
+      content: "Tam is the hero's companion and at 0 HP: Tam joins no fight until healed (any other creature needs another name).",
+    });
+    expect(await add('Pip')).toEqual({
+      isError: true,
+      content: "Pip is the hero's companion and isn't in this fight: Pip joins the next one (any other creature needs another name).",
+    });
+    expect(h.s().combat).toBe(fight);
+    expect(h.s().log).toHaveLength(0);
+    // A group named like a companion is numbered past it.
+    fakeDice.queue(10);
+    await h.run('update_combat', { action: 'add', combatant: { name: 'Pip', side: 'enemy', count: 2, ac: 12, hp_max: 5, initiative_bonus: 2 } });
+    expect(h.s().combat?.combatants.filter((c) => c.name.startsWith('Pip')).map((c) => c.name)).toEqual(['Pip 1', 'Pip 2']);
+  });
+
+  it('refuses to add a companion away at 0 HP or Exhaustion 6 without promising it the next fight (srd:condition:exhaustion)', async () => {
+    // After a rejoin start_combat still leaves both out: 0 HP until healed; "You die if your Exhaustion level is 6."
+    const companions = party({ Brindle: { away: true, conditions: [{ id: 'exhaustion', level: 6 }] }, Sella: { away: true, hp: { max: 11, current: 0, temp: 0 } } });
+    const h = setup({ campaign: { companions }, state: { combat: sampleCombat() } });
+    const add = (name: string) => h.run('update_combat', { action: 'add', combatant: { name, side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 } });
+    expect(await add('Sella')).toEqual({
+      isError: true,
+      content: "Sella is the hero's companion and at 0 HP: Sella joins no fight until healed (any other creature needs another name).",
+    });
+    expect(await add('Brindle')).toEqual({
+      isError: true,
+      content:
+        "Brindle is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).",
+    });
+  });
+
+  it("writes a companion's HP and conditions back before its row goes, and says what that means", async () => {
+    const hurt = companionRow(BRINDLE, 'c-5', 12, { hp: { max: 5, current: 2, temp: 1 }, conditions: [{ id: 'poisoned', source: 'Bandit poison' }] });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(hurt) } });
+    const order: string[] = [];
+    h.store.subscribe((s, prev) => {
+      if (s.campaign !== prev.campaign) order.push('campaign');
+      if (s.combat !== prev.combat) order.push('combat');
+    });
+    const out = await h.run('update_combat', { action: 'remove', target: 'Brindle' });
+    expect(order).toEqual(['campaign', 'combat']);
+    expect(h.s().campaign?.companions?.[0]).toMatchObject({ hp: { max: 5, current: 2, temp: 1 }, conditions: [{ id: 'poisoned', source: 'Bandit poison' }] });
+    expect(named(h.s().combat, 'Brindle')).toBeUndefined();
+    expect(out.content.split('\n').slice(0, 3)).toEqual([
+      'Brindle leaves the fight',
+      "Brindle stays the hero's companion (HP 2/5 kept); if Brindle isn't with the hero any more, use update_companion away or remove.",
+      '',
+    ]);
+    expect(toolLines(h.s().log).map((l) => l.summary)).toEqual(['Brindle leaves the fight']);
+  });
+
+  it('adds the 0 HP line for a companion removed at 0 HP, and nothing for any other row', async () => {
+    const down = companionRow(BRINDLE, 'c-5', 12, { hp: { max: 5, current: 0, temp: 0 }, defeated: true });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(down) } });
+    const out = await h.run('update_combat', { action: 'remove', target: 'Brindle' });
+    expect(out.content).toContain(
+      `Brindle stays the hero's companion (HP 0/5 kept); if Brindle isn't with the hero any more, use update_companion away or remove.\n${companionDownLine('Brindle')}\n\n`,
+    );
+    expect(h.s().campaign?.companions?.[0].hp.current).toBe(0);
+    const before = h.s().campaign;
+    const tam = await h.run('update_combat', { action: 'remove', target: 'Old Tam' });
+    expect(tam.content.split('\n').slice(0, 2)).toEqual(['Old Tam leaves the fight', '']);
+    expect(h.s().campaign).toBe(before);
+  });
+
+  it("refuses to hide a companion's row", async () => {
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(companionRow(BRINDLE, 'c-5', 12)) } });
+    expect(await h.run('update_combat', { action: 'hide', target: 'Brindle' })).toEqual({
+      isError: true,
+      content: "Brindle is the hero's companion: the player always sees companions, so Brindle can't be hidden.",
+    });
+    expect(named(h.s().combat, 'Brindle')).not.toHaveProperty('hidden');
+  });
+
+  it("stacks Exhaustion on a companion's row, as between fights (srd:condition:exhaustion), and still replaces it on any other", async () => {
+    const tired = companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'exhaustion', level: 1 }] });
+    const base = fightWith(tired);
+    const combat: CombatState = {
+      ...base,
+      combatants: base.combatants.map((c) => (c.name === 'Old Tam' ? { ...c, conditions: [{ id: 'exhaustion', level: 1 }] } : c)),
+    };
+    const h = setup({ campaign: { companions: party() }, state: { combat } });
+    await h.run('update_combat', { action: 'conditions', target: 'Brindle', conditions_add: [{ condition: 'Exhaustion' }] });
+    expect(named(h.s().combat, 'Brindle')?.conditions).toEqual([{ id: 'exhaustion', level: 2 }]);
+    await h.run('update_combat', { action: 'conditions', target: 'Old Tam', conditions_add: [{ condition: 'Exhaustion' }] });
+    expect(named(h.s().combat, 'Old Tam')?.conditions).toEqual([{ id: 'exhaustion' }]);
+  });
+
+  it("stacks Exhaustion added twice in one call on a companion's row, as two calls would (srd:condition:exhaustion)", async () => {
+    // "Each time you receive it, you gain 1 Exhaustion level.": level 1, twice more, is one entry at level 3.
+    const tired = companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'exhaustion', level: 1 }] });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(tired) } });
+    const twice = [{ condition: 'Exhaustion' }, { condition: 'Exhaustion' }];
+    await h.run('update_combat', { action: 'conditions', target: 'Brindle', conditions_add: twice });
+    expect(named(h.s().combat, 'Brindle')?.conditions).toEqual([{ id: 'exhaustion', level: 3 }]);
+    // end_combat writes that one entry back to the companion's record.
+    await h.run('end_combat', { summary: 'The bandits fled.' });
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', level: 3 }]);
+  });
+
+  it("tells the DM when a companion's row reaches Exhaustion 6, and again as that row goes (srd:condition:exhaustion)", async () => {
+    // "You die if your Exhaustion level is 6.": said as it happens, not only at end_combat.
+    const worn = companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'exhaustion', level: 5 }] });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(worn) } });
+    const out = await h.run('update_combat', { action: 'conditions', target: 'Brindle', conditions_add: [{ condition: 'Exhaustion', source: 'Forced march' }] });
+    expect(named(h.s().combat, 'Brindle')?.conditions).toEqual([{ id: 'exhaustion', source: 'Forced march', level: 6 }]);
+    expect(out.content.split('\n').slice(0, 3)).toEqual([
+      'Brindle: +exhaustion',
+      'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): take Brindle out with update_combat remove, then use update_companion remove.',
+      '',
+    ]);
+    const removed = await h.run('update_combat', { action: 'remove', target: 'Brindle' });
+    expect(removed.content.split('\n').slice(0, 4)).toEqual([
+      'Brindle leaves the fight',
+      "Brindle stays the hero's companion (HP 5/5 kept); if Brindle isn't with the hero any more, use update_companion away or remove.",
+      companionExhaustedLine('Brindle'),
+      '',
+    ]);
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', source: 'Forced march', level: 6 }]);
+    // Any other row reads as before.
+    const base = sampleCombat();
+    const tam = setup({ state: { combat: { ...base, combatants: base.combatants.map((c) => (c.name === 'Old Tam' ? { ...c, conditions: [{ id: 'exhaustion', level: 6 }] } : c)) } } });
+    const plain = await tam.run('update_combat', { action: 'conditions', target: 'Old Tam', conditions_add: [{ condition: 'Prone' }] });
+    expect(plain.content.split('\n').slice(0, 2)).toEqual(['Old Tam: +prone', '']);
+  });
+});
+
+describe("end_combat with the hero's companions", () => {
+  it('writes back what the fight did to each companion that fought, and tells the DM what it means', async () => {
+    const pip: Companion = { ...BRINDLE, id: 'comp-4', name: 'Pip', away: true };
+    const rows = [
+      companionRow(BRINDLE, 'c-5', 12, { hp: { max: 5, current: 2, temp: 0 }, conditions: [{ id: 'poisoned', source: 'Bandit poison' }, { id: 'exhaustion', level: 6 }] }),
+      companionRow(SELLA, 'c-6', 9, { hp: { max: 11, current: 0, temp: 0 }, conditions: [{ id: 'unconscious' }], defeated: true }),
+      // A row's maximum never goes back to the record (writeBackCompanions keeps the stat block's).
+      companionRow({ ...TAM, hp: { max: 4, current: 4, temp: 0 } }, 'c-8', 3, { hp: { max: 9, current: 3, temp: 0 }, conditions: [{ id: 'unconscious' }] }),
+    ];
+    const h = setup({ campaign: { companions: party({}, [{ ...TAM, hp: { max: 4, current: 4, temp: 0 } }, pip]) }, state: { combat: fightWith(...rows) } });
+    const out = await h.run('end_combat', { summary: 'The bandits fled.' });
+    expect(out.content).toBe(
+      [
+        'Combat ended: The bandits fled.',
+        'Companions after the fight: Brindle (Mastiff): AC 12, HP 2/5, Poisoned (Bandit poison), Exhaustion 6 · Sella (Guard): AC 16, HP 0/11, Unconscious · Tam (Commoner): AC 10, HP 3/4, Unconscious.',
+        'Conditions stay on companions until removed: clear any that ended with the fight (update_companion conditions with conditions_remove).',
+        companionExhaustedLine('Brindle'),
+        companionDownLine('Sella'),
+        // "until you regain any Hit Points" (srd:rule:damage-and-healing-dropping-to-0-hit-points-falling-unconscious)
+        'Tam is Unconscious at 3 HP: if that began at 0 HP, it ended when Tam regained Hit Points (still Prone), so remove it with update_companion conditions.',
+      ].join('\n'),
+    );
+    const after = h.s().campaign?.companions ?? [];
+    expect(after.map((c) => [c.name, c.hp])).toEqual([
+      ['Brindle', { max: 5, current: 2, temp: 0 }],
+      ['Sella', { max: 11, current: 0, temp: 0 }],
+      ['Tam', { max: 4, current: 3, temp: 0 }],
+      ['Pip', { max: 5, current: 5, temp: 0 }],
+    ]);
+    expect(after[0].conditions).toEqual([{ id: 'poisoned', source: 'Bandit poison' }, { id: 'exhaustion', level: 6 }]);
+    expect(after[1].conditions).toEqual([{ id: 'unconscious' }]);
+    expect(after[3]).toEqual(pip);
+    expect(h.s().combat).toBeNull();
+    expect(toolLines(h.s().log).map((l) => l.summary)).toEqual(['Combat ended: The bandits fled.']);
+  });
+
+  it("names a companion's condition from the hero's spell that ran out with the fight (srd:rule:concentration)", async () => {
+    // "If the effect's creator loses Concentration, the effect ends."
+    const hero = sampleCharacter({ spellcasting: { ...sampleCharacter().spellcasting!, concentratingOn: 'Greater Invisibility' } });
+    const base = fightWith(companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'invisible', source: 'Greater Invisibility' }] }));
+    const combat: CombatState = {
+      ...base,
+      combatants: base.combatants.map((c) => (c.isPlayer ? { ...c, concentrationCountdown: { spell: 'Greater Invisibility', roundsLeft: 3 } } : c)),
+    };
+    const h = setup({ character: hero, campaign: { companions: party() }, state: { combat } });
+    const out = await h.run('end_combat', { summary: 'The bandits fled.' });
+    expect(out.content).toContain("Mira Voss's Greater Invisibility runs out after the fight (3 rounds were left).");
+    expect(out.content).toContain('Companions after the fight: Brindle (Mastiff): AC 12, HP 5/5, Invisible (Greater Invisibility).');
+    expect(out.content.split('\n').at(-1)).toBe(
+      'Brindle is Invisible (source: Greater Invisibility): if the spell caused it, remove it with update_companion conditions.',
+    );
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'invisible', source: 'Greater Invisibility' }]);
+  });
+
+  it("names a companion's condition from an NPC's spell that goes on untracked", async () => {
+    const h = setup({
+      campaign: { companions: party() },
+      state: { combat: fanaticFight(holding('Hold Person', 6), (s) => ({ ...s, combatants: [...s.combatants, companionRow(SELLA, 'c-6', 9, { conditions: [{ id: 'paralyzed', source: 'Hold Person' }] })] })) },
+    });
+    const out = await h.run('end_combat', { summary: 'The cultist fled.' });
+    expect(out.content).toBe(
+      [
+        'Combat ended: The cultist fled.',
+        'Still concentrating as the fight ends: Cultist Fanatic (Hold Person) — the app no longer tracks it.',
+        'Companions after the fight: Sella (Guard): AC 16, HP 11/11, Paralyzed (Hold Person).',
+        'Conditions stay on companions until removed: clear any that ended with the fight (update_companion conditions with conditions_remove).',
+        'Sella is Paralyzed (source: Hold Person): remove it with update_companion conditions when that spell ends.',
+      ].join('\n'),
+    );
+  });
+
+  it('ends a fight without companions as before', async () => {
+    const h = setup({ state: { combat: sampleCombat() } });
+    const before = h.s().campaign;
+    expect(await h.run('end_combat', { summary: 'The bandits fled.' })).toEqual({ content: 'Combat ended: The bandits fled.' });
+    expect(h.s().campaign).toBe(before);
+    // Companions without a row in the fight (a fight that began before they joined) are left as they are.
+    const idle = setup({ campaign: { companions: party() }, state: { combat: sampleCombat() } });
+    const kept = idle.s().campaign;
+    expect(await idle.run('end_combat', { summary: 'The bandits fled.' })).toEqual({ content: 'Combat ended: The bandits fled.' });
+    expect(idle.s().campaign).toBe(kept);
   });
 });
