@@ -537,7 +537,7 @@ export const TOOL_SCHEMAS = {
 
   start_combat: z.strictObject({
     encounter_name: str(80).optional(),
-    combatants: z.array(combatantSpec).min(1).max(12).describe('Everyone except the hero, who is added automatically.'),
+    combatants: z.array(combatantSpec).min(1).max(12).describe('Everyone except the hero and the companions kept with update_companion, who are added automatically.'),
     player_surprised: z.boolean().optional().describe('The hero is surprised: Disadvantage on their Initiative roll.'),
     map: mapSpec
       .optional()
@@ -781,6 +781,20 @@ export const TOOL_SCHEMAS = {
     likelihood: z.enum(LIKELIHOODS),
     secret: z.boolean().optional().describe('Hide it from the player when the question itself would spoil something.'),
   }),
+
+  update_companion: z.strictObject({
+    action: z.enum(['add', 'damage', 'heal', 'conditions', 'away', 'rejoin', 'remove']),
+    name: str(80).describe('The companion\'s own name ("Brindle"); for add, a new one: not the hero\'s or another companion\'s.'),
+    stat_block: str(120)
+      .optional()
+      .describe('For action "add": its stat block, the SRD\'s or one the player reviewed ("Mastiff", "Guard").'),
+    amount: int(0, 9999).optional().describe('For actions "damage" and "heal": the amount (from a roll or a fixed rules value).'),
+    conditions_add: z.array(conditionInput).max(6).optional(),
+    conditions_remove: z.array(str(60)).max(6).optional(),
+    reason: str(200)
+      .optional()
+      .describe('Why, for the player\'s log: "Hired at the docks", "Stays to guard the boat", "Fell to the ogre".'),
+  }),
 } as const;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;
@@ -841,6 +855,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Have an illustration painted for the story log: you write the picture, the player's OpenAI image model paints it. Returns at once and the picture appears in the log when it's ready — keep narrating, and don't describe the picture or wait for it. Use it only as the illustrations rule allows (the campaign notes, or a later app note): when the player asks to see something, and — with key moments on — at most about once per scene for a key moment (arriving somewhere new, a big reveal, a fight about to start). Never for routine beats. If illustrations aren't available the result says why; don't mention pictures unless the player asked for one.",
   consult_oracle:
     "Ask the yes/no oracle when you genuinely don't know how the world would answer and neither the fiction nor the rules decide it (Is anyone home? Did the bridge hold?). Set the likelihood honestly before asking. The answer is yes or no, sometimes with 'and' (stronger) or 'but' (a complication), and doubles add a random twist. Honor it. Don't use it for choices you should make as DM, questions a check should resolve, or to dodge hard calls.",
+  update_companion:
+    "Keep the hero's companions: a hireling, an animal, a rescued prisoner — someone who travels with the hero and whom you run. `add` one when it joins (or one already travelling with the hero that <game_state> doesn't list), with a name of its own and its `stat_block` (the SRD's or one the player reviewed): AC, initiative and Hit Points come from the stat block. At most 4. A companion starts at full Hit Points without conditions: for one already hurt (it fought beside the hero as an ally, it was a captive), apply that right after with `damage` and `conditions`. The app keeps each companion's Hit Points and conditions between fights and sessions, and <game_state> lists them. start_combat brings every companion that is with the hero and has at least 1 HP into the fight on the hero's side, at its current Hit Points, with its own initiative roll (its conditions count; Disadvantage when player_surprised), next to the hero on a battle map: leave companions out of `combatants`. Companions enter a fight only as it starts: one that is back, healed or new joins the next fight (a newcomer can fight this one as an ally through update_combat add). In a fight, play each like any ally: roll_dice for its rolls, update_combat for its Hit Points and conditions; end_combat keeps what the fight did to it. Outside a fight, `damage` / `heal` a companion by `amount` (from a roll or a fixed rules value) and change its `conditions` here. `away` when one stays behind (it keeps its Hit Points and joins no fight); `rejoin` when it is back. A Long Rest (take_rest) restores every companion with at least 1 HP, away or not, and removes one Exhaustion level; a Short Rest doesn't heal them (the app doesn't track their Hit Point Dice). By the rules a monster dies at 0 HP unless you treat it like a character: a companion that lives stays at 0 HP until healing reaches it; `remove` one that dies or leaves for good, with `reason` for the player's log. The player sees each companion's stat block, Hit Points and conditions; read its stat block with get_entry. Not for the hero (update_character) or an ally for one fight only (start_combat).",
 };
 
 /** Deterministic order of the tools array. */
@@ -870,6 +886,7 @@ export const TOOL_ORDER: readonly ToolName[] = [
   'set_scene',
   'show_image',
   'consult_oracle',
+  'update_companion',
 ];
 
 /** Tools that read but never change game state (or commit randomness): safe to regenerate after. */
@@ -974,6 +991,8 @@ export function toolActivity(name: string, input?: unknown, opts: { isSecret?: (
       return 'Sketching the picture…';
     case 'consult_oracle':
       return 'Consulting the oracle…';
+    case 'update_companion':
+      return 'Looking after your companions…';
     default:
       return 'Working…';
   }

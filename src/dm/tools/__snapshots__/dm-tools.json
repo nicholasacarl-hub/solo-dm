@@ -1364,7 +1364,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "Everyone except the hero, who is added automatically."
+          "description": "Everyone except the hero and the companions kept with update_companion, who are added automatically."
         },
         "player_surprised": {
           "description": "The hero is surprised: Disadvantage on their Initiative roll.",
@@ -3154,6 +3154,97 @@
       "required": [
         "question",
         "likelihood"
+      ],
+      "additionalProperties": false
+    },
+    "eager_input_streaming": true
+  },
+  {
+    "name": "update_companion",
+    "description": "Keep the hero's companions: a hireling, an animal, a rescued prisoner — someone who travels with the hero and whom you run. `add` one when it joins (or one already travelling with the hero that <game_state> doesn't list), with a name of its own and its `stat_block` (the SRD's or one the player reviewed): AC, initiative and Hit Points come from the stat block. At most 4. A companion starts at full Hit Points without conditions: for one already hurt (it fought beside the hero as an ally, it was a captive), apply that right after with `damage` and `conditions`. The app keeps each companion's Hit Points and conditions between fights and sessions, and <game_state> lists them. start_combat brings every companion that is with the hero and has at least 1 HP into the fight on the hero's side, at its current Hit Points, with its own initiative roll (its conditions count; Disadvantage when player_surprised), next to the hero on a battle map: leave companions out of `combatants`. Companions enter a fight only as it starts: one that is back, healed or new joins the next fight (a newcomer can fight this one as an ally through update_combat add). In a fight, play each like any ally: roll_dice for its rolls, update_combat for its Hit Points and conditions; end_combat keeps what the fight did to it. Outside a fight, `damage` / `heal` a companion by `amount` (from a roll or a fixed rules value) and change its `conditions` here. `away` when one stays behind (it keeps its Hit Points and joins no fight); `rejoin` when it is back. A Long Rest (take_rest) restores every companion with at least 1 HP, away or not, and removes one Exhaustion level; a Short Rest doesn't heal them (the app doesn't track their Hit Point Dice). By the rules a monster dies at 0 HP unless you treat it like a character: a companion that lives stays at 0 HP until healing reaches it; `remove` one that dies or leaves for good, with `reason` for the player's log. The player sees each companion's stat block, Hit Points and conditions; read its stat block with get_entry. Not for the hero (update_character) or an ally for one fight only (start_combat).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "add",
+            "damage",
+            "heal",
+            "conditions",
+            "away",
+            "rejoin",
+            "remove"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "The companion's own name (\"Brindle\"); for add, a new one: not the hero's or another companion's."
+        },
+        "stat_block": {
+          "description": "For action \"add\": its stat block, the SRD's or one the player reviewed (\"Mastiff\", \"Guard\").",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amount": {
+          "description": "For actions \"damage\" and \"heal\": the amount (from a roll or a fixed rules value).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "conditions_add": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "condition": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "A condition such as \"poisoned\", \"prone\", \"frightened\", or a homebrew condition name."
+              },
+              "source": {
+                "description": "What caused it: \"Giant spider venom\", a spell by its name (\"Hold Person\").",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "duration": {
+                "description": "Free text: \"1 minute\", \"until the end of your next turn\", \"until cured\".",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "condition"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "conditions_remove": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "reason": {
+          "description": "Why, for the player's log: \"Hired at the docks\", \"Stays to guard the boat\", \"Fell to the ogre\".",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "action",
+        "name"
       ],
       "additionalProperties": false
     },

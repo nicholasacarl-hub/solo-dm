@@ -61,7 +61,9 @@ You type → Claude (streaming, with tools) → tools run in the app → state u
 
 - **Sessions**: a campaign is played in sessions. Within a session, the conversation with Claude is *append-only*: the system prompt is frozen, and new state arrives as a short `<game_state>` block with each of your messages. Ending a session asks the DM for a recap and private notes. Those become the "chronicle" that starts the next session.
 - **Books**: the app structures an import on your device first and, when you ask, has Claude read what it couldn't (or anything you pick), one entry per request. The structured data sits beside the book's text and reaches the builder, combat and the DM only once you accept it. See [Structured imports](docs/DESIGN.md#structured-imports).
-- **Tools**: the DM acts through 25 tools. It can roll dice, ask you to roll, update your sheet, transform your hero, run combat on a battle map, look up rules, write homebrew, keep the journal and quests, set the scene, ask for an illustration, and consult the oracle. See [docs/DESIGN.md](docs/DESIGN.md).
+- **Tools**: the DM acts through 26 tools. It can roll dice, ask you to roll, update your sheet, transform your
+  hero, look after your companions, run combat on a battle map, look up rules, write homebrew, keep the journal and
+  quests, set the scene, ask for an illustration, and consult the oracle. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Run it locally
 

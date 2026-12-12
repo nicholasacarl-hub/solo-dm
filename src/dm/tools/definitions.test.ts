@@ -17,7 +17,7 @@ describe('the static tools array (append-only: it never changes during a session
     expect([...TOOL_ORDER].sort()).toEqual(Object.keys(TOOL_SCHEMAS).sort());
     expect(new Set(TOOL_ORDER).size).toBe(TOOL_ORDER.length);
     expect(DM_TOOLS.map((t) => t.name)).toEqual(TOOL_ORDER);
-    expect(TOOL_ORDER).toHaveLength(25);
+    expect(TOOL_ORDER).toHaveLength(26);
   });
 
   it('puts the four map tools right after end_combat', () => {
@@ -135,6 +135,27 @@ describe('spell effects explain themselves to sessions whose frozen prompt never
     const source = 'What caused it: "Giant spider venom", a spell by its name ("Hold Person").';
     expect(schemaOf('update_character').properties.conditions_add.items?.properties?.source.description).toBe(source);
     expect(schemaOf('update_combat').properties.conditions_add.items?.properties?.source.description).toBe(source);
+  });
+});
+
+describe('the companions change to DM_TOOLS (the fourth)', () => {
+  it('update_companion comes last, writes, and explains itself', () => {
+    expect(TOOL_ORDER.at(-1)).toBe('update_companion');
+    expect(READ_ONLY_TOOLS.has('update_companion')).toBe(false);
+    for (const phrase of [
+      'At most 4',
+      'leave companions out of `combatants`',
+      'Companions enter a fight only as it starts',
+      'end_combat keeps what the fight did to it',
+      // srd:rule:long-rest: "To start a Long Rest, you must have at least 1 Hit Point."
+      'A Long Rest (take_rest) restores every companion with at least 1 HP',
+      "the app doesn't track their Hit Point Dice",
+      'get_entry',
+    ]) {
+      expect(TOOL_DESCRIPTIONS.update_companion, phrase).toContain(phrase);
+    }
+    const start = JSON.stringify(DM_TOOLS.find((t) => t.name === 'start_combat'));
+    expect(start).toContain('Everyone except the hero and the companions kept with update_companion, who are added automatically.');
   });
 });
 

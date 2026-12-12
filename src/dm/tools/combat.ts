@@ -15,9 +15,17 @@
  * combat changes through mutateCombat against the latest state. Only start_combat creates the row with setCombat
  * (there is no combat yet to update), and end_combat deletes it with setCombat(null). A turn start that ends the
  * hero's spell, and end_combat ending it, write the sheet first, then the combat.
+ *
+ * The hero's companions (src/engine/companions.ts) fight as allies linked by `companionId`: start_combat adds them,
+ * and a companion's row going (update_combat remove, end_combat) writes its HP and conditions to the campaign first,
+ * then the combat.
  */
 import {
   addCombatant,
+  companionCombatant,
+  companionInFight,
+  companionInitiative,
+  companionText,
   concentrationSaveDC,
   concentrationTurnStart,
   conditionKey,
@@ -27,8 +35,10 @@ import {
   currentCombatant,
   damageCombatant,
   endNpcConcentration,
+  exhaustionOf,
   expireConcentration,
   findCombatant,
+  findCompanion,
   gainXp,
   healCombatant,
   healthDescriptor,
@@ -37,14 +47,18 @@ import {
   matchStandardCondition,
   nextTurn,
   placeCombatants,
+  readCompanions,
   removeCombatant,
   rollD20Test,
   roundsLeftText,
   setNpcConcentration,
   squareLabel,
+  stackedExhaustion,
   statBlockMapStats,
   summarizeCombat,
   updateCombatant,
+  withCompanions,
+  writeBackCompanions,
   xpToNextLevel,
   type AddedCondition,
   type ConcentrationEnd,
@@ -60,6 +74,7 @@ import {
   type Character,
   type Combatant,
   type CombatState,
+  type Companion,
   type CompendiumEntry,
   type CreatureSize,
   type CreatureSpeeds,
@@ -93,6 +108,7 @@ import { parseMapSpec, parsePosition } from './map';
 import { performPlayerRoll } from './rolls';
 import {
   cascadeLines,
+  companionSpellLines,
   concentrationSavePurpose,
   heroConcentration,
   heroConcentrationRefusal,
@@ -127,7 +143,7 @@ function groupNames(spec: CombatantSpec, taken: Set<string>): string[] {
   return names;
 }
 
-async function statBlockEntry(ctx: ToolContext, name: string | undefined, campaign: Campaign): Promise<CompendiumEntry | undefined> {
+export async function statBlockEntry(ctx: ToolContext, name: string | undefined, campaign: Campaign): Promise<CompendiumEntry | undefined> {
   if (!name) return undefined;
   try {
     const index = await ctx.deps.rulesIndex();
@@ -178,7 +194,7 @@ interface ResolvedGroup {
 const NUMBER_RANGES = { ac: [1, 40], hp: [1, 2000], initiative: [-10, 20] } as const;
 
 /** Numbers a stat block supplies: the SRD's and reviewed imports' (spec §6.3); homebrew and unreviewed imports supply none. */
-function blockNumbers(entry: CompendiumEntry | undefined): { ac?: number; hp?: number; initiative?: number } {
+export function blockNumbers(entry: CompendiumEntry | undefined): { ac?: number; hp?: number; initiative?: number } {
   if (!entry || !(entry.sourceId === SRD_SOURCE_ID || isReviewedImport(entry))) return {};
   const data = entry.data ?? {};
   const pick = (value: unknown, [min, max]: readonly [number, number]) =>
@@ -186,7 +202,7 @@ function blockNumbers(entry: CompendiumEntry | undefined): { ac?: number; hp?: n
   return { ac: pick(data.ac, NUMBER_RANGES.ac), hp: pick(data.hp, NUMBER_RANGES.hp), initiative: pick(data.initiative, NUMBER_RANGES.initiative) };
 }
 
-const signedText = (n: number) => (n < 0 ? `${n}` : `+${n}`);
+export const signedText = (n: number) => (n < 0 ? `${n}` : `+${n}`);
 const listText = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 /**
@@ -276,6 +292,25 @@ function turnLine(state: CombatState): string {
   return current ? `Round ${state.round}: ${current.name}'s turn.` : `Round ${state.round}.`;
 }
 
+/**
+ * For the DM when a companion is at 0 HP: "A monster dies the instant it drops to 0 Hit Points, although a Game
+ * Master can ignore this rule for an individual monster and treat it like a character."
+ * (srd:rule:damage-and-healing-dropping-to-0-hit-points-instant-death). Treated like a character it is dying and
+ * makes Death Saving Throws (srd:rule:damage-and-healing-dropping-to-0-hit-points-death-saving-throws), which the DM
+ * rolls; a Stable creature regains 1 HP after 1d4 hours
+ * (srd:rule:damage-and-healing-dropping-to-0-hit-points-stabilizing-a-character).
+ */
+export function companionDownLine(name: string): string {
+  return `${name} is at 0 HP. By the rules a monster dies at 0 HP unless you treat it like a character: then ${name} is dying, and you roll ${name}'s death saving throws with roll_dice until ${name} is healed, Stable or dead. If ${name} died, use update_companion remove; if not, ${name} stays at 0 HP until healed with update_companion heal (a Stable creature regains 1 HP after 1d4 hours: roll_dice 1d4, then heal 1), joining no fight and getting no Long Rest until then.`;
+}
+
+/**
+ * For the DM when a companion has Exhaustion 6: "You die if your Exhaustion level is 6." (srd:condition:exhaustion).
+ */
+export function companionExhaustedLine(name: string): string {
+  return `${name} is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove.`;
+}
+
 // ---------------------------------------------------------------------------
 // start_combat
 // ---------------------------------------------------------------------------
@@ -311,14 +346,30 @@ function prepareStartMap(input: StartInput, campaign: Campaign): StartMap {
   return { map, heroAnchor, anchors, notes: [] };
 }
 
-/** The hero first (so nobody is auto-placed next to the hero by accident), then each group in input order. */
-function startPlacements(hero: Combatant, groups: readonly Group[], plan: StartMap, input: StartInput): PlacementRequest[] {
+/**
+ * The hero first (so nobody is auto-placed next to the hero by accident), then each group in input order, then the
+ * companions next to the hero.
+ */
+function startPlacements(hero: Combatant, groups: readonly Group[], plan: StartMap, input: StartInput, companions: readonly Combatant[]): PlacementRequest[] {
   const requests: PlacementRequest[] = [{ ids: [hero.id], anchor: plan.heroAnchor ?? { kind: 'auto' } }];
   groups.forEach((g, i) => {
     const elevation = input.combatants[i].elevation_ft;
     requests.push({ ids: g.combatants.map((c) => c.id), anchor: plan.anchors[i] ?? { kind: 'auto' }, ...(elevation !== undefined ? { elevationFt: elevation } : {}) });
   });
+  if (companions.length) requests.push({ ids: companions.map((c) => c.id), anchor: { kind: 'auto' } });
   return requests;
+}
+
+/** A companion's map stats line: its stat block's, else the defaults. */
+function companionStats(c: Companion): MapStatsLine {
+  const from = (v: unknown): StatSource => (v !== undefined ? 'block' : 'default');
+  return {
+    label: c.name,
+    size: c.size ?? 'Medium',
+    speeds: c.speeds ?? { walk: 30 },
+    reachFt: c.reachFt ?? 5,
+    source: sourceText(from(c.size), from(c.speeds), from(c.reachFt)),
+  };
 }
 
 export async function startCombatTool(input: StartInput, ctx: ToolContext): Promise<ToolOutcome> {
@@ -327,6 +378,21 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   const character = requireCharacter(store);
   if (store.combat?.active) {
     return fail(`A combat is already running (${store.combat.encounterName ?? 'unnamed'}). Use update_combat to add combatants, or end_combat first.`);
+  }
+  // The hero's companions join on their own: one listed in combatants is refused before anyone rolls. A group of
+  // several is numbered ("Wolf 1", "Wolf 2"), never a companion's name, so only a single creature can be one.
+  const known = readCompanions(campaign);
+  for (const spec of input.combatants) {
+    const c = (spec.count ?? 1) === 1 ? findCompanion(known, spec.name) : undefined;
+    if (!c) continue;
+    const other = '(any other creature needs another name)';
+    throw new ToolInputError(
+      c.away
+        ? `${c.name} is away: bring ${c.name} back with update_companion rejoin, then start_combat brings ${c.name} in; leave ${c.name} out of combatants ${other}.`
+        : c.hp.current < 1
+          ? `${c.name} is at 0 HP and joins no fight until healed: leave ${c.name} out of combatants ${other}.`
+          : `${c.name} is the hero's companion: start_combat brings companions in on its own. Leave ${c.name} out of combatants ${other}; to start ${c.name} elsewhere on the battle map, move ${c.name} afterwards with move_tokens kind "place".`,
+    );
   }
   // Every map input is checked before the player is asked to roll: a typo never wastes the roll.
   const plan = prepareStartMap(input, campaign);
@@ -353,7 +419,9 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
     defeated: false,
   };
 
-  const taken = new Set([nameKey(character.name)]);
+  // Companions' names are taken too, so no group is numbered into one; read after the roll (the latest campaign).
+  const companions = readCompanions(ctx.deps.store().campaign);
+  const taken = new Set([nameKey(character.name), ...companions.map((c) => nameKey(c.name))]);
   const groups: Group[] = [];
   const lines: string[] = [`${character.name}: initiative ${heroRoll.result.total}`, ...heroRoll.notes];
   for (const r of resolved) {
@@ -361,11 +429,22 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
     groups.push(group);
     lines.push(group.line);
   }
+  // Every companion with the hero and at least 1 HP joins on the hero's side, at its own HP and conditions, with
+  // its own roll (srd:rule:combat-the-order-of-combat-initiative; companionInitiative counts its conditions).
+  const joining = companions.filter((c) => !c.away && c.hp.current >= 1);
+  const companionRows = joining.map((c) => {
+    const { modifier, advantage } = companionInitiative(c, input.player_surprised === true);
+    const roll = rollD20Test(modifier, { advantage, rng: ctx.deps.rng });
+    lines.push(`${c.name} (companion): initiative ${roll.total} [${roll.breakdown}]`);
+    return companionCombatant(c, { id: ctx.deps.newId(), initiative: roll.total });
+  });
+  const left = companions.filter((c) => !joining.includes(c));
+  if (left.length) lines.push(`Companions not in this fight: ${left.map((c) => `${c.name} (${c.away ? 'away' : 'at 0 HP'})`).join(', ')}.`);
 
-  let state = createCombat([hero, ...groups.flatMap((g) => g.combatants)], input.encounter_name);
+  let state = createCombat([hero, ...groups.flatMap((g) => g.combatants), ...companionRows], input.encounter_name);
   let placed: PlacementResult[] = [];
   if (plan.map) {
-    const placement = placeCombatants({ ...state, map: plan.map }, character, startPlacements(hero, groups, plan, input));
+    const placement = placeCombatants({ ...state, map: plan.map }, character, startPlacements(hero, groups, plan, input, companionRows));
     state = placement.state;
     placed = placement.placed;
   }
@@ -388,7 +467,7 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   ];
   out.push(...plan.notes);
   if (concentrationNote) out.push(concentrationNote);
-  if (state.map) out.push('', describeMapSetup(state, character, { placed, stats: groups.map((g) => g.stats) }));
+  if (state.map) out.push('', describeMapSetup(state, character, { placed, stats: [...groups.map((g) => g.stats), ...joining.map(companionStats)] }));
   return ok(out.join('\n'));
 }
 
@@ -569,9 +648,23 @@ async function prepareReinforcements(ctx: ToolContext, state: CombatState, input
   const spec = input.combatant;
   if (!spec) throw new ToolInputError('update_combat add needs `combatant`.');
   const campaign = requireCampaign(ctx.deps.store());
+  const companions = readCompanions(campaign);
+  const companion = (spec.count ?? 1) === 1 ? findCompanion(companions, spec.name) : undefined;
+  if (companion) {
+    const n = companion.name;
+    throw new ToolInputError(
+      companionInFight(state, companion.id)
+        ? `${n} is the hero's companion and already in the fight (any other creature needs another name).`
+        : companion.away
+          ? `${n} is the hero's companion and away: after update_companion rejoin, ${n} joins the next fight (any other creature needs another name).`
+          : companion.hp.current < 1
+            ? `${n} is the hero's companion and at 0 HP: ${n} joins no fight until healed (any other creature needs another name).`
+            : `${n} is the hero's companion and isn't in this fight: ${n} joins the next one (any other creature needs another name).`,
+    );
+  }
   // The position is checked before anything is rolled.
   const anchor = state.map && spec.position !== undefined ? parsePosition(spec.position, state.map, spec.count ?? 1, 'update_combat add: position') : null;
-  const taken = new Set(state.combatants.map((c) => nameKey(c.name)));
+  const taken = new Set([...state.combatants.map((c) => nameKey(c.name)), ...companions.map((c) => nameKey(c.name))]);
   const group = buildGroup(ctx, await resolveGroup(ctx, spec, campaign), taken);
   const note = !state.map && spec.position !== undefined ? 'No map: positions were ignored.' : undefined;
   return { group, anchor, ...(spec.elevation_ft !== undefined ? { elevationFt: spec.elevation_ft } : {}), ...(note ? { note } : {}) };
@@ -698,7 +791,9 @@ function changeConditions(state: CombatState, hero: Character | null, input: Upd
     else if (!removed.includes(hit)) removed.push(hit);
   }
   const removedKeys = new Set(removed.map((c) => conditionKey(c.id)));
-  const added = toConditions(input.conditions_add);
+  // A companion's Exhaustion gains a level, as between fights (stackedExhaustion); any other creature's is replaced.
+  const stays = target.conditions.filter((c) => !removedKeys.has(conditionKey(c.id)));
+  const added = toConditions(input.conditions_add).map((c) => (target.companionId ? stackedExhaustion(stays, c) : c));
   const addedKeys = new Set(added.map((c) => conditionKey(c.id)));
   const conditions = [...target.conditions.filter((c) => !removedKeys.has(conditionKey(c.id)) && !addedKeys.has(conditionKey(c.id))), ...added];
   const parts = [
@@ -758,6 +853,7 @@ function reveal(state: CombatState, hero: Character | null, input: UpdateInput):
 function hide(state: CombatState, input: UpdateInput): CombatChange {
   const target = requireTarget(state, input.target, 'hide');
   if (target.isPlayer) throw new ToolInputError(`${target.name} is the hero: only other creatures can be hidden or revealed.`);
+  if (target.companionId) throw new ToolInputError(`${target.name} is the hero's companion: the player always sees companions, so ${target.name} can't be hidden.`);
   if (target.hidden) return { state, summary: `${target.name} is already hidden from the player.`, log: null };
   return { state: setHidden(state, target.id, true), summary: `${target.name} is now hidden from the player.`, log: null };
 }
@@ -929,6 +1025,13 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
   const heroExpiry = turns ? await expireHeroSpell(ctx, input, prepared) : null;
   const hero = ctx.deps.store().character;
   const before = ctx.deps.store().combat ?? start;
+  // A companion leaving the fight keeps what the fight did to it: written back before its row goes (end_combat won't
+  // see the row any more).
+  const leaving = input.action === 'remove' ? requireTarget(before, input.target, 'remove') : null;
+  const companionRow = leaving?.companionId ? leaving : null;
+  if (companionRow) {
+    await ctx.deps.store().updateCampaign((c) => withCompanions(c, writeBackCompanions(readCompanions(c), [companionRow])));
+  }
   const change = await mutateCombat(ctx, (c): CombatChange => {
     const r = applyAction(c, hero, input, prepared);
     if (!turns) return r;
@@ -947,6 +1050,13 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
   const heroNow = ctx.deps.store().character;
   const heroName = heroNow?.name.trim() || 'The hero';
   const notes = [...(change.notes ?? [])];
+  const kept = companionRow ? readCompanions(ctx.deps.store().campaign).find((c) => c.id === companionRow.companionId) : undefined;
+  if (kept) {
+    notes.push(
+      `${kept.name} stays the hero's companion (HP ${kept.hp.current}/${kept.hp.max} kept); if ${kept.name} isn't with the hero any more, use update_companion away or remove.`,
+    );
+    if (kept.hp.current <= 0) notes.push(companionDownLine(kept.name));
+  }
   for (const end of change.ended ?? []) notes.push(...endedLines(end, `${end.name}'s ${end.spell} ends: its duration is up.`, change.state, heroNow));
   if (heroExpiry) {
     const heroC = change.state.combatants.find((c) => c.isPlayer);
@@ -1024,6 +1134,24 @@ async function concentrationAsFightEnds(ctx: ToolContext, combat: CombatState): 
   return { lines, ...(log ? { log } : {}) };
 }
 
+/** For the DM after a fight: the companions that fought, as they are now. None: no lines. */
+function foughtLines(after: readonly Companion[]): string[] {
+  if (!after.length) return [];
+  const lines = [`Companions after the fight: ${after.map((c) => companionText(c)).join(' · ')}.`];
+  if (after.some((c) => c.conditions.length)) {
+    lines.push('Conditions stay on companions until removed: clear any that ended with the fight (update_companion conditions with conditions_remove).');
+  }
+  for (const c of after) {
+    if (c.hp.current <= 0) lines.push(companionDownLine(c.name));
+    // srd:rule:damage-and-healing-dropping-to-0-hit-points-falling-unconscious: "until you regain any Hit Points".
+    else if (c.conditions.some((x) => conditionKey(x.id) === 'unconscious')) {
+      lines.push(`${c.name} is Unconscious at ${c.hp.current} HP: if that began at 0 HP, it ended when ${c.name} regained Hit Points (still Prone), so remove it with update_companion conditions.`);
+    }
+    if (exhaustionOf(c.conditions) >= 6) lines.push(companionExhaustedLine(c.name));
+  }
+  return lines;
+}
+
 export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolContext): Promise<ToolOutcome> {
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
@@ -1031,13 +1159,33 @@ export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolCon
   if (!combat) return fail('No combat is active.');
   // Where everyone ended, for the log (the player's view: hidden creatures left out). The map goes with the row.
   const positions = combat.map ? finalPositions(combat, store.character) : null;
+  // The hero's spell as the fight ends: a companion may keep a condition it imposed (companionSpellLines below).
+  const heroSpell = store.character?.spellcasting?.concentratingOn?.trim() || null;
   // Before the row goes: the sheet first, then the combat.
   const concentration = await concentrationAsFightEnds(ctx, combat);
+  // Companions keep what the fight did to them, written before the fight goes (a second end_combat after a reload
+  // writes the same again).
+  const rows = (ctx.deps.store().combat ?? combat).combatants;
+  const foughtIds = new Set(rows.flatMap((r) => (r.companionId && !r.isPlayer ? [r.companionId] : [])));
+  if (readCompanions(ctx.deps.store().campaign).some((c) => foughtIds.has(c.id))) {
+    await ctx.deps.store().updateCampaign((c) => withCompanions(c, writeBackCompanions(readCompanions(c), rows)));
+  }
   await store.setCombat(null);
   await logTool(ctx, 'end_combat', 'combat', `Combat ended: ${input.summary}`, positions ? { detail: positions } : {});
   if (concentration.log) await logTool(ctx, 'end_combat', 'spell', concentration.log);
 
-  const lines = [`Combat ended: ${input.summary}`, ...concentration.lines];
+  // For the DM: the companions that fought, and companions' conditions naming the hero's spell that ran out with the
+  // fight or an NPC's spell that goes on untracked (the end cascade, §3.5). No companions: no lines.
+  const companions = readCompanions(ctx.deps.store().campaign);
+  const ranOut = heroSpell && !ctx.deps.store().character?.spellcasting?.concentratingOn ? heroSpell : null;
+  const held = [...new Set(combat.combatants.flatMap((c) => (!c.isPlayer && c.concentration ? [c.concentration.spell] : [])))];
+  const lines = [
+    `Combat ended: ${input.summary}`,
+    ...concentration.lines,
+    ...foughtLines(companions.filter((c) => foughtIds.has(c.id))),
+    ...(ranOut ? companionSpellLines(companions, ranOut, true) : []),
+    ...held.flatMap((spell) => companionSpellLines(companions, spell, false)),
+  ];
   if (input.xp_award) {
     if (campaign.settings.milestoneLeveling) {
       lines.push('XP not awarded: this campaign uses milestone leveling.');
