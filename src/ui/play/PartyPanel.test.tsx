@@ -174,4 +174,35 @@ describe('PartyPanel — the stat block dialog', () => {
       within(dialog).getByText("This stat block isn't in your library on this device (its book may be switched off)."),
     ).toBeInTheDocument();
   });
+
+  it('never reopens by itself for a companion who left while it was open, when another joins later', async () => {
+    const [brindle] = sampleCompanions();
+    seedParty([brindle]);
+    const user = userEvent.setup();
+    render(<PartyPanel />);
+    await user.click(screen.getByRole('button', { name: "Brindle's stat block: Mastiff" }));
+    expect(screen.getByRole('dialog', { name: 'Mastiff' })).toBeInTheDocument();
+
+    // Brindle, the last companion, leaves (the list's key goes with it): the section and its dialog go.
+    act(() => useGame.setState({ campaign: sampleCampaign({ sessionCount: 2 }) }));
+    expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+
+    // Tam (built from the SRD's Commoner) joins: the section is back, and no stat block opens unasked.
+    const tam: Companion = {
+      id: 'comp-3',
+      name: 'Tam',
+      statBlockId: 'srd:monster:commoner',
+      statBlockName: 'Commoner',
+      ac: 10,
+      initiativeBonus: 0,
+      hp: { max: 4, current: 4, temp: 0 },
+      conditions: [],
+    };
+    act(() => useGame.setState({ campaign: sampleCampaign({ sessionCount: 2, companions: [tam] }) }));
+    expect(screen.getByRole('heading', { name: 'Party' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "Tam's stat block: Commoner" })).toBeInTheDocument();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

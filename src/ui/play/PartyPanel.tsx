@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { BookOpen, Shield, Users } from 'lucide-react';
 import { useRulesIndex } from '@/data';
-import { partyView, readCompanions } from '@/engine';
+import { partyView, readCompanions, type PartyMember } from '@/engine';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import type { Companion } from '@/types';
@@ -15,9 +15,17 @@ export function PartyPanel({ className }: { className?: string }) {
   const stored = useGame((s) => s.campaign?.companions);
   const combat = useGame((s) => s.combat);
   const members = useMemo(() => partyView(readCompanions({ companions: stored }), combat), [stored, combat]);
+  if (members.length === 0) return null;
+  return <PartyList members={members} className={className} />;
+}
+
+/**
+ * The section, mounted only while there are companions: an open stat block goes with it when the last one leaves,
+ * so one who joins later never reopens the dialog of one who left.
+ */
+function PartyList({ members, className }: { members: PartyMember[]; className?: string }) {
   const [shown, setShown] = useState<Companion | null>(null);
   const titleId = useId();
-  if (members.length === 0) return null;
 
   return (
     <section aria-labelledby={titleId} className={cn('rounded-2xl border border-border bg-surface p-4 shadow-card', className)}>
