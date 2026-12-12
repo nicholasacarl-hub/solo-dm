@@ -29,6 +29,8 @@ export * from '@/engine/sight';
 export * from '@/engine/areas';
 export * from '@/engine/battleMap';
 export * from '@/engine/mapNormalize';
+// So are the hero's companions (pure): the Party section reads them through it.
+export * from '@/engine/companions';
 
 const d20Queue: number[] = [];
 

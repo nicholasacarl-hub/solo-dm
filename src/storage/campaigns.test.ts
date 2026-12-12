@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sampleSettings, sampleStopCombat } from '@/test/fixtures';
+import { sampleCompanions, sampleSettings, sampleStopCombat } from '@/test/fixtures';
+import type { CombatState } from '@/types';
 import {
   createCampaign,
   deleteCampaign,
@@ -190,6 +191,44 @@ describe('duplicateCampaign', () => {
     expect(copied?.combatants.map((c) => [c.id, c.position])).toEqual(combat.combatants.map((c) => [c.id, c.position]));
     // The original is unchanged.
     expect((await exportCampaignBundle('a-camp')).combat).toEqual(combat);
+  });
+
+  it("a duplicate keeps the companions and the fight's companion links", async () => {
+    const graph = campaignGraph('a', { campaign: { companions: sampleCompanions() } });
+    const fight = graph.combat as CombatState;
+    // The ally row plays Brindle (companion comp-1, from the SRD Mastiff).
+    const combat: CombatState = {
+      ...fight,
+      combatants: fight.combatants.map((c) =>
+        c.id === 'c-4'
+          ? {
+              ...c,
+              name: 'Brindle',
+              initiativeBonus: 2,
+              ac: 12,
+              hp: { max: 5, current: 2, temp: 0 },
+              conditions: [{ id: 'prone' }],
+              statBlockId: 'srd:monster:mastiff',
+              statBlockName: 'Mastiff',
+              hideHp: false,
+              companionId: 'comp-1',
+            }
+          : c,
+      ),
+    };
+    await writeCampaignData({ ...graph, combat });
+
+    const copy = await duplicateCampaign('a-camp');
+    const data = await exportCampaignBundle(copy.id);
+
+    // Companion ids are local to the campaign, so they stay, and the fight's row still points at its companion.
+    expect(copy.companions).toEqual(sampleCompanions());
+    expect(data.campaign.companions).toEqual(sampleCompanions());
+    const row = combat.combatants.find((c) => c.id === 'c-4');
+    expect(row?.companionId).toBe('comp-1');
+    expect(data.combat?.combatants.find((c) => c.id === 'c-4')).toEqual(row);
+    // The original is unchanged.
+    expect((await exportCampaignBundle('a-camp')).campaign.companions).toEqual(sampleCompanions());
   });
 
   it('uses the given name', async () => {
