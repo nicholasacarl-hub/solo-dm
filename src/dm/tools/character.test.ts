@@ -20,7 +20,7 @@ import { gainedFeatures, keptRulings, refreshFeatureUses } from '@/data/options/
 import { knownSpellFromEntry } from '@/data/options/levelUpChoices';
 import { owedSpells } from '@/data/options/spellPicks';
 import { characterSheetText, featureToRewrite, levelUp, manualRollResult, nameUseCount, recomputeSlots, weaponCritRange } from '@/engine';
-import { sampleCharacter, sampleCombat, sampleMappedCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleCombat, sampleCompanions, sampleMappedCombat } from '@/test/fixtures';
 import { EXPECTED_MERGED, GLOAMWOOD_MARKERS, GLOAMWOOD_TITLE, gloamwoodEntryId, importedRef, SRD_BUILDER_DATA, TEXT } from '@/test/structuredFixtures';
 import {
   HOMEBREW_SOURCE_ID,
@@ -30,7 +30,9 @@ import {
   type ClassFeatureDef,
   type ClassLevel,
   type ClassOption,
+  type Combatant,
   type CombatState,
+  type Companion,
   type CompendiumEntry,
   type FeatOption,
   type Feature,
@@ -5409,5 +5411,106 @@ describe("a magic weapon's +N on the hero's sheet attack (srd:magic-item:weapon-
     expect(magic.content).toContain('The damage includes +1 from +1 Blowgun (1 without it).');
     const sheet = await h.run('get_character_sheet', {});
     expect(sheet.content).toContain('- **Blowgun** +5 to hit, 2 piercing (each includes +1 from +1 Blowgun)');
+  });
+});
+
+describe("the hero's companions at a rest and when the hero's Concentration ends", () => {
+  /** Brindle the Mastiff and Sella the Guard (sampleCompanions), with changes by name, and any more after them. */
+  const party = (changes: Record<string, Partial<Companion>> = {}, more: Companion[] = []): Companion[] =>
+    [...sampleCompanions(), ...more].map((c) => ({ ...c, ...changes[c.name] }));
+  /** An SRD Commoner (AC 10, HP 4) at 0 HP. */
+  const TAM: Companion = { ...sampleCompanions()[1], id: 'comp-3', name: 'Tam', statBlockId: 'srd:monster:commoner', statBlockName: 'Commoner', ac: 10, initiativeBonus: 0, hp: { max: 4, current: 0, temp: 0 } };
+  const concentratingOn = (spell: string) => sampleCharacter({ spellcasting: { ...sampleCharacter().spellcasting!, concentratingOn: spell } });
+
+  it('a Long Rest restores each companion with at least 1 HP and lowers Exhaustion (srd:rule:long-rest)', async () => {
+    // "To start a Long Rest, you must have at least 1 Hit Point."; "Regain All HP."; "Exhaustion Reduced."
+    const companions = party({ Brindle: { hp: { max: 5, current: 2, temp: 1 } }, Sella: { conditions: [{ id: 'exhaustion', level: 1 }] } }, [TAM]);
+    const h = setup({ campaign: { companions } });
+    const out = await h.run('take_rest', { kind: 'long', reason: 'Camp in the ruins' });
+    const line = 'Companions after the rest: Brindle HP 5/5; Sella HP 11/11, Exhaustion ends; Tam stays at 0 HP (a Long Rest needs at least 1 HP).';
+    const lines = out.content.split('\n');
+    expect(lines.at(-2)).toBe(line);
+    expect(lines.at(-1)).toMatch(/^Status: Mira Voss/);
+    const detail = toolLog(h, 'take_rest')?.detail?.split('\n') ?? [];
+    expect(detail[0]).toBe('Camp in the ruins');
+    expect(detail.at(-1)).toBe(line);
+    const after = h.s().campaign?.companions ?? [];
+    expect(after[0].hp).toEqual({ max: 5, current: 5, temp: 0 });
+    expect(after[1]).toEqual({ ...companions[1], conditions: [] });
+    expect(after[2]).toEqual(TAM);
+    // Exhaustion 3 goes down one level; one at Exhaustion 6 is dead by the rules and stays (srd:condition:exhaustion).
+    const worn = setup({ campaign: { companions: party({ Brindle: { conditions: [{ id: 'exhaustion', level: 3 }] }, Sella: { conditions: [{ id: 'exhaustion', level: 6 }] } }) } });
+    expect((await worn.run('take_rest', { kind: 'long' })).content).toContain(
+      'Companions after the rest: Brindle HP 5/5, Exhaustion 3 → 2; Sella stays at Exhaustion 6 (dead by the rules).',
+    );
+    expect(worn.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', level: 2 }]);
+  });
+
+  it('a Long Rest without companions writes no campaign change and adds no line', async () => {
+    const h = setup();
+    const before = h.s().campaign;
+    const out = await h.run('take_rest', { kind: 'long', reason: 'Camp in the ruins' });
+    expect(out.content).not.toContain('Companions');
+    expect(toolLog(h, 'take_rest')?.detail).not.toContain('Companions');
+    expect(h.s().campaign).toBe(before);
+  });
+
+  it('a Short Rest, and a refused rest, leave companions alone', async () => {
+    const hurt = party({ Brindle: { hp: { max: 5, current: 2, temp: 0 } } });
+    const short = setup({ campaign: { companions: hurt }, campaignSettings: { playerRollMode: 'auto' } });
+    const before = short.s().campaign;
+    const out = await short.run('take_rest', { kind: 'short' });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).not.toContain('Companions');
+    expect(short.s().campaign).toBe(before);
+    const fighting = setup({ campaign: { companions: hurt }, state: { combat: sampleCombat() } });
+    const kept = fighting.s().campaign;
+    expect(await fighting.run('take_rest', { kind: 'long' })).toEqual({ isError: true, content: 'The hero cannot rest during combat. End the combat first.' });
+    expect(fighting.s().campaign).toBe(kept);
+    const down = setup({ campaign: { companions: hurt }, character: sampleCharacter({ hp: { max: 17, current: 0, temp: 0 } }) });
+    const same = down.s().campaign;
+    expect((await down.run('take_rest', { kind: 'long' })).isError).toBe(true);
+    expect(down.s().campaign).toBe(same);
+  });
+
+  it("names a companion's condition from the hero's spell when the hero's Concentration ends (srd:rule:concentration)", async () => {
+    // "If the effect's creator loses Concentration, the effect ends."
+    const invisible = [{ id: 'invisible', source: 'Invisibility' }];
+    const h = setup({ character: concentratingOn('Invisibility'), campaign: { companions: party({ Brindle: { conditions: invisible } }) } });
+    const out = await h.run('update_character', { concentration: null });
+    expect(out.content).toContain('Brindle is Invisible (source: Invisibility): if the spell caused it, remove it with update_companion conditions.');
+    // Never removed by the app: the DM decides.
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual(invisible);
+    // In a fight Brindle's row holds the conditions: the line names update_combat conditions instead, once.
+    const row: Combatant = {
+      id: 'c-5',
+      name: 'Brindle',
+      side: 'ally',
+      isPlayer: false,
+      initiative: 12,
+      initiativeBonus: 2,
+      ac: 12,
+      hp: { max: 5, current: 5, temp: 0 },
+      conditions: invisible,
+      defeated: false,
+      hideHp: false,
+      companionId: 'comp-1',
+    };
+    const fight = setup({
+      character: concentratingOn('Invisibility'),
+      campaign: { companions: party({ Brindle: { conditions: invisible } }) },
+      state: { combat: { ...sampleCombat(), combatants: [...sampleCombat().combatants, row] } },
+    });
+    const inFight = (await fight.run('update_character', { concentration: null })).content;
+    const named = 'Brindle is Invisible (source: Invisibility): if the spell caused it, remove it with update_combat conditions.';
+    expect(inFight.split('\n').filter((l) => l === named)).toHaveLength(1);
+    expect(inFight).not.toContain('update_companion');
+  });
+
+  it("without a companion's condition naming the spell, the result is as before", async () => {
+    const alone = setup({ character: concentratingOn('Invisibility') });
+    const expected = (await alone.run('update_character', { concentration: null })).content;
+    const h = setup({ character: concentratingOn('Invisibility'), campaign: { companions: party({ Sella: { conditions: [{ id: 'poisoned', source: 'Bad stew' }] } }) } });
+    expect((await h.run('update_character', { concentration: null })).content).toBe(expected);
   });
 });

@@ -78,6 +78,8 @@ export interface Combatant {
   statBlockId?: string;
   /** e.g. "Goblin Warrior". */
   statBlockName?: string;
+  /** The hero's companion this row plays (Campaign.companions id): its HP and conditions go back there after. */
+  companionId?: string;
   notes?: string;
   defeated: boolean;
   /** Hide exact HP from the player (show a health descriptor instead). */
@@ -189,6 +191,31 @@ export interface UsageTotals {
   estimatedCostUsd: number;
 }
 
+/**
+ * A companion the DM runs for the hero (a hireling, an animal, a rescued prisoner): built from a stat block (the
+ * SRD's or a reviewed import's) and kept on the campaign with its own HP and conditions between fights and sessions.
+ * A fight copies it into a combatant (Combatant.companionId); the fight's HP and conditions are written back.
+ */
+export interface Companion {
+  id: string;
+  /** Its own name ("Brindle"): unique among the companions (nameKey), never the hero's. */
+  name: string;
+  /** The stat block it was built from: the rules index id and that entry's name ("srd:monster:mastiff", "Mastiff"). */
+  statBlockId: string;
+  statBlockName: string;
+  ac: number;
+  initiativeBonus: number;
+  /** max: the stat block's Hit Points. */
+  hp: HitPoints;
+  conditions: ActiveCondition[];
+  /** True while it stays behind: it joins no fight. Absent otherwise. */
+  away?: boolean;
+  /** From the stat block, for the battle map; absent when it gives none (then Medium, walk 30, reach 5). */
+  size?: CreatureSize;
+  speeds?: CreatureSpeeds;
+  reachFt?: number;
+}
+
 export interface Campaign {
   id: string;
   name: string;
@@ -215,6 +242,8 @@ export interface Campaign {
    * delivered; persisted so a reload or leaving the table doesn't lose them.
    */
   pendingDmNotices?: string[];
+  /** The hero's companions, in the order they joined. Absent when there are none (older saves never have it). */
+  companions?: Companion[];
   usage: UsageTotals;
   createdAt: number;
   updatedAt: number;

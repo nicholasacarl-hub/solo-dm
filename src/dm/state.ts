@@ -1,9 +1,10 @@
 /**
- * The <game_state> block that opens every turn: the hero's status, the scene, combat (with the battle map's
- * positions when the fight has one), open clocks, and short cards for journal entries mentioned in the player's
- * words or the DM's last narration (cheap retrieval that keeps the DM from contradicting itself).
+ * The <game_state> block that opens every turn: the hero's status, the hero's companions (when there are any), the
+ * scene, combat (with the battle map's positions when the fight has one), open clocks, and short cards for journal
+ * entries mentioned in the player's words or the DM's last narration (cheap retrieval that keeps the DM from
+ * contradicting itself).
  */
-import { characterStatusLine, summarizeCombat } from '@/engine';
+import { characterStatusLine, partyLine, readCompanions, summarizeCombat } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import type { Campaign, Character, Clock, CombatState, JournalEntry } from '@/types';
 import { mapStateLines } from './mapText';
@@ -99,6 +100,8 @@ function clocksLine(clocks: readonly Clock[]): string | null {
 export function buildGameState(input: GameStateInput): string {
   const lines: string[] = [GAME_STATE_OPEN];
   lines.push(`Hero: ${input.character ? characterStatusLine(input.character) : '(no character sheet yet)'}`);
+  const party = partyLine(readCompanions(input.campaign), input.combat);
+  if (party) lines.push(party);
   lines.push(`Scene: ${formatScene(input.campaign.scene)} · Tension ${input.campaign.tension}/9`);
   if (input.combat?.active) {
     const heroConcentration = input.character?.spellcasting?.concentratingOn;

@@ -4,8 +4,8 @@ vi.mock('@/engine', () => import('./testing/fakeEngine'));
 vi.mock('@/data', () => import('./testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('./testing/fakeGameStoreModule'));
 
-import { sampleCampaign, sampleCharacter, sampleClocks, sampleCombat, sampleJournal, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
-import type { BattleMap, CombatState, JournalEntry, TurnMove } from '@/types';
+import { sampleCampaign, sampleCharacter, sampleClocks, sampleCombat, sampleCompanions, sampleJournal, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import type { BattleMap, Combatant, CombatState, Companion, JournalEntry, TurnMove } from '@/types';
 import { mapStateLines } from './mapText';
 import { buildGameState, findMentionedEntries, mentions, MAX_ENTITY_CARDS, type GameStateInput } from './state';
 
@@ -201,5 +201,61 @@ describe('the battle map in <game_state> (spec §5.4)', () => {
     expect(text).toContain('Effects: Web G7:J10 (difficult, obscured)');
     expect(text).toContain('- Bandit 2 F3 · ↑10 ft, not flying · 20 ft');
     expect(text).toContain('Check: Bandit 2 is 10 ft up without a Fly Speed — correct its height with move_tokens kind "place" if it isn\'t on a ledge.');
+  });
+});
+
+describe("the hero's companions in <game_state>", () => {
+  it('adds no line without companions: the block is as before', () => {
+    expect(buildGameState(input())).toBe(
+      [
+        '<game_state>',
+        'Hero: Mira Voss (Wizard 3) · HP 12/17 · AC 12',
+        'Scene: Saltmarsh Docks · dusk · fog rolling in · mood: uneasy · Tension 5/9',
+        'Clocks: Something stirs below 2/6 (threat, secret) · The tide turns 1/4 (countdown)',
+        '</game_state>',
+      ].join('\n'),
+    );
+  });
+
+  it('puts the Companions line right after the Hero line, before the Scene', () => {
+    const [brindle, sella] = sampleCompanions();
+    const companions: Companion[] = [
+      { ...brindle, hp: { max: 5, current: 3, temp: 0 }, conditions: [{ id: 'poisoned', source: 'Giant spider venom', duration: '1 hour' }] },
+      { ...sella, away: true },
+    ];
+    const lines = buildGameState(input({ campaign: sampleCampaign({ companions }) })).split('\n');
+    expect(lines.slice(0, 4)).toEqual([
+      '<game_state>',
+      'Hero: Mira Voss (Wizard 3) · HP 12/17 · AC 12',
+      'Companions: Brindle (Mastiff): AC 12, HP 3/5, Poisoned (1 hour; Giant spider venom) · Sella (Guard, away): AC 16, HP 11/11',
+      'Scene: Saltmarsh Docks · dusk · fog rolling in · mood: uneasy · Tension 5/9',
+    ]);
+  });
+
+  it('says "in the fight" for a companion with a row in the active fight, whose numbers the Combat block has', () => {
+    const base = sampleCombat();
+    const row: Combatant = {
+      id: 'c-5',
+      name: 'Brindle',
+      side: 'ally',
+      isPlayer: false,
+      initiative: 12,
+      initiativeBonus: 2,
+      ac: 12,
+      hp: { max: 5, current: 2, temp: 0 },
+      conditions: [],
+      defeated: false,
+      hideHp: false,
+      companionId: 'comp-1',
+    };
+    const combat: CombatState = { ...base, combatants: [...base.combatants, row] };
+    const campaign = sampleCampaign({ companions: sampleCompanions() });
+    const block = buildGameState(input({ campaign, combat }));
+    expect(block).toContain('\nCompanions: Brindle (Mastiff): in the fight · Sella (Guard): AC 16, HP 11/11\n');
+    expect(block).toContain('Brindle · HP 2/5');
+    // A fight that is over holds no companion's numbers any more.
+    expect(buildGameState(input({ campaign, combat: { ...combat, active: false } }))).toContain(
+      '\nCompanions: Brindle (Mastiff): AC 12, HP 5/5 · Sella (Guard): AC 16, HP 11/11\n',
+    );
   });
 });

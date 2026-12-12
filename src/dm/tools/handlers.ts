@@ -8,6 +8,7 @@ import { safeEnd } from '@/lib/text';
 import { DmCancelledError, isAbortError } from '../errors';
 import { getCharacterSheetTool, levelUpTool, takeRestTool, updateCharacterTool } from './character';
 import { endCombatTool, startCombatTool, updateCombatTool } from './combat';
+import { updateCompanionTool } from './companions';
 import { ToolInputError, type ToolContext, type ToolOutcome } from './context';
 import { isToolName, TOOL_SCHEMAS, type ToolInput, type ToolName } from './definitions';
 import { showImageTool } from './images';
@@ -52,6 +53,7 @@ const HANDLERS: { [N in ToolName]: Handler<N> } = {
   set_scene: setSceneTool,
   show_image: showImageTool,
   consult_oracle: consultOracleTool,
+  update_companion: updateCompanionTool,
 };
 
 /** "entries.0.name: Required; dc: Too big; (input): unknown field "DC" — …" */

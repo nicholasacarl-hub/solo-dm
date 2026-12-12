@@ -191,6 +191,8 @@ describe('the offline demo DM', () => {
     expect(request).not.toHaveBeenCalled();
     expect(toolNames(s.log)).not.toEqual(expect.arrayContaining(['transform_character']));
     expect(s.character?.transformations).toBeUndefined();
+    expect(toolNames(s.log)).not.toContain('update_companion');
+    expect(s.campaign).not.toHaveProperty('companions');
     expectValidTranscript(s.transcript);
     expect(s.dm.phase).toBe('idle');
   });

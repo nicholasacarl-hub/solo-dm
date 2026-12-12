@@ -47,6 +47,7 @@ import {
   characterLevel,
   characterSheetText,
   characterStatusLine,
+  companionInFight,
   conditionKey,
   drainProblem,
   endHpMaxAdjustments,
@@ -64,8 +65,10 @@ import {
   weaponBonusChangeText,
   gainXp,
   levelUp,
+  longRestCompanions,
   matchStandardCondition,
   nameUseCount,
+  readCompanions,
   removeCondition,
   removeItem,
   removeSpell,
@@ -81,6 +84,7 @@ import {
   unknownWornArmor,
   updateItem,
   useFeature,
+  withCompanions,
   xpToNextLevel,
   type EngineResult,
   type LevelUpOptions,
@@ -171,7 +175,7 @@ import { DmCancelledError } from '../errors';
 import { truncate } from '../narration';
 import { refitHeroAfterSheetChange } from './map';
 import { findAllowedEntry } from './rules';
-import { cascadeLines, heroConcentration, knownSpellId, spellTiming, withHeroCountdown } from './spellEffects';
+import { cascadeLines, companionSpellLines, heroConcentration, knownSpellId, spellTiming, withHeroCountdown } from './spellEffects';
 
 // ---------------------------------------------------------------------------
 // update_character
@@ -1288,8 +1292,8 @@ async function syncHeroCountdown(
 
 /**
  * The hero's Concentration on a spell ended in this call (start's, not the sheet's after it): what may end with it
- * (§3.5: areas on the map, conditions naming it, except those this call added). The engine's events already say it
- * ended, with Shield of Faith's record and a hand-set AC's reminder.
+ * (§3.5: areas on the map, conditions naming it, the companions' outside the fight included, except those this call
+ * added). The engine's events already say it ended, with Shield of Faith's record and a hand-set AC's reminder.
  */
 function heroCascadeLines(ctx: ToolContext, input: ToolInput<'update_character'>, before: Character, after: Character): string[] {
   const was = before.spellcasting?.concentratingOn?.trim();
@@ -1299,7 +1303,12 @@ function heroCascadeLines(ctx: ToolContext, input: ToolInput<'update_character'>
   const active = combat?.active ? combat : null;
   const heroC = active?.combatants.find((c) => c.isPlayer);
   const skip = (input.conditions_add ?? []).map((c) => ({ condition: c.condition }));
-  return cascadeLines(was, { id: heroC?.id, name: after.name.trim() || 'The hero', hidden: false, isHero: true }, after, active, skip);
+  // Companions outside the fight (one in it is a combatant, which cascadeLines names).
+  const companions = readCompanions(ctx.deps.store().campaign).filter((c) => !companionInFight(active, c.id));
+  return [
+    ...cascadeLines(was, { id: heroC?.id, name: after.name.trim() || 'The hero', hidden: false, isHero: true }, after, active, skip),
+    ...companionSpellLines(companions, was, true),
+  ];
 }
 
 export async function updateCharacterTool(input: ToolInput<'update_character'>, ctx: ToolContext): Promise<ToolOutcome> {
@@ -1540,11 +1549,27 @@ function restSpellLine(c: Character, data: BuilderData): string | null {
   return `The player may now change prepared spells on their sheet: ${parts.join(', ')}. Record any they tell you with update_character spells_remove and spells_add, source the class's name${book}.`;
 }
 
+/**
+ * The hero's Long Rest for the companions too (srd:rule:long-rest; longRestCompanions): a line for the DM and the
+ * player's log, or null without companions, so the result and the log stay as they were.
+ */
+async function restCompanions(ctx: ToolContext): Promise<string | null> {
+  if (readCompanions(ctx.deps.store().campaign).length === 0) return null;
+  let lines: string[] = [];
+  await ctx.deps.store().updateCampaign((c) => {
+    const rest = longRestCompanions(readCompanions(c));
+    lines = rest.lines;
+    return withCompanions(c, rest.companions);
+  });
+  return `Companions after the rest: ${lines.join('; ')}.`;
+}
+
 async function longRest(ctx: ToolContext, reason?: string): Promise<ToolOutcome> {
   const change = await mutateCharacter(ctx, (c) => applyLongRest(c));
+  const companionLine = await restCompanions(ctx);
   const died = change.character.deathSaves.dead;
   const summary = died ? 'Long rest: the hero died (an HP maximum reached 0)' : 'Long rest: HP, Hit Dice and spell slots restored';
-  await logTool(ctx, 'take_rest', 'rest', summary, { detail: [reason, ...eventLines(change.events)].filter(Boolean).join('\n') });
+  await logTool(ctx, 'take_rest', 'rest', summary, { detail: [reason, ...eventLines(change.events), companionLine].filter(Boolean).join('\n') });
   // For the DM only: what the rest didn't end, and nothing else will.
   const kept = died ? [] : hpMaxAdjustments(change.character).filter((a) => a.ends === 'when-ended');
   const curse = kept.some((a) => a.amount < 0)
@@ -1556,7 +1581,16 @@ async function longRest(ctx: ToolContext, reason?: string): Promise<ToolOutcome>
   // And the prepared spells the hero's classes may change now (their own text, from the builder data; none without it).
   const data = died ? null : await loadBuilderOrNull(ctx);
   const spellLine = data ? restSpellLine(change.character, data) : null;
-  return ok([summary, ...eventLines(change.events), ...keptLine, ...(spellLine ? [spellLine] : []), `Status: ${characterStatusLine(change.character)}`].join('\n'));
+  return ok(
+    [
+      summary,
+      ...eventLines(change.events),
+      ...keptLine,
+      ...(spellLine ? [spellLine] : []),
+      ...(companionLine ? [companionLine] : []),
+      `Status: ${characterStatusLine(change.character)}`,
+    ].join('\n'),
+  );
 }
 
 /**
