@@ -251,6 +251,21 @@ describe('changeCompanionConditions, exhaustionOf, stackedExhaustion (srd:condit
     expect(changeCompanionConditions(six, [{ condition: 'Exhaustion' }], []).companion.conditions).toEqual([{ id: 'exhaustion', level: 6 }]);
   });
 
+  it('gains a level for each Exhaustion in one call, as in separate calls ("Each time you receive it, you gain 1 Exhaustion level.")', () => {
+    const two = brindle({ conditions: [{ id: 'exhaustion', level: 2 }] });
+    const both = changeCompanionConditions(two, [{ condition: 'Exhaustion' }, { condition: 'exhaustion' }], []);
+    const first = changeCompanionConditions(two, [{ condition: 'Exhaustion' }], []).companion;
+    expect(both.companion.conditions).toEqual([{ id: 'exhaustion', level: 4 }]);
+    expect(both.companion).toEqual(changeCompanionConditions(first, [{ condition: 'exhaustion' }], []).companion);
+    const four = brindle({ conditions: [{ id: 'exhaustion', level: 4 }] });
+    const dead = changeCompanionConditions(four, [{ condition: 'Exhaustion' }, { condition: 'Exhaustion' }], []);
+    expect(dead.companion.conditions).toEqual([{ id: 'exhaustion', level: 6 }]);
+    const fresh = changeCompanionConditions(brindle(), [{ condition: 'Exhaustion' }, { condition: 'Exhaustion' }], ['Exhaustion']);
+    expect(fresh.companion.conditions).toEqual([{ id: 'exhaustion', level: 2 }]);
+    const twice = changeCompanionConditions(brindle(), [{ condition: 'Poisoned', source: 'Web' }, { condition: 'poisoned', source: 'Venom' }], []);
+    expect(twice.companion.conditions).toEqual([{ id: 'poisoned', source: 'Venom' }]);
+  });
+
   it('ends every level when Exhaustion is removed, and starts again at level 1 when it is removed and added in one call', () => {
     const three = brindle({ conditions: [{ id: 'exhaustion', level: 3 }, { id: 'prone' }] });
     const rested = changeCompanionConditions(three, [], ['exhaustion']);
@@ -305,6 +320,14 @@ describe('longRestCompanions (srd:rule:long-rest; srd:condition:exhaustion; srd:
     const { companions, lines } = longRestCompanions([down]);
     expect(companions[0]).toBe(down);
     expect(lines).toEqual(['Tam stays at 0 HP (a Long Rest needs at least 1 HP)']);
+  });
+
+  it('leaves one at Exhaustion 6 as it is ("You die if your Exhaustion level is 6.", srd:condition:exhaustion; srd:rule:dead)', () => {
+    const dead = brindle({ hp: { max: 5, current: 3, temp: 0 }, conditions: [{ id: 'exhaustion', level: 6 }] });
+    const { companions, lines } = longRestCompanions([dead, sella({ hp: { max: 11, current: 4, temp: 0 } })]);
+    expect(companions[0]).toBe(dead);
+    expect(companions[1]).toEqual(sella());
+    expect(lines).toEqual(['Brindle stays at Exhaustion 6 (dead by the rules)', 'Sella HP 11/11']);
   });
 });
 

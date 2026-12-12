@@ -218,33 +218,42 @@ export function changeCompanionConditions(
     else if (!removed.includes(hit)) removed.push(hit);
   }
   const removedKeys = new Set(removed.map((x) => conditionKey(x.id)));
-  const stays = c.conditions.filter((x) => !removedKeys.has(conditionKey(x.id)));
-  const added = add.map((x) =>
-    stackedExhaustion(stays, {
+  // One at a time, each on the list the ones before it left, so a repeat in one call stacks (Exhaustion) or
+  // replaces (anything else) as separate calls would.
+  let conditions = c.conditions.filter((x) => !removedKeys.has(conditionKey(x.id)));
+  const added: ActiveCondition[] = [];
+  for (const x of add) {
+    const next = stackedExhaustion(conditions, {
       id: idOf(x.condition),
       ...(x.source !== undefined ? { source: x.source } : {}),
       ...(x.duration !== undefined ? { duration: x.duration } : {}),
-    }),
-  );
-  const addedKeys = new Set(added.map((x) => conditionKey(x.id)));
-  const kept = stays.filter((x) => !addedKeys.has(conditionKey(x.id)));
-  return { companion: { ...c, conditions: [...kept, ...added] }, added, removed, missed };
+    });
+    conditions = [...conditions.filter((y) => conditionKey(y.id) !== conditionKey(next.id)), next];
+    added.push(next);
+  }
+  return { companion: { ...c, conditions }, added, removed, missed };
 }
 
 /**
  * The hero's Long Rest for every companion, away or not (srd:rule:long-rest: "To start a Long Rest, you must have at
  * least 1 Hit Point."; "Regain All HP."; "Exhaustion Reduced."): one with at least 1 HP regains all its Hit Points,
  * loses its temporary HP (srd:rule:damage-and-healing-temporary-hit-points) and one Exhaustion level, the condition
- * ending at 0 (srd:condition:exhaustion). One at 0 HP stays as it is. Lines: "Brindle HP 5/5, Exhaustion ends".
+ * ending at 0 (srd:condition:exhaustion). One at 0 HP stays as it is, and so does one at Exhaustion 6, which is dead
+ * ("You die if your Exhaustion level is 6.", srd:condition:exhaustion) and can't regain Hit Points (srd:rule:dead).
+ * Lines: "Brindle HP 5/5, Exhaustion ends".
  */
 export function longRestCompanions(list: readonly Companion[]): { companions: Companion[]; lines: string[] } {
   const lines: string[] = [];
   const companions = list.map((c) => {
+    const level = exhaustionOf(c.conditions);
+    if (level >= 6) {
+      lines.push(`${c.name} stays at Exhaustion 6 (dead by the rules)`);
+      return c;
+    }
     if (c.hp.current < 1) {
       lines.push(`${c.name} stays at 0 HP (a Long Rest needs at least 1 HP)`);
       return c;
     }
-    const level = exhaustionOf(c.conditions);
     const conditions = c.conditions.flatMap((x) =>
       conditionKey(x.id) !== 'exhaustion' ? [x] : level > 1 ? [{ ...x, level: level - 1 }] : [],
     );
