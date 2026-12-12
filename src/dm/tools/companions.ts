@@ -179,14 +179,18 @@ async function goAway(ctx: ToolContext, input: CompanionInput, c: Companion, inF
   return ok([summary, `${name} joins no fight until update_companion rejoin.`, partyNow(ctx)].join('\n'));
 }
 
-/** A companion back with the hero: only `away` goes, so it joins the next fight (never one under way). */
+/**
+ * A companion back with the hero: only `away` goes, so it joins the next fight (never one under way), unless it is
+ * at 0 HP or Exhaustion 6, which start_combat leaves out: then nothing promises it a fight.
+ */
 async function rejoin(ctx: ToolContext, input: CompanionInput, c: Companion): Promise<ToolOutcome> {
   const name = c.name;
   if (!c.away) return ok([`${name} is already with the hero.`, partyNow(ctx)].join('\n'));
   const { away: _away, ...back } = c;
   await saveCompanion(ctx, back);
   await logLine(ctx, 'info', `${name} is back with the hero`, input.reason);
-  const first = ctx.deps.store().combat?.active ? `${name} is back with the hero and joins the next fight.` : `${name} is back with the hero.`;
+  const fights = c.hp.current >= 1 && exhaustionOf(c.conditions) < 6;
+  const first = ctx.deps.store().combat?.active && fights ? `${name} is back with the hero and joins the next fight.` : `${name} is back with the hero.`;
   return ok([first, partyNow(ctx)].join('\n'));
 }
 

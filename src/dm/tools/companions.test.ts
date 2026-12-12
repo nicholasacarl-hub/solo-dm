@@ -393,6 +393,17 @@ describe('update_companion away and rejoin', () => {
     expect(h.s().combat).toBe(fight);
     expect(stored(h)[1]).not.toHaveProperty('away');
   });
+
+  it('promises the next fight on a rejoin only to a companion that can fight (srd:condition:exhaustion)', async () => {
+    // start_combat leaves out one at 0 HP (until healed) or at Exhaustion 6 ("You die if your Exhaustion level is 6.").
+    const companions = sampleCompanions().map((c) =>
+      c.name === 'Sella' ? { ...c, away: true, hp: { max: 11, current: 0, temp: 0 } } : { ...c, away: true, conditions: [{ id: 'exhaustion', level: 6 }] },
+    );
+    const h = setup({ campaign: { companions }, state: { combat: sampleCombat() } });
+    expect((await h.run({ action: 'rejoin', name: 'Sella' })).content.split('\n')[0]).toBe('Sella is back with the hero.');
+    expect((await h.run({ action: 'rejoin', name: 'Brindle' })).content.split('\n')[0]).toBe('Brindle is back with the hero.');
+    expect(stored(h).map((c) => c.away)).toEqual([undefined, undefined]);
+  });
 });
 
 describe('update_companion remove', () => {

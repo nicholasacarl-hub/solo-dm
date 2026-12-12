@@ -306,9 +306,11 @@ export function companionDownLine(name: string): string {
 
 /**
  * For the DM when a companion has Exhaustion 6: "You die if your Exhaustion level is 6." (srd:condition:exhaustion).
+ * In a fight its row goes first (update_companion refuses a companion in the fight).
  */
-export function companionExhaustedLine(name: string): string {
-  return `${name} is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove.`;
+export function companionExhaustedLine(name: string, inFight = false): string {
+  const call = inFight ? `take ${name} out with update_combat remove, then use update_companion remove` : 'use update_companion remove';
+  return `${name} is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): ${call}.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -386,13 +388,14 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
     const c = (spec.count ?? 1) === 1 ? findCompanion(known, spec.name) : undefined;
     if (!c) continue;
     const other = '(any other creature needs another name)';
+    // 0 HP and Exhaustion 6 before away: a rejoin alone never brings such a companion in, so no refusal promises it.
     throw new ToolInputError(
-      c.away
-        ? `${c.name} is away: bring ${c.name} back with update_companion rejoin, then start_combat brings ${c.name} in; leave ${c.name} out of combatants ${other}.`
-        : c.hp.current < 1
-          ? `${c.name} is at 0 HP and joins no fight until healed: leave ${c.name} out of combatants ${other}.`
-          : exhaustionOf(c.conditions) >= 6
-            ? `${companionExhaustedLine(c.name)} Leave ${c.name} out of combatants ${other}.`
+      c.hp.current < 1
+        ? `${c.name} is at 0 HP and joins no fight until healed: leave ${c.name} out of combatants ${other}.`
+        : exhaustionOf(c.conditions) >= 6
+          ? `${companionExhaustedLine(c.name)} Leave ${c.name} out of combatants ${other}.`
+          : c.away
+            ? `${c.name} is away: bring ${c.name} back with update_companion rejoin, then start_combat brings ${c.name} in; leave ${c.name} out of combatants ${other}.`
             : `${c.name} is the hero's companion: start_combat brings companions in on its own. Leave ${c.name} out of combatants ${other}; to start ${c.name} elsewhere on the battle map, move ${c.name} afterwards with move_tokens kind "place".`,
     );
   }
@@ -656,15 +659,16 @@ async function prepareReinforcements(ctx: ToolContext, state: CombatState, input
   const companion = (spec.count ?? 1) === 1 ? findCompanion(companions, spec.name) : undefined;
   if (companion) {
     const n = companion.name;
+    // 0 HP and Exhaustion 6 before away: a rejoin alone never brings such a companion in, so no refusal promises it.
     throw new ToolInputError(
       companionInFight(state, companion.id)
         ? `${n} is the hero's companion and already in the fight (any other creature needs another name).`
-        : companion.away
-          ? `${n} is the hero's companion and away: after update_companion rejoin, ${n} joins the next fight (any other creature needs another name).`
-          : companion.hp.current < 1
-            ? `${n} is the hero's companion and at 0 HP: ${n} joins no fight until healed (any other creature needs another name).`
-            : exhaustionOf(companion.conditions) >= 6
-              ? `${n} is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).`
+        : companion.hp.current < 1
+          ? `${n} is the hero's companion and at 0 HP: ${n} joins no fight until healed (any other creature needs another name).`
+          : exhaustionOf(companion.conditions) >= 6
+            ? `${n} is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).`
+            : companion.away
+              ? `${n} is the hero's companion and away: after update_companion rejoin, ${n} joins the next fight (any other creature needs another name).`
               : `${n} is the hero's companion and isn't in this fight: ${n} joins the next one (any other creature needs another name).`,
     );
   }
@@ -823,6 +827,8 @@ function changeConditions(state: CombatState, hero: Character | null, input: Upd
   const summary = parts.length ? `${target.name}: ${parts.join(' ')}` : `${target.name}: no change`;
   let next = parts.length ? updateCombatant(state, target.id, { conditions }) : state;
   const notes = [...misses, ...keptHomebrewLines(input.conditions_add, conditions)];
+  // Only a companion's row stacks Exhaustion to 6, which kills (srd:condition:exhaustion): the DM is told at once.
+  if (target.companionId && exhaustionOf(conditions) >= 6) notes.push(companionExhaustedLine(target.name, true));
   // srd:rule:concentration: "Your Concentration ends if you have the Incapacitated condition" (or one that includes it).
   const incapacitated = added.map((c) => conditionKey(c.id)).find((key) => INCAPACITATING_CONDITIONS.has(key));
   if (incapacitated && target.concentration) {
@@ -1074,6 +1080,7 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
       `${kept.name} stays the hero's companion (HP ${kept.hp.current}/${kept.hp.max} kept); if ${kept.name} isn't with the hero any more, use update_companion away or remove.`,
     );
     if (kept.hp.current <= 0) notes.push(companionDownLine(kept.name));
+    if (exhaustionOf(kept.conditions) >= 6) notes.push(companionExhaustedLine(kept.name));
   }
   for (const end of change.ended ?? []) notes.push(...endedLines(end, `${end.name}'s ${end.spell} ends: its duration is up.`, change.state, heroNow));
   if (heroExpiry) {

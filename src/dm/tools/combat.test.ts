@@ -1465,6 +1465,20 @@ describe("start_combat with the hero's companions (srd:rule:combat-the-order-of-
     expect(h.s().log).toHaveLength(0);
   });
 
+  it('refuses a companion away at 0 HP or Exhaustion 6 without promising it a fight (srd:condition:exhaustion)', async () => {
+    // After a rejoin start_combat still leaves both out: 0 HP until healed; "You die if your Exhaustion level is 6."
+    const h = setup({ campaign: { companions: party({ Brindle: { away: true, conditions: [{ id: 'exhaustion', level: 6 }] }, Sella: { away: true, hp: { max: 11, current: 0, temp: 0 } } }) } });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Sella', side: 'ally', ac: 16, hp_max: 11, initiative_bonus: 1 }] })).toEqual({
+      isError: true,
+      content: 'Sella is at 0 HP and joins no fight until healed: leave Sella out of combatants (any other creature needs another name).',
+    });
+    expect(await h.run('start_combat', { combatants: [{ name: 'Brindle', side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 }] })).toEqual({
+      isError: true,
+      content:
+        'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove. Leave Brindle out of combatants (any other creature needs another name).',
+    });
+  });
+
   it("numbers a group past the companions' names: a group never takes one", async () => {
     // A group of two named like a companion fights beside it as Brindle 1 and Brindle 2.
     fakeDice.queue(15, 10, 12, 8);
@@ -1531,6 +1545,22 @@ describe("update_combat with the hero's companions", () => {
     fakeDice.queue(10);
     await h.run('update_combat', { action: 'add', combatant: { name: 'Pip', side: 'enemy', count: 2, ac: 12, hp_max: 5, initiative_bonus: 2 } });
     expect(h.s().combat?.combatants.filter((c) => c.name.startsWith('Pip')).map((c) => c.name)).toEqual(['Pip 1', 'Pip 2']);
+  });
+
+  it('refuses to add a companion away at 0 HP or Exhaustion 6 without promising it the next fight (srd:condition:exhaustion)', async () => {
+    // After a rejoin start_combat still leaves both out: 0 HP until healed; "You die if your Exhaustion level is 6."
+    const companions = party({ Brindle: { away: true, conditions: [{ id: 'exhaustion', level: 6 }] }, Sella: { away: true, hp: { max: 11, current: 0, temp: 0 } } });
+    const h = setup({ campaign: { companions }, state: { combat: sampleCombat() } });
+    const add = (name: string) => h.run('update_combat', { action: 'add', combatant: { name, side: 'ally', ac: 12, hp_max: 5, initiative_bonus: 2 } });
+    expect(await add('Sella')).toEqual({
+      isError: true,
+      content: "Sella is the hero's companion and at 0 HP: Sella joins no fight until healed (any other creature needs another name).",
+    });
+    expect(await add('Brindle')).toEqual({
+      isError: true,
+      content:
+        "Brindle is the hero's companion and at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): use update_companion remove (any other creature needs another name).",
+    });
   });
 
   it("writes a companion's HP and conditions back before its row goes, and says what that means", async () => {
@@ -1600,6 +1630,32 @@ describe("update_combat with the hero's companions", () => {
     // end_combat writes that one entry back to the companion's record.
     await h.run('end_combat', { summary: 'The bandits fled.' });
     expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', level: 3 }]);
+  });
+
+  it("tells the DM when a companion's row reaches Exhaustion 6, and again as that row goes (srd:condition:exhaustion)", async () => {
+    // "You die if your Exhaustion level is 6.": said as it happens, not only at end_combat.
+    const worn = companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'exhaustion', level: 5 }] });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(worn) } });
+    const out = await h.run('update_combat', { action: 'conditions', target: 'Brindle', conditions_add: [{ condition: 'Exhaustion', source: 'Forced march' }] });
+    expect(named(h.s().combat, 'Brindle')?.conditions).toEqual([{ id: 'exhaustion', source: 'Forced march', level: 6 }]);
+    expect(out.content.split('\n').slice(0, 3)).toEqual([
+      'Brindle: +exhaustion',
+      'Brindle is at Exhaustion 6, which kills (SRD 5.2.1 Exhaustion): take Brindle out with update_combat remove, then use update_companion remove.',
+      '',
+    ]);
+    const removed = await h.run('update_combat', { action: 'remove', target: 'Brindle' });
+    expect(removed.content.split('\n').slice(0, 4)).toEqual([
+      'Brindle leaves the fight',
+      "Brindle stays the hero's companion (HP 5/5 kept); if Brindle isn't with the hero any more, use update_companion away or remove.",
+      companionExhaustedLine('Brindle'),
+      '',
+    ]);
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', source: 'Forced march', level: 6 }]);
+    // Any other row reads as before.
+    const base = sampleCombat();
+    const tam = setup({ state: { combat: { ...base, combatants: base.combatants.map((c) => (c.name === 'Old Tam' ? { ...c, conditions: [{ id: 'exhaustion', level: 6 }] } : c)) } } });
+    const plain = await tam.run('update_combat', { action: 'conditions', target: 'Old Tam', conditions_add: [{ condition: 'Prone' }] });
+    expect(plain.content.split('\n').slice(0, 2)).toEqual(['Old Tam: +prone', '']);
   });
 });
 
