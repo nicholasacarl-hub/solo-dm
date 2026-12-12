@@ -791,11 +791,23 @@ function changeConditions(state: CombatState, hero: Character | null, input: Upd
     else if (!removed.includes(hit)) removed.push(hit);
   }
   const removedKeys = new Set(removed.map((c) => conditionKey(c.id)));
-  // A companion's Exhaustion gains a level, as between fights (stackedExhaustion); any other creature's is replaced.
   const stays = target.conditions.filter((c) => !removedKeys.has(conditionKey(c.id)));
-  const added = toConditions(input.conditions_add).map((c) => (target.companionId ? stackedExhaustion(stays, c) : c));
-  const addedKeys = new Set(added.map((c) => conditionKey(c.id)));
-  const conditions = [...target.conditions.filter((c) => !removedKeys.has(conditionKey(c.id)) && !addedKeys.has(conditionKey(c.id))), ...added];
+  const added: ActiveCondition[] = [];
+  let conditions = stays;
+  if (target.companionId) {
+    // A companion's row takes the adds one at a time, as between fights (changeCompanionConditions): a repeat in one
+    // call stacks Exhaustion a level (stackedExhaustion, srd:condition:exhaustion) or replaces anything else.
+    for (const c of toConditions(input.conditions_add)) {
+      const next = stackedExhaustion(conditions, c);
+      conditions = [...conditions.filter((x) => conditionKey(x.id) !== conditionKey(next.id)), next];
+      added.push(next);
+    }
+  } else {
+    // Any other creature's: each added condition replaces one of its kind, Exhaustion included.
+    added.push(...toConditions(input.conditions_add));
+    const addedKeys = new Set(added.map((c) => conditionKey(c.id)));
+    conditions = [...stays.filter((c) => !addedKeys.has(conditionKey(c.id))), ...added];
+  }
   const parts = [
     added.length ? `+${added.map((c) => c.id).join(', +')}` : '',
     removed.length ? `−${removed.map((c) => c.id).join(', −')}` : '',

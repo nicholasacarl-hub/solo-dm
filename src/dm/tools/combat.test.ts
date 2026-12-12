@@ -1569,6 +1569,18 @@ describe("update_combat with the hero's companions", () => {
     await h.run('update_combat', { action: 'conditions', target: 'Old Tam', conditions_add: [{ condition: 'Exhaustion' }] });
     expect(named(h.s().combat, 'Old Tam')?.conditions).toEqual([{ id: 'exhaustion' }]);
   });
+
+  it("stacks Exhaustion added twice in one call on a companion's row, as two calls would (srd:condition:exhaustion)", async () => {
+    // "Each time you receive it, you gain 1 Exhaustion level.": level 1, twice more, is one entry at level 3.
+    const tired = companionRow(BRINDLE, 'c-5', 12, { conditions: [{ id: 'exhaustion', level: 1 }] });
+    const h = setup({ campaign: { companions: party() }, state: { combat: fightWith(tired) } });
+    const twice = [{ condition: 'Exhaustion' }, { condition: 'Exhaustion' }];
+    await h.run('update_combat', { action: 'conditions', target: 'Brindle', conditions_add: twice });
+    expect(named(h.s().combat, 'Brindle')?.conditions).toEqual([{ id: 'exhaustion', level: 3 }]);
+    // end_combat writes that one entry back to the companion's record.
+    await h.run('end_combat', { summary: 'The bandits fled.' });
+    expect(h.s().campaign?.companions?.[0].conditions).toEqual([{ id: 'exhaustion', level: 3 }]);
+  });
 });
 
 describe("end_combat with the hero's companions", () => {
