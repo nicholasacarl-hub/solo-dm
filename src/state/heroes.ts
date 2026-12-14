@@ -92,6 +92,19 @@ export function backNotice(hero: Character, campaign: Pick<Campaign, 'settings'>
   return `${back} ${name} is level ${mine} and ${o} is level ${theirs}: if ${o} leveled up while ${name} was away, ${name} levels up now too.`;
 }
 
-export function joinNotice(name: string, level: number): string {
-  return `${name} joins the party at level ${level}: a second player now plays ${name} at this device. Bring ${name} into the story early in this session.`;
+/** The second hero joins. `shared`: a campaign shared on two devices, where that player plays from their own. */
+export function joinNotice(name: string, level: number, shared = false): string {
+  const where = shared ? 'from a second device' : 'at this device';
+  return `${name} joins the party at level ${level}: a second player now plays ${name} ${where}. Bring ${name} into the story early in this session.`;
+}
+
+/**
+ * Shared campaigns: the campaign with the hero's seat marked level-up ready at the hero's level (markLevelUpReady),
+ * or null when the hero has no seat or the seat already says so.
+ */
+export function withLevelUpReady(campaign: Campaign, hero: Character): Campaign | null {
+  const level = characterLevel(hero);
+  const seat = campaign.party?.find((p) => p.characterId === hero.id);
+  if (!seat || seat.levelUpAt === level) return null;
+  return { ...campaign, party: campaign.party?.map((p) => (p.characterId === hero.id ? { ...p, levelUpAt: level } : p)) };
 }

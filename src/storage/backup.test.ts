@@ -13,11 +13,12 @@ import {
 } from '@/storage';
 import { characterStatusLine } from '@/engine';
 import { wrapImported } from '@/lib/importedContent';
-import { sampleCompanions, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
-import { BATTLE_MAPS_MODES, CREATURE_SIZES, type CombatState, type LogEntry, type TranscriptMessage } from '@/types';
+import { sampleCompanions, sampleMappedCombat, sampleStopCombat, shareRecord, sharedHead } from '@/test/fixtures';
+import { BATTLE_MAPS_MODES, CREATURE_SIZES, MODELS, type CombatState, type LogEntry, type TranscriptMessage } from '@/types';
 import { db } from './db';
 import { writeCampaignData } from './campaignData';
-import { SAVE_BATTLE_MAPS_MODES, SAVE_CREATURE_SIZES, serializeBundle } from './backup';
+import { SAVE_BATTLE_MAPS_MODES, SAVE_CREATURE_SIZES, SHARED_REPLACE_ERROR, serializeBundle } from './backup';
+import { isSharedCampaign, writeShare } from './party/shareState';
 import { onCampaignChange, type CampaignChange } from './events';
 import { allIds, campaignGraph, resetDatabase, seedCampaign, sharedHomebrew } from './testData';
 import type { CampaignData } from './types';
@@ -493,6 +494,41 @@ describe('importCampaignBundle', () => {
   });
 });
 
+describe('a campaign shared on two devices', () => {
+  const share = (campaignId: string) =>
+    writeShare(campaignId, shareRecord({ branch: `party-${campaignId}`, file: sharedHead({ campaignId }) }));
+
+  it('refuses a replace-import of its id and writes nothing; a copy imports under new ids', async () => {
+    const graph = await seedCampaign('a');
+    const bundle = parseCampaignBundle(roundTrip(await exportCampaignBundle('a-camp')));
+    share('a-camp');
+    await db.journal.put({ ...graph.journal[0], id: 'a-j-new', name: 'Later NPC' });
+
+    await expect(importCampaignBundle(bundle, 'replace')).rejects.toThrow(SHARED_REPLACE_ERROR);
+    expect(await db.journal.get('a-j-new')).toBeDefined();
+    const { exportedAt: _e, format: _f, version: _v, ...kept } = await exportCampaignBundle('a-camp');
+    expect(kept.campaign).toEqual(graph.campaign);
+    expect(kept.transcript).toEqual(graph.transcript);
+
+    const copy = await importCampaignBundle(bundle, 'copy');
+    expect(copy.id).not.toBe('a-camp');
+    expect(copy.name).toBe('Campaign a (copy)');
+    expect(isSharedCampaign(copy.id)).toBe(false);
+    const originalIds = new Set(allIds(graph));
+    for (const id of allIds(await exportCampaignBundle(copy.id))) expect(originalIds.has(id), id).toBe(false);
+    expect(await getCampaign('a-camp')).toEqual(graph.campaign);
+  });
+
+  it('a file of a shared id is a campaign of its own even when the shared campaign is not on this device', async () => {
+    share('a-camp');
+    const bundle = parseCampaignBundle(roundTrip({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...campaignGraph('a') }));
+    await expect(importCampaignBundle(bundle, 'replace')).rejects.toThrow(SHARED_REPLACE_ERROR);
+    const copy = await importCampaignBundle(bundle, 'copy');
+    expect(copy.id).not.toBe('a-camp');
+    expect(await getCampaign('a-camp')).toBeUndefined();
+  });
+});
+
 describe('parseCampaignBundle', () => {
   const valid = () => roundTrip({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...campaignGraph('a') }) as Record<string, unknown>;
 
@@ -510,6 +546,29 @@ describe('parseCampaignBundle', () => {
     ['another format', { format: 'something-else', version: 1 }, /format marker/],
   ])('rejects %s with a readable error', (_label, input, message) => {
     expect(() => parseCampaignBundle(input)).toThrow(message);
+  });
+
+  it("reads a session's frozen request settings, and refuses ones it can't use", () => {
+    const request = { model: MODELS[0].id, effort: 'high', thinkingDisplay: 'summarized', cacheTtl: '1h', useFallbacks: true };
+    const withRequest = (value: unknown) => {
+      const data = valid();
+      const sessions = data.sessions as Record<string, unknown>[];
+      data.sessions = sessions.map((s, i) => (i === 1 ? { ...s, request: value } : s));
+      return data;
+    };
+    const parsed = parseCampaignBundle(withRequest(request));
+    expect(parsed.sessions[1].request).toEqual(request);
+    expect(parsed.sessions[0]).not.toHaveProperty('request');
+    for (const bad of [
+      { ...request, model: 'not-a-model' },
+      { ...request, effort: 'extreme' },
+      { ...request, thinkingDisplay: 'loud' },
+      { ...request, cacheTtl: '2h' },
+      { ...request, useFallbacks: 'yes' },
+      'high',
+    ]) {
+      expect(() => parseCampaignBundle(withRequest(bad))).toThrow();
+    }
   });
 
   it('explains saves from a newer version', () => {

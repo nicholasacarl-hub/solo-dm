@@ -17,19 +17,23 @@ export interface DmController {
    * system prompt) and let the DM open it: session 1 starts the adventure from the premise; later
    * sessions open with a short "previously…" recap. If a session is active this does nothing,
    * unless its opening never got a reply (a reload or navigation interrupted it); then it resumes it.
+   * Shared campaigns: with `arrival`, only this device's own unfinished turn is finished (B3).
    */
-  beginOrResume(): Promise<void>;
+  beginOrResume(opts?: { arrival?: boolean }): Promise<void>;
   /**
    * Send the player's words and run the DM until it hands the turn back.
    * Two heroes: `heroId` is the hero whose player sends the words (default: the hero in focus).
+   * `first` runs inside the turn, before the player's words are added (the X-card's veil).
    */
-  sendPlayerMessage(text: string, heroId?: string): Promise<void>;
+  sendPlayerMessage(text: string, heroId?: string, opts?: { first?: () => Promise<void> }): Promise<void>;
   /** Discard the DM's last response (trimming the transcript from the end) and generate it again. */
   regenerate(): Promise<void>;
   /** Retry the last failed request. */
   retry(): Promise<void>;
   /** Abort the in-flight request (and any pending interaction). */
   cancel(): void;
+  /** Shared campaigns: another device took the turn; stop the run without keeping what it streamed. */
+  abandonTurn(): void;
   /** Ask the DM to wrap up: final journal/quest updates, then the recap. Ends the session. */
   endSession(): Promise<void>;
   isBusy(): boolean;
@@ -38,11 +42,12 @@ export interface DmController {
 const controller = new DmSessionController();
 
 export const dm: DmController = {
-  beginOrResume: () => controller.beginOrResume(),
-  sendPlayerMessage: (text, heroId) => controller.sendPlayerMessage(text, heroId),
+  beginOrResume: (opts) => controller.beginOrResume(opts),
+  sendPlayerMessage: (text, heroId, opts) => controller.sendPlayerMessage(text, heroId, opts),
   regenerate: () => controller.regenerate(),
   retry: () => controller.retry(),
   cancel: () => controller.cancel(),
+  abandonTurn: () => controller.abandonTurn(),
   endSession: () => controller.endSession(),
   isBusy: () => controller.isBusy(),
 };

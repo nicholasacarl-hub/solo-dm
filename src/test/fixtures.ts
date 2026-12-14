@@ -1,6 +1,10 @@
 /**
  * Sample data for tests and dev previews. Values follow the 2024 rules.
  */
+import { APP_BUILD } from '@/lib/build';
+import { bookFingerprint } from '@/lib/importedContent';
+import type { HeadFile } from '@/storage/party/format';
+import type { ShareRecord } from '@/storage/party/shareState';
 import type {
   BattleMap,
   Campaign,
@@ -9,8 +13,10 @@ import type {
   Clock,
   Combatant,
   CombatState,
+  CompendiumEntry,
   Companion,
   JournalEntry,
+  LibrarySource,
   LogEntry,
   Quest,
   Session,
@@ -727,3 +733,91 @@ export const sampleLog = (): LogEntry[] => {
     { ...base('error'), kind: 'error', text: 'The DM could not be reached (network error).', retryable: true },
   ];
 };
+
+// ---------------------------------------------------------------------------
+// Two devices (party batch 2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Three entries of an imported book, invented for the tests (no real book's words). Entries 1 and 2 share one
+ * sentence, so a stretch of it is found in two places.
+ */
+export const TEST_BOOK_TEXTS: string[] = [
+  'Lantern Wardens keep the old lights along the drowned coast. A warden carries a brass key for each lamp in their ' +
+    'charge and walks the breakwater at every change of tide. When a lamp gutters, the warden relights it with a coal ' +
+    'kept in a clay pot, never with a fresh flame. The salt wind remembers every promise spoken near the water. ' +
+    'Wardens therefore swear their oaths far inland, in the hill chapels, and return to the shore only once the words ' +
+    'are dry.',
+  'The drowned roads run beneath the harbor, paved with green stone that glows faintly when the moon is full. ' +
+    'Travelers who follow them at low tide must reach dry ground before the third bell, or wait in the vaulted ' +
+    'shelters until the sea withdraws again. The salt wind remembers every promise spoken near the water. A guide who ' +
+    'promises safe passage and fails is said to hear the bells forever after, even far from any coast.',
+  'Kelp tea is brewed in the fishing villages from dried ribbons of sea kelp, a pinch of smoked salt and the peel of ' +
+    'a bitter lemon. Drinking a cup before a long swim steadies the breath; drinking three makes the drinker ' +
+    'talkative and slightly foolish. Brewers argue over the proper steeping time, and every village keeps a different ' +
+    'answer carved above the hearth, beside the names of the brewers who kept it.',
+];
+
+/** An imported book (a LibrarySource and its entries) holding `texts` (TEST_BOOK_TEXTS), for fake-indexeddb. */
+export const testBookSource = (
+  opts: { id?: string; title?: string; enabled?: boolean; texts?: readonly string[]; fingerprint?: string } = {},
+): { source: LibrarySource; entries: CompendiumEntry[] } => {
+  const id = opts.id ?? 'book-tides';
+  const title = opts.title ?? 'Tides of the Drowned Coast';
+  const texts = opts.texts ?? TEST_BOOK_TEXTS;
+  return {
+    source: {
+      id,
+      title,
+      kind: 'import',
+      format: 'text',
+      enabled: opts.enabled ?? true,
+      entryCount: texts.length,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      fingerprint: opts.fingerprint ?? bookFingerprint(texts),
+    },
+    entries: texts.map((text, i) => ({ id: `lib:${id}:${i + 1}`, sourceId: id, sourceName: title, kind: 'rule', name: `Part ${i + 1}`, text })),
+  };
+};
+
+/** A shared campaign's head.json: Mira Voss and Linnet Corbie, this build, seats for 'device-a' and 'device-b'. */
+export const sharedHead = (overrides: Partial<HeadFile> = {}): HeadFile => ({
+  format: 1,
+  app: { ...APP_BUILD },
+  campaignId: 'camp-1',
+  name: 'The Drowned Lantern',
+  heroes: [
+    { id: 'char-1', name: 'Mira Voss' },
+    { id: 'char-2', name: 'Linnet Corbie' },
+  ],
+  seq: 1,
+  stateSeq: 1,
+  by: 'device-a',
+  turn: null,
+  next: null,
+  seats: { 'device-a': 'char-1', 'device-b': 'char-2' },
+  live: null,
+  sessions: [],
+  books: [],
+  ...overrides,
+});
+
+/** This device's record of sharedHead()'s campaign, seated as Mira Voss, with nothing unpublished. */
+export const shareRecord = (overrides: Partial<ShareRecord> = {}): ShareRecord => ({
+  owner: 'lantern-keepers',
+  repo: 'drowned-lantern',
+  branch: 'party-camp-1',
+  seat: 'char-1',
+  head: 'a'.repeat(40),
+  tree: 'b'.repeat(40),
+  file: sharedHead(),
+  sharedSeq: 0,
+  trimFrom: null,
+  dirty: 0,
+  pending: null,
+  words: null,
+  reload: false,
+  turnSeenAt: null,
+  ...overrides,
+});

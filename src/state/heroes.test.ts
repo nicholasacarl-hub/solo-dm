@@ -135,5 +135,12 @@ describe('away, back and join notices', () => {
     expect(joinNotice('Linnet Corbie', 3)).toBe(
       'Linnet Corbie joins the party at level 3: a second player now plays Linnet Corbie at this device. Bring Linnet Corbie into the story early in this session.',
     );
+    expect(joinNotice('Linnet Corbie', 3, false)).toBe(joinNotice('Linnet Corbie', 3));
+  });
+
+  it('N1: in a shared campaign the second player plays from a second device', () => {
+    expect(joinNotice('Rook', 1, true)).toBe(
+      'Rook joins the party at level 1: a second player now plays Rook from a second device. Bring Rook into the story early in this session.',
+    );
   });
 });

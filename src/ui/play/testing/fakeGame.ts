@@ -6,7 +6,7 @@
 import { heroName, isAway } from '@/engine/party';
 import { characterLevel } from '@/engine/rules';
 import { initialDmStatus, useGame, type GameStoreActions, type GameStoreState } from '@/state/gameStore';
-import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withSheet } from '@/state/heroes';
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withLevelUpReady, withSheet } from '@/state/heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from '@/state/heroMove';
 import {
   sampleCampaign,
@@ -131,6 +131,12 @@ export function createFakeActions(): GameStoreActions {
     focusHero(characterId) {
       const hero = get().party.find((h) => h.id === characterId);
       if (hero) set({ character: hero });
+    },
+    async markLevelUpReady(characterId) {
+      const { campaign, party } = get();
+      const hero = party.find((h) => h.id === characterId);
+      const next = campaign && hero ? withLevelUpReady(campaign, hero) : null;
+      if (next) set({ campaign: next });
     },
     async setAway(characterId, away) {
       const s = get();

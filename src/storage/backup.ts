@@ -12,13 +12,14 @@ import { normalizeCombatState } from '@/engine/mapNormalize';
 import { MAX_HEROES } from '@/engine/party';
 import { slugify } from '@/lib/id';
 import { hasImported, redactImported } from '@/lib/importedContent';
-import { AC_SPELL_NAMES, HP_MAX_ENDS, type Campaign, type CombatState, type HitDiceEntry, type HitDie } from '@/types';
+import { AC_SPELL_NAMES, HP_MAX_ENDS, MODELS, type Campaign, type CombatState, type HitDiceEntry, type HitDie } from '@/types';
 import { campaignAndImageTables, db } from './db';
 import { deleteCampaignData, normalizeCampaignData, readCampaignData, writeCampaignData } from './campaignData';
 import { isCampaignOpenElsewhere, OPEN_ELSEWHERE_ERROR } from './campaignLock';
 import { emitCampaignChange } from './events';
 import { copyImages, imagesToCopy } from './images';
 import { redactCopiedImports, type ExportReport } from './redact';
+import { isSharedCampaign } from './party/shareState';
 import { IdMap, remapCampaignData } from './remap';
 import type { CampaignBundle, CampaignData } from './types';
 
@@ -363,7 +364,16 @@ const characterSchema = z
     }),
   }));
 
-const sessionSchema = z.looseObject({
+/** A shared campaign's frozen request settings (Session.request): the model and effort from their lists. */
+const sessionRequestSchema = z.looseObject({
+  model: z.string().refine((model) => MODELS.some((m) => m.id === model), 'not a model this app offers'),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']),
+  thinkingDisplay: z.enum(['omitted', 'updates', 'summarized']),
+  cacheTtl: z.enum(['5m', '1h']),
+  useFallbacks: z.boolean(),
+});
+
+export const sessionSchema = z.looseObject({
   id,
   campaignId: z.string().optional(),
   number: z.number().int().min(0),
@@ -376,9 +386,10 @@ const sessionSchema = z.looseObject({
   dmNotes: z.string().nullable().default(null),
   usage: usageSchema,
   contextTokens: z.number().default(0),
+  request: sessionRequestSchema.optional(),
 });
 
-const transcriptSchema = z.looseObject({
+export const transcriptSchema = z.looseObject({
   id,
   sessionId: id,
   seq: z.number(),
@@ -386,7 +397,7 @@ const transcriptSchema = z.looseObject({
   createdAt: timestamp.default(0),
 });
 
-const logSchema = z.looseObject({
+export const logSchema = z.looseObject({
   id,
   campaignId: z.string().optional(),
   sessionId: id.nullable().default(null),
@@ -630,6 +641,10 @@ export function importCampaignBundle(bundle: CampaignBundle, mode: 'replace' | '
   return importBundle(bundle, mode, 'copy');
 }
 
+/** A replace-import of a campaign shared on two devices (its rows come from its branch only). */
+export const SHARED_REPLACE_ERROR =
+  'This campaign is shared on two devices. Import the file as a copy, or remove the shared campaign from this device first.';
+
 /**
  * importCampaignBundle with a policy for record ids that already belong to another campaign
  * (possible only with hand-edited files): import as a copy, or fail (GitHub pulls must keep ids).
@@ -640,6 +655,9 @@ export async function importBundle(
   onForeignIds: 'copy' | 'fail',
 ): Promise<Campaign> {
   const data = normalizeCampaignData(bundleData(bundle));
+  // A shared campaign's rows come from its branch only (docs/DESIGN.md, Two devices); a copy is a campaign of its own.
+  const shared = isSharedCampaign(data.campaign.id);
+  if (shared && mode === 'replace') throw new Error(SHARED_REPLACE_ERROR);
   // Checked before the transaction (it can't wait on anything but the database).
   const openElsewhere = await isCampaignOpenElsewhere(data.campaign.id);
   const { campaign, replaced } = await db.transaction('rw', campaignAndImageTables(), async () => {
@@ -648,7 +666,7 @@ export async function importBundle(
     if (foreign && onForeignIds === 'fail') {
       throw new Error('This save shares record ids with another campaign on this device. Import it from a file as a copy instead.');
     }
-    if ((existing !== undefined && mode === 'copy') || foreign) {
+    if ((existing !== undefined && mode === 'copy') || foreign || shared) {
       const imageIds = new IdMap();
       const remapped = remapCampaignData(data, { name: `${data.campaign.name} (copy)`, imageIds });
       // Pictures the story shows that are on this device come along under the copy's own ids.

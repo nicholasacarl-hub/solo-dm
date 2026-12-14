@@ -14,6 +14,7 @@ import { imagesAvailable, requestIllustration, type IllustrationRequest, type Il
 import { newId } from '@/lib/id';
 import { useGame, type GameStore } from '@/state/gameStore';
 import { getSettings } from '@/state/settingsStore';
+import { sharedTable, type SharedTable } from '@/state/shareStore';
 import { listLibrarySources } from '@/storage';
 import type { AppSettings, BuilderData } from '@/types';
 import { getAnthropicClient } from './client';
@@ -72,6 +73,8 @@ export interface DmDeps {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Minimum interval between in-memory log updates while narration streams. */
   streamThrottleMs: number;
+  /** The loaded campaign's shared table (Part A10), or null; tests leave it out. */
+  shared?: () => SharedTable | null;
 }
 
 export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -112,6 +115,7 @@ const defaultDeps: DmDeps = {
   newId: () => newId(),
   sleep: abortableSleep,
   streamThrottleMs: 60,
+  shared: () => sharedTable(),
 };
 
 let current: DmDeps = defaultDeps;
