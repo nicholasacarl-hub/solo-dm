@@ -439,6 +439,36 @@ describe('NarrativeLog at a shared table (C5)', () => {
     expect(choice).toHaveAccessibleDescription("The DM is busy on Linnet Corbie's device.");
   });
 
+  it("turns a homebrew line's Veto off, saying why, while changes are off (C6): no note for the DM", async () => {
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    const line: LogEntry = {
+      ...meta,
+      id: 'hb',
+      seq: 70,
+      kind: 'tool',
+      tool: 'create_homebrew',
+      icon: 'homebrew',
+      summary: "Homebrew created: Tidecaller's Mark (boon)",
+    };
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const spies = seedGame({ log: [line], homebrew: sampleHomebrew(), campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty() });
+    seedShared(shareRecord(), { editsOff: words });
+    render(<NarrativeLog />);
+    const user = userEvent.setup();
+
+    const veto = screen.getByRole('button', { name: "Veto homebrew Tidecaller's Mark" });
+    expect(veto).toBeDisabled();
+    expect(veto).toHaveAccessibleDescription(words);
+    await user.click(veto);
+    await user.click(screen.getByRole('button', { name: "View homebrew Tidecaller's Mark" }));
+    const viewer = screen.getByRole('heading', { name: "Tidecaller's Mark" }).closest('dialog')!;
+    const inViewer = within(viewer).getByRole('button', { name: 'Veto' });
+    expect(inViewer).toBeDisabled();
+    expect(inViewer).toHaveAccessibleDescription(words);
+    await user.click(inViewer);
+    expect(spies.queueDmNotice).not.toHaveBeenCalled();
+  });
+
   it('a campaign that is not shared shows every choice, as before', () => {
     seedGame({ log: choicesFor('Linnet Corbie'), campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty() });
     render(<NarrativeLog />);

@@ -1,8 +1,10 @@
+import { useId } from 'react';
 import { FlaskConical } from 'lucide-react';
 import type { HomebrewEntry } from '@/types';
 import { Markdown } from '@/ui/components/Markdown';
 import { Badge, Button, Dialog } from '@/ui/components/ui';
 import { capitalize } from './format';
+import { useEditsOff } from './share/useEditsOff';
 
 /**
  * Read-only view of a homebrew entry. When the entry can't be found (e.g. a log line for homebrew
@@ -26,6 +28,9 @@ export function HomebrewViewer({
   vetoed?: boolean;
 }) {
   const title = entry?.name ?? fallbackTitle ?? 'Homebrew';
+  // A shared campaign: why a veto (a note for the DM, saved with the campaign) can't be made here now (C6), or null.
+  const off = useEditsOff();
+  const offId = useId();
   return (
     <Dialog
       open={open}
@@ -41,9 +46,20 @@ export function HomebrewViewer({
       footer={
         <>
           {onVeto && (
-            <Button variant="ghost" onClick={onVeto} disabled={vetoed}>
+            <Button
+              variant="ghost"
+              onClick={onVeto}
+              disabled={vetoed || off !== null}
+              title={vetoed ? undefined : (off ?? undefined)}
+              aria-describedby={!vetoed && off ? offId : undefined}
+            >
               {vetoed ? 'Veto sent' : 'Veto'}
             </Button>
+          )}
+          {onVeto && !vetoed && off && (
+            <span id={offId} className="sr-only">
+              {off}
+            </span>
           )}
           <Button variant="primary" onClick={onClose}>
             Done

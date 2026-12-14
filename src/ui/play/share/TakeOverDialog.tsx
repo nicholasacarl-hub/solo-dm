@@ -38,7 +38,8 @@ export function TakeOverDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const turn = file.turn;
-  const name = holderName(file);
+  // Only a message turn has a hero and words that go back to its box; an X-card or another turn (no hero) names nobody.
+  const name = turn?.kind === 'message' && turn.hero ? holderName(file) : null;
   const words = turn?.kind === 'message' ? turn.words.trim() : '';
 
   const answer = async () => {

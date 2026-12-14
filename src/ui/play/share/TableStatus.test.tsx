@@ -228,6 +228,18 @@ describe('Answer here instead…', () => {
     expect(screen.getByRole('textbox', { name: 'What does Mira Voss do?' })).not.toHaveFocus();
   });
 
+  it.each([
+    ['another turn', { kind: 'other' }, "The DM is busy on Linnet Corbie's device."],
+    ['an X-card', { kind: 'xcard' }, 'The DM is answering an X-card.'],
+  ] as const)("names nobody for %s of the seated device: no hero's words go back", async (_what, turn, words) => {
+    const { user } = renderTable({ turn: { ...HELD, ...turn, hero: null, words: '' } });
+    expect(lead()).toHaveTextContent(words);
+    await user.click(screen.getByRole('button', { name: 'Answer here instead…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Answer here instead?' });
+    expect(within(dialog).getByText(takeOverBody(null))).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Linnet Corbie/)).not.toBeInTheDocument();
+  });
+
   it('toasts a refusal and keeps the dialog open', async () => {
     const errorToast = vi.spyOn(toast, 'error');
     mocks.takeOver.mockRejectedValue(new TurnRefusal("You're offline. You can read; playing needs a connection."));

@@ -230,6 +230,11 @@ describe('tableStatus: the other device and this one', () => {
     expect(cutWords('Two\nlines.  ')).toBe('Two lines.');
   });
 
+  it('a message with no words in the head (it opened with a book passage) shows no empty quote', () => {
+    expect(held({ words: '' })?.lead).toBe('The DM is answering Linnet Corbie.');
+    expect(held({ words: ' \n ' })?.lead).toBe('The DM is answering Linnet Corbie.');
+  });
+
   it('an X-card, any other turn, and a turn no hero names', () => {
     expect(held({ kind: 'xcard', hero: null, words: '' })?.lead).toBe('The DM is answering an X-card.');
     expect(held({ kind: 'other', hero: null, words: '' })?.lead).toBe("The DM is busy on Linnet Corbie's device.");

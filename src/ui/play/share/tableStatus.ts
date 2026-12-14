@@ -182,10 +182,12 @@ function heldRow(input: TableStatusInput, file: HeadFile): TableStatusLine {
   const seen = input.view.record?.turnSeenAt ?? input.now;
   const age = input.now - seen;
   const stale = age >= STALE_TURN_MS;
+  // A message that opens with a book passage has no words in the head (A8 cuts them before it): no empty quote then.
+  const quote = turn.kind === 'message' ? cutWords(turn.words) : '';
   let lead: string;
   if (turn.kind === 'xcard') lead = 'The DM is answering an X-card.';
   else if (!name) lead = 'The DM is busy on the other device.';
-  else if (turn.kind === 'message') lead = `The DM is answering ${name}: “${cutWords(turn.words)}”`;
+  else if (turn.kind === 'message') lead = quote ? `The DM is answering ${name}: “${quote}”` : `The DM is answering ${name}.`;
   else lead = `The DM is busy on ${name}'s device.`;
   let detail = `started ${timeAgo(age)}`;
   if (input.typed) detail += ' · Your message is kept.';

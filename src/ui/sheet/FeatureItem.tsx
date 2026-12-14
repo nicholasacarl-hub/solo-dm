@@ -17,6 +17,7 @@ import { Badge, Button } from '@/ui/components/ui';
 import { BookBadge } from '@/ui/builder/BookBadges';
 import { featureUseChange } from './sheetChanges';
 import { Pips } from './SheetParts';
+import { lockedProps, useSheetLock } from './sheetLock';
 import type { SheetChange } from './useSheetActions';
 
 const RECHARGE: Record<NonNullable<Feature['uses']>['recharge'], string> = {
@@ -37,13 +38,20 @@ function UsesControl({ feature, editable, onEdit }: { feature: Feature; editable
   const left = uses.max - uses.used;
   const toggle = editable ? (fill: boolean) => onEdit((c) => featureUseChange(c, feature.id, !fill)) : undefined;
   const tone = feature.source === 'transformation' ? 'arcane' : 'accent';
+  const lock = useSheetLock();
   if (uses.max <= MAX_PIPS) {
     return <Pips total={uses.max} filled={left} tone={tone} label={`${feature.name} uses`} onToggle={toggle} />;
   }
   return (
     <div className="flex items-center gap-1" role="group" aria-label={`${feature.name}: ${left} of ${uses.max} left`}>
       {toggle && (
-        <button type="button" aria-label={`Use 1 ${feature.name}`} onClick={() => toggle(false)} className="grid size-7 place-items-center rounded-lg border border-border hover:bg-surface-2">
+        <button
+          type="button"
+          aria-label={`Use 1 ${feature.name}`}
+          onClick={() => toggle(false)}
+          className="grid size-7 place-items-center rounded-lg border border-border hover:bg-surface-2"
+          {...lockedProps(lock)}
+        >
           <Minus className="size-3.5" aria-hidden />
         </button>
       )}
@@ -51,7 +59,13 @@ function UsesControl({ feature, editable, onEdit }: { feature: Feature; editable
         {left}/{uses.max}
       </span>
       {toggle && (
-        <button type="button" aria-label={`Restore 1 ${feature.name}`} onClick={() => toggle(true)} className="grid size-7 place-items-center rounded-lg border border-border hover:bg-surface-2">
+        <button
+          type="button"
+          aria-label={`Restore 1 ${feature.name}`}
+          onClick={() => toggle(true)}
+          className="grid size-7 place-items-center rounded-lg border border-border hover:bg-surface-2"
+          {...lockedProps(lock)}
+        >
           <Plus className="size-3.5" aria-hidden />
         </button>
       )}

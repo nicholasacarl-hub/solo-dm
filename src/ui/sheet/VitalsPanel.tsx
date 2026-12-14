@@ -36,6 +36,7 @@ import {
   tempHpChange,
 } from './sheetChanges';
 import { acSpellWords, concentrationAcSpell, Pips, StatTile, useAskFirst } from './SheetParts';
+import { lockedProps, useSheetLock } from './sheetLock';
 import { sheetD20Roll, type SheetChange, type SheetRoll } from './useSheetActions';
 
 export interface VitalsProps {
@@ -75,6 +76,7 @@ function HpMaxChips({ character: c, editable, onEdit, pencil }: Omit<VitalsProps
     return n ? `${key}#${n}` : key;
   });
   const list = useRef<HTMLUListElement>(null);
+  const lock = useSheetLock();
   /** The place among the ×s of the one just pressed, until the chips next change. */
   const ended = useRef<number | null>(null);
   useEffect(() => {
@@ -107,6 +109,7 @@ function HpMaxChips({ character: c, editable, onEdit, pencil }: Omit<VitalsProps
                   onEdit((cur) => endHpMaxChange(cur, a.name, a.ends));
                 }}
                 className={cn('grid size-5 place-items-center rounded-full', a.amount > 0 ? 'hover:bg-arcane/20' : 'hover:bg-danger/20')}
+                {...lockedProps(lock)}
               >
                 <X className="size-3" aria-hidden />
               </button>
@@ -123,6 +126,7 @@ function HpBlock({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRoll'>
   const [adjusting, setAdjusting] = useState(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const inputId = useId();
+  const lock = useSheetLock();
   const value = Number(amount);
   const valid = amount.trim() !== '' && Number.isInteger(value) && value >= 0;
   const total = Math.max(1, c.hp.max + c.hp.temp);
@@ -146,7 +150,14 @@ function HpBlock({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRoll'>
           </span>
           {c.hp.temp > 0 && <Badge tone="info">+{c.hp.temp} temp</Badge>}
           {editable && (
-            <IconButton ref={pencil} size="sm" label="Adjust hit point maximum" onClick={() => setAdjusting(true)} className="-my-2 self-center">
+            <IconButton
+              ref={pencil}
+              size="sm"
+              label="Adjust hit point maximum"
+              onClick={() => setAdjusting(true)}
+              className="-my-2 self-center"
+              {...lockedProps(lock)}
+            >
               <Pencil className="size-3.5" aria-hidden />
             </IconButton>
           )}
@@ -176,8 +187,16 @@ function HpBlock({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRoll'>
               'placeholder:text-faint focus:border-accent focus:outline-none',
               '[-moz-appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
             )}
+            {...lockedProps(lock)}
           />
-          <Button size="sm" variant="danger" disabled={!valid} onClick={() => apply(damageChange)} icon={<Swords className="size-3.5 @max-sm:hidden" aria-hidden />}>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={!valid}
+            onClick={() => apply(damageChange)}
+            icon={<Swords className="size-3.5 @max-sm:hidden" aria-hidden />}
+            {...lockedProps(lock)}
+          >
             Damage
           </Button>
           <button
@@ -185,11 +204,12 @@ function HpBlock({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRoll'>
             disabled={!valid}
             onClick={() => apply(healChange)}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-success px-3 text-sm font-medium text-success-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            {...lockedProps(lock)}
           >
             <HeartPulse className="size-3.5 @max-sm:hidden" aria-hidden />
             Heal
           </button>
-          <Button size="sm" variant="ghost" disabled={!valid} onClick={() => apply(tempHpChange)} title="Set temporary hit points">
+          <Button size="sm" variant="ghost" disabled={!valid} onClick={() => apply(tempHpChange)} title="Set temporary hit points" {...lockedProps(lock)}>
             Temp
           </Button>
         </form>
@@ -207,6 +227,7 @@ function hitDiceText(c: Character): { value: string; sub: string } {
 
 function DeathSaves({ character: c, editable, onEdit, onRoll }: VitalsProps) {
   const { successes, failures, stable, dead } = c.deathSaves;
+  const lock = useSheetLock();
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-danger/40 bg-danger-soft/40 p-3">
       <div className="flex items-center justify-between gap-2">
@@ -237,7 +258,7 @@ function DeathSaves({ character: c, editable, onEdit, onRoll }: VitalsProps) {
           />
         </span>
         {editable && !dead && !stable && (
-          <Button size="sm" variant="secondary" onClick={() => onRoll(sheetD20Roll(c, { rollType: 'death-save' }))}>
+          <Button size="sm" variant="secondary" onClick={() => onRoll(sheetD20Roll(c, { rollType: 'death-save' }))} {...lockedProps(lock)}>
             Roll death save
           </Button>
         )}
@@ -248,6 +269,7 @@ function DeathSaves({ character: c, editable, onEdit, onRoll }: VitalsProps) {
 
 function Exhaustion({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRoll'>) {
   const levels = [1, 2, 3, 4, 5, 6];
+  const lock = useSheetLock();
   return (
     <div className="flex items-center gap-2" role="group" aria-label={`Exhaustion level ${c.exhaustion} of 6`}>
       <span className="text-xs text-muted">Exhaustion</span>
@@ -265,6 +287,7 @@ function Exhaustion({ character: c, editable, onEdit }: Omit<VitalsProps, 'onRol
               title={`Set exhaustion to ${target}`}
               onClick={() => onEdit((cur) => exhaustionChange(cur, target))}
               className="-m-0.5 rounded p-0.5 hover:bg-surface-2"
+              {...lockedProps(lock)}
             >
               {dot}
             </button>
@@ -333,6 +356,7 @@ function EndSpellButton({
   onEnd: (button: HTMLButtonElement) => void;
 }) {
   const { asking, ask } = useAskFirst(what);
+  const lock = useSheetLock();
   return (
     <button
       type="button"
@@ -347,6 +371,7 @@ function EndSpellButton({
         'grid h-5 min-w-5 shrink-0 place-items-center rounded-full',
         asking ? 'bg-danger px-1.5 text-[11px] leading-none font-semibold text-danger-ink' : hover,
       )}
+      {...lockedProps(lock)}
     >
       {asking ? 'End?' : <X className="size-3" aria-hidden />}
     </button>
@@ -439,6 +464,7 @@ export function VitalsPanel(props: VitalsProps) {
   const folded = concentrationAcSpell(c);
   const root = useRef<HTMLDivElement>(null);
   const inspiration = useRef<HTMLButtonElement>(null);
+  const lock = useSheetLock();
   /** The spell × just pressed, by its place among the ×s, until the spells next change. */
   const ended = useRef<{ at: number } | null>(null);
   const endSpell: EndSpell = (button, change) => {
@@ -512,6 +538,7 @@ export function VitalsPanel(props: VitalsProps) {
             c.heroicInspiration ? 'border-transparent bg-gold-soft text-gold' : 'border-border text-faint enabled:hover:text-text',
           )}
           title={c.heroicInspiration ? 'Heroic Inspiration: reroll any die once' : 'No Heroic Inspiration'}
+          {...lockedProps(lock)}
         >
           <Sparkles className="size-3.5" aria-hidden />
           Inspiration
@@ -553,6 +580,7 @@ export function VitalsPanel(props: VitalsProps) {
                   aria-label={`Remove ${conditionName(cond.id)}`}
                   onClick={() => onEdit((cur) => removeConditionChange(cur, cond.id))}
                   className="grid size-5 place-items-center rounded-full hover:bg-danger/20"
+                  {...lockedProps(lock)}
                 >
                   <X className="size-3" aria-hidden />
                 </button>

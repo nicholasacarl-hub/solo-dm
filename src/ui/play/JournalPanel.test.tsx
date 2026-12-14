@@ -329,4 +329,24 @@ describe('JournalPanel — a shared campaign while changes are off (C6)', () => 
     await userEvent.setup().click(objective);
     expect(spies.upsertQuest).not.toHaveBeenCalled();
   });
+
+  it("keeps the homebrew viewer's Veto off, saying why: no note for the DM", async () => {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const spies = seedGame();
+    seedShared(shareRecord(), { editsOff: WORDS });
+    render(
+      <MemoryRouter>
+        <JournalPanel />
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Homebrew' }));
+    await user.click(screen.getByRole('button', { name: /Tidecaller's Mark/ }));
+    const viewer = screen.getByRole('heading', { name: "Tidecaller's Mark" }).closest('dialog')!;
+    const veto = within(viewer).getByRole('button', { name: 'Veto' });
+    expect(veto).toBeDisabled();
+    expect(veto).toHaveAccessibleDescription(WORDS);
+    await user.click(veto);
+    expect(spies.queueDmNotice).not.toHaveBeenCalled();
+  });
 });

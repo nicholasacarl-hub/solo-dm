@@ -1841,17 +1841,69 @@ describe('CharacterSheet — a shared campaign (C6, C8)', () => {
     localStorage.clear();
   });
 
-  it('reads as a sheet that is not editable while locked, and a dialog already open stays open', async () => {
+  it('keeps its controls while locked, disabled, and a dialog already open stays open', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Harness />);
     await user.click(screen.getByRole('button', { name: 'Level up' }));
     expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
 
     rerender(<Harness lock={OTHER} />);
-    expect(screen.queryByRole('button', { name: 'Damage' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Roll / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Damage' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: /^Roll / })[0]).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Inspiration' })).toBeDisabled();
     expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
+  });
+
+  it('shows the same controls locked as ready, on every tab, each disabled with the words as its description', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    const buttons = () => screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    const ready = buttons();
+    rerender(<Harness lock={OTHER} />);
+    // Nothing comes or goes when the other device takes or releases a turn: the layout stays.
+    expect(buttons()).toEqual(ready);
+    const off = (control: HTMLElement) => {
+      expect(control).toBeDisabled();
+      expect(control).toHaveAccessibleDescription(OTHER);
+    };
+    for (const name of ['Level up', 'Adjust hit point maximum', 'Damage', 'Heal', 'Temp', 'Inspiration']) off(screen.getByRole('button', { name }));
+    off(screen.getByRole('spinbutton', { name: 'Amount of damage or healing' }));
+    screen.getAllByRole('button', { name: /^(Roll|Set exhaustion) / }).forEach(off);
+
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    screen.getAllByRole('button', { name: /^Roll Dagger / }).forEach(off);
+    off(screen.getByRole('combobox', { name: 'Add a condition' }));
+    await user.click(screen.getByRole('tab', { name: /Spells/ }));
+    off(screen.getByRole('button', { name: '1st level slots 1 of 4: available — mark as used' }));
+    off(screen.getByRole('checkbox', { name: 'Prepared: Magic Missile' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Prepared: Magic Missile' }));
+    await user.click(screen.getByRole('tab', { name: /Inventory/ }));
+    off(screen.getByRole('button', { name: 'One more Dagger' }));
+    off(screen.getByRole('spinbutton', { name: 'Gold pieces' }));
+    off(screen.getByRole('textbox', { name: 'Item name' }));
+    await user.click(screen.getByRole('tab', { name: /Features/ }));
+    screen.getAllByRole('button', { name: /^Arcane Recovery uses / }).forEach(off);
+    // The Notes tab's fields: NotesPanel.test.tsx (it needs the real engine).
+    expect(useGame.getState().updateCharacter).not.toHaveBeenCalled();
+    expect(notices()).toEqual([]);
+  });
+
+  it("keeps an open dialog's values while locked: Apply waits, saying why", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Adjust hit point maximum' }));
+    const dialog = screen.getByRole('dialog', { name: 'Hit point maximum' });
+    await user.type(within(dialog).getByLabelText('By'), '5');
+    await user.type(within(dialog).getByLabelText('Name'), 'Aid');
+    await user.click(within(dialog).getByRole('radio', { name: /At the end of a Long Rest/ }));
+
+    rerender(<Harness lock={OTHER} />);
+    const apply = within(dialog).getByRole('button', { name: 'Apply' });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription(OTHER);
+    await user.click(apply);
+    expect(useGame.getState().updateCharacter).not.toHaveBeenCalled();
+    expect(within(dialog).getByLabelText('By')).toHaveValue(5);
   });
 
   it("turns Level up off with the words while the other device answers, and for the other device's hero", () => {

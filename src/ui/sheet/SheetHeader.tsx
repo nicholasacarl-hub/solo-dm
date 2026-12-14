@@ -7,6 +7,7 @@ import { Badge, Button } from '@/ui/components/ui';
 import { useImagesAvailability } from '@/ui/play/images/availability';
 import { Portrait } from './Portrait';
 import { PortraitDialog } from './PortraitDialog';
+import { lockedProps, useSheetLock } from './sheetLock';
 import { activeTransformations } from './TransformationsSection';
 
 export { Portrait } from './Portrait';
@@ -122,6 +123,7 @@ export function SheetHeader({
   const next = level < 20 ? XP_THRESHOLDS[level] : undefined;
   const marked = levelUpAt !== undefined && levelUpAt === level;
   const ready = marked || (!milestone && next !== undefined && c.xp >= next);
+  const lock = useSheetLock();
   const subtitle = [c.species, c.background, classSummary(c)].filter(Boolean).join(' · ');
   return (
     <header className="flex items-start gap-3">
@@ -144,6 +146,7 @@ export function SheetHeader({
           onClick={onLevelUp}
           title={marked ? 'Level up ready' : ready ? 'You have enough XP to level up' : 'Level up'}
           className="@max-sm:px-2"
+          {...lockedProps(lock)}
         >
           <span className="@max-sm:sr-only">Level up</span>
         </Button>
