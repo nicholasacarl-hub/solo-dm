@@ -41,12 +41,15 @@ const POLL = /^GET .*\/commits\/party-a-camp$/;
 const PATCH = /^PATCH .*\/git\/refs\/heads\/party-a-camp$/;
 const REF_READ = /^GET .*\/git\/ref\/heads\/party-a-camp$/;
 const COMMITS = /^POST .*\/git\/commits$/;
+const REPO_GET = /^GET \/repos\/lantern-keepers\/drowned-lantern$/;
 
 let fake: FakeGithub;
 /** Requests held until the test lets them go ('fail': no answer). */
 let gates: { match: RegExp; reached: () => void; go: Promise<'answer' | 'fail'> }[];
 /** Run once just before the next matching request. */
 let hooks: { match: RegExp; run: () => void | Promise<void> }[];
+/** The next matching request never gets an answer: it ends only when its signal aborts. */
+let hangs: RegExp[];
 let notices: ShareNotice[];
 let stopNotices: () => void;
 
@@ -79,11 +82,18 @@ beforeEach(async () => {
   fake = createFakeGithub(REPO.owner, REPO.repo);
   gates = [];
   hooks = [];
+  hangs = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const key = `${init?.method ?? 'GET'} ${decodeURIComponent(url.pathname)}${url.search}`;
     const hook = hooks.findIndex((h) => h.match.test(key));
     if (hook >= 0) await hooks.splice(hook, 1)[0].run();
+    const hang = hangs.findIndex((h) => h.test(key));
+    if (hang >= 0) {
+      hangs.splice(hang, 1);
+      const signal = init?.signal;
+      await new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
     const gate = gates.findIndex((g) => g.match.test(key));
     if (gate >= 0) {
       const [held] = gates.splice(gate, 1);
@@ -130,6 +140,20 @@ async function pump<T>(promise: Promise<T>): Promise<T> {
     await vi.advanceTimersByTimeAsync(250);
   }
   return promise;
+}
+
+/** What `promise` gives within `ms` of fake time, or 'unsettled'. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | 'unsettled'> {
+  const box: { result?: { value: T } } = {};
+  void promise.then(
+    (value) => (box.result = { value }),
+    () => undefined,
+  );
+  for (let waited = 0; waited <= ms && !box.result; waited += 250) {
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  return box.result ? box.result.value : 'unsettled';
 }
 
 function table(): SharedTable {
@@ -290,6 +314,44 @@ describe('the turn', () => {
     await table().take({ kind: 'other', hero: null, words: '' }, new AbortController().signal);
     expect(headAt().turn).toMatchObject({ device: 'device-a', kind: 'other', words: '' });
     expect(await table().finish(null)).toBe('published');
+  });
+
+  it('take refuses "just arrived" when a tick under way as Send is pressed applies a move', async () => {
+    await setUp();
+    await pushFromB({}, rename('Renamed by Linnet'));
+    const gate = hold(POLL);
+    pollSoon();
+    await gate.reached;
+    // The player wrote these words while the screen still showed the campaign before that move.
+    expect(game().campaign?.name).toBe('Campaign a');
+    const taking = say('Mira Voss lights the lamp.').catch((error: unknown) => error);
+    gate.answer();
+    expect(await taking).toEqual(new TurnRefusal("Linnet Corbie's move just arrived. Read it, then send again."));
+    expect(game().campaign?.name).toBe('Renamed by Linnet');
+    expect(headAt()).toMatchObject({ by: 'device-b', turn: null });
+    expect(table().holds()).toBe(false);
+  });
+
+  it('a commit of this page landing while the take waits for it is no news', async () => {
+    await setUp();
+    await say('Mira Voss lights the lamp.');
+    // The move changes the campaign, so its release raises stateSeq.
+    await game().updateCampaign({ tension: 9 });
+    const gate = hold(COMMITS);
+    const finishing = table().finish(null);
+    await gate.reached;
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await finishing).toBe('kept');
+    const taking = say('Mira Voss tries again.').catch((error: unknown) => error);
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    // The release lands, and the other device takes the turn before this take looks at GitHub.
+    before(POLL, async () => {
+      await pushFromB({ turn: theirTurn() });
+    });
+    gate.answer();
+    expect(await taking).toEqual(
+      new TurnRefusal('The DM is answering Linnet Corbie on the other device. Send when that answer arrives, or use Answer here instead.'),
+    );
   });
 
   it('a landed take keeps the full words, the head the first 120 code points; finish releases', async () => {
@@ -485,6 +547,35 @@ describe('finish', () => {
     expect(notices).toHaveLength(1);
   });
 
+  it('a tick that finds the turn lost while finish waits for it runs no listeners: lost at once, with S5', async () => {
+    await setUp();
+    await say('Mira Voss lights the lamp.');
+    await game().updateCampaign({ tension: 9 });
+    // As the DM's listener: it waits (30 s at most) until the run stops, and a run that called finish stops with it.
+    let listened = 0;
+    let finished = () => {};
+    const ended = new Promise<void>((resolve) => (finished = resolve));
+    const stop = onTurnLost(async () => {
+      listened += 1;
+      await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 30_000))]);
+    });
+    await pushFromB({ turn: null });
+    const gate = hold(POLL);
+    pollSoon();
+    await gate.reached;
+    const finishing = table().finish(null);
+    void finishing.then(finished);
+    gate.answer();
+    expect(await within(finishing, 8_000)).toBe('lost');
+    stop();
+    expect(listened).toBe(0);
+    expect(game().campaign?.tension).toBe(5);
+    expect(record()).toMatchObject({ words: null, file: { by: 'device-b', turn: null } });
+    expect(useShare.getState().runningHere).toBe(false);
+    expect(notices).toEqual([{ text: "Your message wasn't sent: Linnet Corbie's device took over. It's back in your message box.", wordsBack: true }]);
+    expect(takeWordsBack()).toBe('Mira Voss lights the lamp.');
+  });
+
   it('closing the table lets a finish under way land, and applies nothing after', async () => {
     await setUp();
     await say('Mira Voss lights the lamp.');
@@ -640,5 +731,42 @@ describe('cannotRun and the write block', () => {
     expect(sharedTable()).toBeNull();
     openSharedTable('b-camp');
     expect(useShare.getState().campaignId).toBeNull();
+  });
+});
+
+describe('the repository check', () => {
+  it('a rate-limited check is the rate problem, and nothing is sent before GitHub allows it', async () => {
+    await setUp();
+    // The 30-minute check is due.
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    fake.failNext(REPO_GET, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } });
+    await tick();
+    expect(useShare.getState().problem).toEqual({ kind: 'rate', until: reset * 1000 });
+    const sent = fake.requests.length;
+    const checks = requests(REPO_GET);
+    const polls = requests(POLL);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await tick();
+    expect(fake.requests.length).toBe(sent);
+    expect(useShare.getState().problem).toEqual({ kind: 'rate', until: reset * 1000 });
+    // Once the window ends, the loop checks again and polls.
+    await vi.advanceTimersByTimeAsync(reset * 1000 - Date.now());
+    await idle();
+    expect(requests(REPO_GET)).toBe(checks + 1);
+    expect(requests(POLL)).toBe(polls + 1);
+    expect(useShare.getState().problem).toBeNull();
+  });
+
+  it('a check that gets no answer ends after 30 s: offline, and the table is ready', async () => {
+    await shareA();
+    await pushFromB({ seats: { 'device-a': 'a-char', 'device-b': 'a-char-2' } });
+    await game().loadCampaign(ID);
+    hangs.push(REPO_GET);
+    openSharedTable(ID);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(useShare.getState()).toMatchObject({ ready: true, problem: { kind: 'offline' } });
+    expect(table().cannotRun({ xCard: false })).toBe(OFFLINE_LEAD);
+    await idle();
   });
 });

@@ -226,7 +226,11 @@ export interface RepoInfo {
 export async function fetchRepo(c: Pick<Credentials, 'owner' | 'repo' | 'token'>, timeoutMs?: number): Promise<RepoInfo> {
   const res = await request(c, repoPath(c), { timeoutMs });
   if (!res.ok) throw await failure(res, `The repository ${c.owner}/${c.repo}`);
-  const body = await readJson(res);
+  return readRepoInfo(await readJson(res));
+}
+
+/** GitHub's answer for a repository (`GET /repos/{owner}/{repo}`) as RepoInfo. Throws GithubSyncError. */
+export function readRepoInfo(body: unknown): RepoInfo {
   if (!isRecord(body)) throw new GithubSyncError('GitHub sent a response Solo DM could not read.');
   const permissions = isRecord(body.permissions) ? body.permissions : null;
   // `private` is also true for internal repositories, so the visibility field decides; `private`
@@ -497,10 +501,14 @@ export async function openSharedRepo(repo: SharedRepoSettings, timeoutMs?: numbe
   const c = { owner: repo.owner.trim(), repo: repo.repo.trim(), token: repo.token.trim() };
   if (!c.owner || !c.repo || !c.token) throw new GithubSyncError('Enter the organization, the repository and your token first.');
   const info = await fetchRepo(c, timeoutMs);
-  const refusal = visibilityError(info);
+  const refusal = sharedRepoRefusal(info);
   if (refusal) throw new GithubSyncError(refusal);
-  if (info.canPush === false) throw new GithubSyncError(READ_ONLY_TOKEN_ERROR);
   return { defaultBranch: info.defaultBranch };
+}
+
+/** Why shared campaigns can't use this repository (it isn't private, or this token can't push), or null. */
+export function sharedRepoRefusal(info: RepoInfo): string | null {
+  return visibilityError(info) ?? (info.canPush === false ? READ_ONLY_TOKEN_ERROR : null);
 }
 
 /** Share's "Check" and the token dialog (C4): the same checks, as words (Join's words for a 404, A8). */

@@ -3,7 +3,7 @@
  * commits with a compare-and-swap on the branch, and the read-the-ref rule that decides an unanswered ref update.
  * One serial queue per tab carries them all. Failures are told apart by status and headers only: no error body is read.
  */
-import { GithubSyncError, openSharedRepo, repoPath, request, UNREACHABLE_ERROR } from '../githubSync';
+import { GithubSyncError, readRepoInfo, repoPath, request, sharedRepoRefusal } from '../githubSync';
 import { UnreadableShare } from './bookRuns';
 import { HEAD_PATH, MAX_FILE_CHARS } from './format';
 
@@ -184,14 +184,8 @@ async function failed(r: RepoRef, answer: Answer, write: boolean): Promise<never
       throw rateError(until, status);
     }
     if (!write) throw new ShareHttpError('access', "GitHub doesn't let this token read the shared repository (403).", undefined, status);
-    // Its failure (a GithubSyncError) when the repository refuses this device, else a secondary rate limit.
-    try {
-      await enqueue(() => openSharedRepo(r, TIMEOUT_MS));
-    } catch (error) {
-      // The check itself got no answer: offline, as any request without one.
-      if (error instanceof GithubSyncError && error.message === UNREACHABLE_ERROR) throw offline();
-      throw error;
-    }
+    // The repository check's failure when it fails, else a secondary rate limit.
+    await checkRepo(r);
     const retryAt = Date.now() + 60_000;
     startRate(retryAt);
     throw rateError(retryAt, status);
@@ -220,6 +214,18 @@ function shaIn(text: string, ...path: string[]): string {
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
+
+/**
+ * The repository check (openSharedRepo's: it exists, is private and lets this token push), sent like every request
+ * here: in the queue, inside the rate window, with the timeout. Throws ShareHttpError, or GithubSyncError with
+ * openSharedRepo's words for a repository that isn't private or a token that can't push.
+ */
+export async function checkRepo(r: RepoRef): Promise<void> {
+  const answer = await send(r, repoPath(r));
+  if (answer.status !== 200) return failed(r, answer, false);
+  const refusal = sharedRepoRefusal(readRepoInfo(parseJson(answer.text)));
+  if (refusal) throw new GithubSyncError(refusal);
+}
 
 const isOffline = (error: unknown) => error instanceof ShareHttpError && error.failure === 'offline';
 

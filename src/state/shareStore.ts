@@ -7,11 +7,11 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { awaitingSecondHero, heroName, isAway } from '@/engine/party';
 import type { Character } from '@/types';
-import { GithubSyncError, INTERNAL_REPO_ERROR, openSharedRepo, PUBLIC_REPO_ERROR, READ_ONLY_TOKEN_ERROR } from '@/storage/githubSync';
+import { GithubSyncError, INTERNAL_REPO_ERROR, PUBLIC_REPO_ERROR, READ_ONLY_TOKEN_ERROR } from '@/storage/githubSync';
 import { UnreadableShare } from '@/storage/party/bookRuns';
 import { BooksNeeded, checkBooks, type BookCheck } from '@/storage/party/books';
 import type { HeadFile, HeadTurn, Intent } from '@/storage/party/format';
-import { ShareHttpError } from '@/storage/party/githubLog';
+import { checkRepo, ShareHttpError } from '@/storage/party/githubLog';
 import {
   fetchUpdate,
   openShare,
@@ -228,6 +228,8 @@ interface Page {
   running: boolean;
   /** The onTurnLost listeners are stopping the run. */
   stopping: boolean;
+  /** finish() calls under way, queued or running: their run has ended, so a lost turn needs no listeners. */
+  finishing: number;
   taking: boolean;
   /** The `next` a kept release will publish. */
   release: { next: string | null } | null;
@@ -276,6 +278,7 @@ function pageFor(campaignId: string): Page {
       problem: null,
       running: false,
       stopping: false,
+      finishing: 0,
       taking: false,
       release: null,
       releasing: false,
@@ -460,7 +463,7 @@ async function reach(p: Page, forCommit: boolean): Promise<ShareContext | null> 
   if (refusedStatus !== null) return stop(p, { kind: 'refused', detail: String(refusedStatus) });
   const age = Date.now() - p.repoCheckedAt;
   if (p.repoCheckedAt === 0 || age > REPO_CHECK_MS || (forCommit && age > REPO_CHECK_COMMIT_MS)) {
-    await openSharedRepo(opened.ctx.repo);
+    await checkRepo(opened.ctx.repo);
     p.repoCheckedAt = Date.now();
   }
   return opened.ctx;
@@ -477,6 +480,12 @@ function store(ctx: ShareContext, fetched: Extract<Fetched, { kind: 'update' }>)
     return stored;
   });
 }
+
+/**
+ * Step 4's run to stop: one in progress here. A run that called finish has ended and waits for it, queued behind
+ * this tick: its listeners would wait for that finish, so it isn't stopped (the S5 notice still comes).
+ */
+const runToStop = (p: Page) => p.running && p.finishing === 0;
 
 /** Step 4: another device took the turn this page was running. The listeners stop the run and wait for it. */
 async function stopRun(p: Page): Promise<void> {
@@ -565,7 +574,7 @@ async function sync(p: Page, opts: { forCommit?: boolean; force?: boolean; finis
       updateShare(id, { reload: true });
       const turn = fetched.turn;
       if (mine && turn?.device !== me) {
-        if (p.running && !opts.finishing) await stopRun(p);
+        if (runToStop(p)) await stopRun(p);
         giveWordsBack(p, { applied: applied.file, by: pulled.file.by, kind: turn?.kind ?? null, file: null, wasRunning, stateChanged: false });
       }
       return stop(p, { kind: 'reload' });
@@ -573,7 +582,7 @@ async function sync(p: Page, opts: { forCommit?: boolean; force?: boolean; finis
     if (fetched.kind !== 'update') return stop(p, problemOfFetch(fetched));
     // 4. The run stops when the turn is lost, before anything is applied.
     const lostTurn = mine && fetched.file.turn?.device !== me;
-    if (lostTurn && p.running && !opts.finishing) await stopRun(p);
+    if (lostTurn && runToStop(p)) await stopRun(p);
     if (!p.open && !opts.force) return null;
     // 5. Store.
     let stored = await store(now, fetched);
@@ -844,14 +853,17 @@ async function take(campaignId: string, turn: TurnRequest, signal: AbortSignal):
   const stopped = () =>
     new TurnRefusal(turn.kind === 'message' ? 'Stopped before the DM started. Your message is back in the box.' : 'Stopped before the DM started.');
   const words = turn.kind === 'message' ? turn.words : null;
+  const me = deviceId();
+  // The stateSeq applied when the take began (step 2), read before a tick under way or queued can apply a move.
+  let startSeq = safeRecord(campaignId)?.file.stateSeq ?? 0;
   p.taking = true;
   show(p);
   try {
-    // 1. A commit of this page in flight ends first.
+    // 1. A commit of this page in flight ends first. Its landing is this device's own change, not news.
     while (p.publishing > 0 || p.releasing) await new Promise<void>((resolve) => idleWaiters.push(resolve));
+    const landed = safeRecord(campaignId)?.file;
+    if (landed?.by === me) startSeq = Math.max(startSeq, landed.stateSeq);
     await serial(p, async () => {
-      const me = deviceId();
-      const startSeq = safeRecord(campaignId)?.file.stateSeq ?? 0;
       let winner: string | null = null;
       for (let round = 0; round < (xcard ? 4 : 3); round += 1) {
         if (!xcard && signal.aborted) throw stopped();
@@ -919,6 +931,8 @@ async function take(campaignId: string, turn: TurnRequest, signal: AbortSignal):
 async function finish(campaignId: string, next: string | null): Promise<'published' | 'lost' | 'kept'> {
   const p = pageFor(campaignId);
   if (p.stopping) return 'lost';
+  // Set before it queues: a tick ahead of it that finds the turn lost then gives S5 without the listeners.
+  p.finishing += 1;
   try {
     return await serial(p, async () => {
       const me = deviceId();
@@ -961,6 +975,7 @@ async function finish(campaignId: string, next: string | null): Promise<'publish
       return 'lost';
     });
   } finally {
+    p.finishing -= 1;
     p.running = false;
     show(p);
   }

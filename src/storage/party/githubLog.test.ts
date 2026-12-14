@@ -4,6 +4,7 @@ import { sharedHead } from '@/test/fixtures';
 import { GithubSyncError, PUBLIC_REPO_ERROR, READ_ONLY_TOKEN_ERROR } from '../githubSync';
 import { HEAD_PATH, STATE_PATH } from './format';
 import {
+  checkRepo,
   commitFiles,
   createBranch,
   pollHead,
@@ -22,6 +23,7 @@ const POLL = /^GET .*\/commits\/party-camp-1$/;
 const REF_READ = /^GET .*\/git\/ref\/heads\/party-camp-1$/;
 const PATCH = /^PATCH .*\/git\/refs\/heads\/party-camp-1$/;
 const TREES = /^POST .*\/git\/trees$/;
+const REPO_GET = /^GET \/repos\/lantern-keepers\/drowned-lantern$/;
 
 type Failure = Parameters<FakeGithub['failNext']>[1];
 
@@ -449,6 +451,59 @@ describe('rate limits', () => {
     fake.visibility = 'public';
     fake.failNext(TREES, { status: 403 });
     await expect(commitFiles(r, BRANCH, parent, headWrite(2), 2, 'A move', () => undefined)).rejects.toThrow(PUBLIC_REPO_ERROR);
+  });
+
+  it("a write's plain 403 whose check is rate-limited: rate, until the check's reset", async () => {
+    const parent = await parentOf(seedBranch());
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    fake.failNext(TREES, { status: 403 });
+    fake.failNext(REPO_GET, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } });
+    await expect(commitFiles(r, BRANCH, parent, headWrite(2), 2, 'A move', () => undefined)).rejects.toMatchObject({
+      failure: 'rate',
+      retryAt: reset * 1000,
+    });
+  });
+});
+
+describe('checkRepo', () => {
+  it("passes a private repository this token can push to, and refuses the others with the repository's words", async () => {
+    await expect(checkRepo(r)).resolves.toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', path: REPO });
+    fake.canPush = false;
+    await expect(checkRepo(r)).rejects.toThrow(new GithubSyncError(READ_ONLY_TOKEN_ERROR));
+    fake.canPush = true;
+    fake.visibility = 'public';
+    await expect(checkRepo(r)).rejects.toThrow(new GithubSyncError(PUBLIC_REPO_ERROR));
+    fake.visibility = 'private';
+    fake.failNext(REPO_GET, { status: 404 });
+    await expect(checkRepo(r)).rejects.toMatchObject({ failure: 'access' });
+    fake.failNext(REPO_GET, { status: 401 });
+    await expect(checkRepo(r)).rejects.toMatchObject({ failure: 'token' });
+  });
+
+  it('is rate-limited like every request: the window from its headers, and nothing is sent before it ends', async () => {
+    seedBranch();
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    fake.failNext(REPO_GET, { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } });
+    await expect(checkRepo(r)).rejects.toMatchObject({ failure: 'rate', retryAt: reset * 1000 });
+    const sent = calls.length;
+    await expect(checkRepo(r)).rejects.toMatchObject({ failure: 'rate', retryAt: reset * 1000 });
+    await expect(pollHead(r, BRANCH, null)).rejects.toMatchObject({ failure: 'rate', retryAt: reset * 1000 });
+    expect(calls).toHaveLength(sent);
+    await vi.advanceTimersByTimeAsync(600_000);
+    await expect(checkRepo(r)).resolves.toBeUndefined();
+  });
+
+  it('a check that gets no answer ends after 30 s: offline', async () => {
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal;
+      return new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    });
+    const checking = checkRepo(r).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const error = await checking;
+    expect(error).toBeInstanceOf(ShareHttpError);
+    expect(error).toMatchObject({ failure: 'offline' });
   });
 });
 
