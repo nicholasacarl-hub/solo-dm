@@ -738,6 +738,93 @@ describe('a commit GitHub never answers', () => {
     expect((await stateAt()).campaign.tension).toBe(9);
     expect(useShare.getState()).toMatchObject({ problem: null, unsent: false });
   });
+
+  /** From the first `kind` problem on, nothing else was shown. */
+  function steady(kind: string, kinds: readonly (string | null)[]): boolean {
+    const first = kinds.indexOf(kind);
+    return first >= 0 && kinds.slice(first).every((shownKind) => shownKind === kind);
+  }
+
+  // A write's 403 checks the repository at once (A6); its failure is the commit's problem, and reads still work.
+  const REFUSED = [
+    ['access', 'the token may no longer push', "GitHub can't see lantern-keepers/drowned-lantern with this device's token."],
+    ['private', 'the repository was made public', "lantern-keepers/drowned-lantern isn't private any more, so Solo DM won't play from it."],
+  ] as const;
+
+  /** Writes answer 403 from now on: the token can't push (and, for 'private', the repository is public). */
+  function refuseWrites(kind: (typeof REFUSED)[number][0]): { restore: () => void } {
+    fake.canPush = false;
+    if (kind === 'private') fake.visibility = 'public';
+    return {
+      restore: () => {
+        fake.canPush = true;
+        fake.visibility = 'private';
+      },
+    };
+  }
+
+  it.each(REFUSED)('an edit refused as %s (%s) waits 5, 10, 20, 40, then 60 s, and its problem stays', async (kind, _why, lead) => {
+    await setUp();
+    const sent = requests(TREES);
+    const checks = requests(REPO_GET);
+    const writes = refuseWrites(kind);
+    const shown = watchProblems();
+    await game().updateCampaign({ tension: 9 });
+    await wait(180_000);
+    // Sent 1.5 s after the change, then 5, 10, 20, 40 and 60 s after each refusal, each one checking the repository.
+    expect(requests(TREES) - sent).toBe(6);
+    expect(requests(REPO_GET) - checks).toBe(6);
+    expect(steady(kind, shown.kinds)).toBe(true);
+    expect(useShare.getState()).toMatchObject({ problem: { kind }, editsOff: "Changes can't be saved to GitHub right now.", unsent: true });
+    await expect(say('Mira Voss lights the lamp.')).rejects.toThrow(new TurnRefusal(lead));
+    // Try again (the token dialog polls too) sends it at once.
+    pollSoon();
+    await idle();
+    expect(requests(TREES) - sent).toBe(7);
+    expect(steady(kind, shown.kinds)).toBe(true);
+    shown.stop();
+    // GitHub takes the writes again: the edit goes once its wait (60 s) ends, and the problem clears.
+    writes.restore();
+    await wait(55_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-b', stateSeq: 1 });
+    await wait(10_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-a', stateSeq: 2 });
+    expect((await stateAt()).campaign.tension).toBe(9);
+    expect(record()?.dirty).toBe(0);
+    expect(useShare.getState()).toMatchObject({ problem: null, editsOff: null, unsent: false });
+  });
+
+  it.each(REFUSED)('a kept release refused as %s (%s) waits the same, and its problem stays', async (kind) => {
+    await setUp();
+    await say('Mira Voss lights the lamp.');
+    await game().updateCampaign({ tension: 9 });
+    const sent = requests(TREES);
+    const writes = refuseWrites(kind);
+    const shown = watchProblems();
+    expect(await table().finish('a-char-2')).toBe('kept');
+    await wait(180_000);
+    // Sent by finish, then 5, 10, 20, 40 and 60 s after each refusal.
+    expect(requests(TREES) - sent).toBe(6);
+    expect(steady(kind, shown.kinds)).toBe(true);
+    expect(useShare.getState()).toMatchObject({ problem: { kind }, unsent: true });
+    expect(headAt().turn).toMatchObject({ device: 'device-a' });
+    pollSoon();
+    await idle();
+    expect(requests(TREES) - sent).toBe(7);
+    expect(steady(kind, shown.kinds)).toBe(true);
+    shown.stop();
+    writes.restore();
+    await wait(55_000);
+    await idle();
+    expect(headAt().turn).toMatchObject({ device: 'device-a' });
+    await wait(10_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-a', turn: null, next: 'a-char-2', stateSeq: 2 });
+    expect((await stateAt()).campaign.tension).toBe(9);
+    expect(useShare.getState()).toMatchObject({ problem: null, unsent: false });
+  });
 });
 
 describe('finish', () => {

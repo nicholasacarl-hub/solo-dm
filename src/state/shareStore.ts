@@ -247,8 +247,9 @@ interface Page {
   /** No poll before this (network backoff, a rate limit). */
   waitUntil: number;
   /**
-   * A release or edit commit failed with no answer from GitHub (offline, a 5xx, a timeout): steps 7 and 8 and
-   * the edit timer send none before `until`, and its problem stays until GitHub decides a commit of this page.
+   * A release or edit commit failed (no answer, a 5xx, a timeout, or a write's 403 whose repository check failed),
+   * not for a rate limit or a refused write: steps 7 and 8 and the edit timer send none before `until`, and its
+   * problem stays until GitHub decides a commit of this page.
    */
   commitWait: { failures: number; until: number; problem: ShareProblem } | null;
   /** The updates with data that step 5 stored (never reset), and how many of those the table shows (take). */
@@ -694,7 +695,9 @@ function send(p: Page, ctx: ShareContext, prepared: PreparedCommit): Promise<Sen
           if (problem) p.problem = problem;
           else console.error('[share] A commit failed:', error);
           const { kind } = prepared.intent;
-          if (problem?.kind === 'offline' && (kind === 'release' || kind === 'edit')) {
+          // A poll that works doesn't decide it. A rate limit has its own window; a refused write stops until a reload.
+          const waits = problem !== null && problem.kind !== 'rate' && problem.kind !== 'refused';
+          if (waits && (kind === 'release' || kind === 'edit')) {
             const failures = (p.commitWait?.failures ?? 0) + 1;
             const wait = COMMIT_BACKOFF_MS[Math.min(failures, COMMIT_BACKOFF_MS.length) - 1];
             p.commitWait = { failures, until: Date.now() + wait, problem };
