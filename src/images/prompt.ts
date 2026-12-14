@@ -218,16 +218,18 @@ export function heroInFrame(
 
 /**
  * Two heroes: the heroes in the picture, in seat order. hero_in_frame false: none. Else the heroes the title or
- * description names; when it names neither, both in a battle or with hero_in_frame true, else none.
+ * description names; when it names neither, the `present` heroes (default: all) in a battle or with hero_in_frame
+ * true, else none.
  */
 export function heroesInFrame<T extends Pick<Character, 'name'>>(
   request: { subject: ImageSubject; title: string; prompt: string; heroInFrame?: boolean },
   heroes: readonly T[],
+  present: readonly T[] = heroes,
 ): T[] {
   if (request.heroInFrame === false) return [];
   const named = heroes.filter((h) => mentionsHero(`${request.title}\n${request.prompt}`, h));
   if (named.length > 0) return named;
-  return request.subject === 'battle' || request.heroInFrame === true ? [...heroes] : [];
+  return request.subject === 'battle' || request.heroInFrame === true ? [...present] : [];
 }
 
 /** The DM-style description of a portrait of the hero, built from the sheet. */

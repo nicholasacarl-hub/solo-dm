@@ -173,6 +173,16 @@ describe('the heroes in pictures (two heroes)', () => {
     expect(ask('scene', 'The lighthouse at dusk')).toEqual([]);
   });
 
+  it('when it names neither hero, shows only the heroes present (at the table and alive)', () => {
+    const miraOnly = (request: { subject: ImageSubject; prompt: string; heroInFrame?: boolean }) =>
+      heroesInFrame({ title: 'A picture', ...request }, heroes, [heroes[0]]).map((h) => h.name);
+    expect(miraOnly({ subject: 'battle', prompt: 'Bandits pour over the dock rail' })).toEqual(['Mira Voss']);
+    expect(miraOnly({ subject: 'scene', prompt: 'The lighthouse at dusk', heroInFrame: true })).toEqual(['Mira Voss']);
+    expect(miraOnly({ subject: 'battle', prompt: 'Bandits pour over the dock rail', heroInFrame: false })).toEqual([]);
+    // Naming a hero is the DM's own call: a named hero is in the picture, present or not.
+    expect(miraOnly({ subject: 'battle', prompt: 'Linnet raises the lantern' })).toEqual(['Linnet Corbie']);
+  });
+
   it('describes the other hero right after the hero, only when given', () => {
     const both = buildImagePrompt({
       prompt: 'Two figures on the breakwater',
