@@ -179,6 +179,13 @@ describe('normalizeParty (a save read leniently)', () => {
     expect(normalizeParty(noKey, ['char-1'])).toBe(noKey);
     expect(normalizeParty(noKey, [])).toBe(noKey);
   });
+
+  it('reads a party of null (a hand-edited save) as no party key', () => {
+    const solo = normalizeParty(lead(null), ['char-1']);
+    expect(solo).not.toHaveProperty('party');
+    expect(awaitingSecondHero(solo)).toBe(false);
+    expect(normalizeParty(lead(null), both).party).toEqual([{ characterId: 'char-1' }, { characterId: 'char-2' }]);
+  });
 });
 
 describe('xpShares (srd:rule:experience-points: "characters earn Experience Points (XP), which are awarded by the Game Master")', () => {

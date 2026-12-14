@@ -470,6 +470,16 @@ describe('importCampaignBundle', () => {
     expect(await db.characters.get('a-char-2')).toBeUndefined();
   });
 
+  it('imports a hand-edited one-hero save whose party is null as a one-hero campaign: no party key', async () => {
+    const file = roundTrip({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...campaignGraph('a') }) as { campaign: Record<string, unknown> };
+    file.campaign.party = null;
+
+    const imported = await importCampaignBundle(parseCampaignBundle(file));
+
+    expect(imported).not.toHaveProperty('party');
+    expect(await getCampaign('a-camp')).not.toHaveProperty('party');
+  });
+
   it("imports as a copy when the other hero's id already belongs to another campaign", async () => {
     await seedCampaign('b', { secondHero: {} });
     // A hand-edited file: campaign a's second hero carries campaign b's second hero's id.

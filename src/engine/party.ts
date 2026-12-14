@@ -113,7 +113,8 @@ export function withoutParty<C extends Pick<Campaign, 'party'>>(campaign: C): C 
  */
 export function normalizeParty<C extends Seats>(campaign: C, sheetIds: readonly string[]): C {
   const raw: unknown = campaign.party ?? (sheetIds.length > 1 ? sheetIds.map((characterId) => ({ characterId })) : undefined);
-  if (raw === undefined) return campaign;
+  // A party of null (a hand-edited save) reads as no party key.
+  if (raw === undefined) return campaign.party === undefined ? campaign : withoutParty(campaign);
   const seats = (Array.isArray(raw) ? raw : []).flatMap(readSeat);
   const known = seats.filter((s, i) => sheetIds.includes(s.characterId) && seats.findIndex((x) => x.characterId === s.characterId) === i);
   const lead = campaign.characterId;
