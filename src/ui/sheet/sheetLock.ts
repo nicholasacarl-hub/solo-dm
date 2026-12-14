@@ -1,7 +1,7 @@
 /**
- * A shared campaign's lock on a sheet (C6, C8): while the sheet can't change here (the other device answers, or the hero
- * is played there), its controls that change the hero stay in place, disabled, with the lock's words as their title and
- * their description (one visually hidden copy of the words, named by its id).
+ * A shared campaign's lock on a sheet (C6, C8): while the sheet can't change here (the other device answers, or the
+ * hero is played there), its controls that change the hero stay in place, disabled, with the lock's words as their
+ * title and their description (one visually hidden copy of the words, named by its id).
  */
 import { createContext, useContext } from 'react';
 
