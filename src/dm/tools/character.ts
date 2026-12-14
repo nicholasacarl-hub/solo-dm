@@ -1658,8 +1658,25 @@ async function partyRest(input: ToolInput<'take_rest'>, ctx: ToolContext): Promi
     }
   }
   for (const h of dead) parts.push(`${heroName(h)} is dead: no rest.`);
-  if (input.kind === 'long') parts.push(...resourcefulLines(rested, ctx.deps.store().party));
+  if (input.kind === 'long') {
+    const party = ctx.deps.store().party;
+    parts.push(...restCascadeLines(rested, party), ...resourcefulLines(rested, party));
+  }
   return ok(parts.join('\n\n'));
+}
+
+/**
+ * Two heroes, after a Long Rest: what may end with a Concentration the rest ended (applyLongRest), as update_character
+ * names it (srd:rule:concentration: "If the effect's creator loses Concentration, the effect ends"): the other hero's
+ * Shield of Faith record, conditions naming the spell. Read after every hero's rest, so a record that another hero's
+ * own rest ended isn't named. `rested` are the sheets from before the rest; `party` the sheets after it (no fight).
+ */
+function restCascadeLines(rested: readonly Character[], party: readonly Character[]): string[] {
+  return rested.flatMap((h) => {
+    const was = h.spellcasting?.concentratingOn?.trim();
+    if (!was || party.find((x) => x.id === h.id)?.spellcasting?.concentratingOn) return [];
+    return cascadeLines(was, { name: heroName(h), hidden: false, isHero: true, characterId: h.id }, party, null);
+  });
 }
 
 /**

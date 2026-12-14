@@ -5658,6 +5658,32 @@ describe('two heroes: rests and the level-up line (party batch 1)', () => {
     expect((await held.run('take_rest', { kind: 'long' })).content).not.toContain('already had Heroic Inspiration');
   });
 
+  it("names the other hero's Shield of Faith when only its caster's Long Rest ends the Concentration (srd:rule:concentration)", async () => {
+    // srd:rule:concentration: "If the effect's creator loses Concentration, the effect ends."
+    // srd:spell:shield-of-faith: "Duration: Concentration, up to 10 minutes"; "+2 bonus to AC for the duration".
+    const mira: Partial<Character> = { armorClass: 14, acFormula: '10 + DEX 2 + Shield of Faith 2', acSpells: ['Shield of Faith'] };
+    const own = sampleSecondHero().spellcasting!;
+    const faith: KnownSpell = { id: 'srd:spell:shield-of-faith', name: 'Shield of Faith', level: 1, prepared: true, source: 'Cleric', concentration: true };
+    const linnet = { spellcasting: { ...own, spells: [...own.spells, faith], concentratingOn: 'Shield of Faith' } };
+    const line = 'Mira Voss\'s Shield of Faith +2: if it was Linnet Corbie\'s, end it with update_character ac_spells_end ["Shield of Faith"].';
+
+    // Mira's player is away, so only Linnet rests: the line, and Mira's +2 stays until the DM ends it.
+    const away = partySetup({ mira, linnet, campaign: { party: [{ ...SEATS[0], away: true }, SEATS[1]] } });
+    const out = await away.run('take_rest', { kind: 'long' });
+    expect(out.content).toMatch(/^Linnet Corbie: Long rest: [^]*Concentration on Shield of Faith ended/);
+    expect(out.content.split('\n\n').at(-1)).toBe(line);
+    expect(away.s().party.map((c) => [c.armorClass, c.spellcasting?.concentratingOn])).toEqual([[14, null], [16, null]]);
+    // Both at the table, Linnet named.
+    const named = partySetup({ mira, linnet });
+    expect((await named.run('take_rest', { kind: 'long', hero: 'Linnet' })).content.split('\n\n').at(-1)).toBe(line);
+    // Both rest: Mira's own rest ends the record, so nothing is left to name.
+    const both = partySetup({ mira, linnet });
+    const rest = await both.run('take_rest', { kind: 'long' });
+    expect(rest.content).toContain('Shield of Faith ends: AC 14 → 12');
+    expect(rest.content).not.toContain("Mira Voss's Shield of Faith +2");
+    expect(both.s().party.map((c) => c.armorClass)).toEqual([12, 16]);
+  });
+
   it('names the hero who has the XP to level up, and an away hero\'s level-up waits (srd:rule:level-advancement)', async () => {
     // "| 4 | 2,700 | +2 |": Linnet's 900 XP + 1,800 reaches level 4.
     const xp = { milestoneLeveling: false };
