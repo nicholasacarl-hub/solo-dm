@@ -19,6 +19,7 @@ import {
 } from '../dice/rollDisplay';
 import { signed } from '../format';
 import { usePlayView } from '../playView';
+import { useHeroName } from '../speaker';
 
 /** A dice card. Secret DM rolls stay behind the screen until revealed. */
 export function RollCard({ entry }: { entry: RollLogEntry }) {
@@ -52,6 +53,8 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
   const tone = primaryTone(badges);
   const advantage = advantageLabel(roll);
   const isPlayer = entry.actor === 'player';
+  // Two heroes: the hero who rolled, by name (one hero: "You", as before).
+  const hero = useHeroName(entry.characterId);
   // "20 = 20" says nothing: a lone d20 with no modifier just shows its total (from physical dice it keeps no die).
   const plainD20 = natural !== undefined && roll.modifier === 0 && d20Dice(roll).length <= 1;
   // Nor does "1 = 1": a fixed amount with nothing to roll (a Blowgun's 1) is its own total.
@@ -71,7 +74,7 @@ function VisibleRoll({ entry }: { entry: RollLogEntry }) {
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
             <span className="line-clamp-2 break-words">{entry.purpose}</span>
-            <span className="text-xs font-normal text-faint">{isPlayer ? 'You' : 'DM'}</span>
+            <span className="text-xs font-normal text-faint">{hero ?? (isPlayer ? 'You' : 'DM')}</span>
           </p>
           <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted">
             {!plainD20 && !fixedAmount && (

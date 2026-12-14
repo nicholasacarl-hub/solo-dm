@@ -18,11 +18,15 @@ import {
   conditionsNaming,
   durationRounds,
   handSetAcNaming,
+  heroName,
+  heroRow,
   matchStandardCondition,
   rectsLabel,
+  sheetsOf,
   withoutNote,
   type AddedCondition,
   type ConditionNaming,
+  type HeroSheets,
 } from '@/engine';
 import { matchByName, namesSpell } from '@/engine/util';
 import { isReviewedImport } from '@/data/structured/materialize';
@@ -376,7 +380,7 @@ function areaPlace(state: CombatState, e: MapEffect): string {
 // The end cascade (SPEC §3.5)
 // ---------------------------------------------------------------------------
 
-/** Who held a spell that ended: an NPC or monster, or the hero (whose combatant id the map knows her by). */
+/** Who held a spell that ended: an NPC or monster, or a hero (by the hero's combatant id on the map). */
 export interface EndingCaster {
   /** The combatant's id (the hero's combatant for the hero); absent outside a fight. */
   id?: string;
@@ -384,6 +388,8 @@ export interface EndingCaster {
   /** Hidden from the player (Combatant.hidden): ending its area now would give its turn away. */
   hidden: boolean;
   isHero: boolean;
+  /** Two heroes: the hero who held it (Character id); that hero's own sheet is the engine's events. */
+  characterId?: string;
 }
 
 /**
@@ -433,12 +439,11 @@ function areasLine(combat: CombatState, map: NonNullable<CombatState['map']>, ar
 export function cascadeLines(
   spell: string,
   caster: EndingCaster,
-  hero: Character | null,
+  hero: HeroSheets,
   combat: CombatState | null,
   skip: readonly AddedCondition[] = [],
 ): string[] {
   const lines: string[] = [];
-  const heroName = hero?.name.trim() || 'The hero';
   const map = combat?.map;
   if (combat && map && caster.id) {
     const areas = concentrationAreas(map, caster.id, spell);
@@ -448,14 +453,17 @@ export function cascadeLines(
     const call = n.isHero ? 'update_character conditions_remove' : 'update_combat conditions';
     lines.push(`${conditionPhrase(n, spell)}: if the spell caused it, remove it with ${call}.`);
   }
-  if (!caster.isHero && hero) {
-    if (mayBeOthersShieldOfFaith(spell, hero)) {
-      lines.push(`${heroName}'s Shield of Faith +2: if it was ${caster.name}'s, end it with update_character ac_spells_end ["Shield of Faith"].`);
+  // Each hero's sheet but the caster's own (one hero: only when an NPC's spell ended, as before two heroes).
+  for (const sheet of sheetsOf(hero)) {
+    if (caster.isHero && (caster.characterId === undefined || caster.characterId === sheet.id)) continue;
+    const name = heroName(sheet);
+    if (mayBeOthersShieldOfFaith(spell, sheet)) {
+      lines.push(`${name}'s Shield of Faith +2: if it was ${caster.name}'s, end it with update_character ac_spells_end ["Shield of Faith"].`);
     }
     const recorded = acSpellNamed(spell);
-    const handSet = recorded === 'Mage Armor' || (recorded && acSpells(hero).includes(recorded)) ? undefined : handSetAcNaming(hero, spell);
+    const handSet = recorded === 'Mage Armor' || (recorded && acSpells(sheet).includes(recorded)) ? undefined : handSetAcNaming(sheet, spell);
     if (handSet) {
-      lines.push(`${heroName}'s AC ${handSet.stored} was set by hand for ${spell}: if it counted ${spell}, set armor_class back to ${handSet.computed} (${handSet.words}).`);
+      lines.push(`${name}'s AC ${handSet.stored} was set by hand for ${spell}: if it counted ${spell}, set armor_class back to ${handSet.computed} (${handSet.words}).`);
     }
   }
   return lines;
@@ -467,10 +475,12 @@ export function cascadeLines(
  * Person): remove it when that spell ends."), and the hero's Shield of Faith record the caster's own Shield of Faith may
  * be (srd:spell:shield-of-faith: "Duration: Concentration, up to 10 minutes"), to end when that spell ends.
  */
-export function untilSpellEndsLines(spell: string, caster: string, hero: Character | null, combat: CombatState | null): string[] {
+export function untilSpellEndsLines(spell: string, caster: string, hero: HeroSheets, combat: CombatState | null): string[] {
   const lines = conditionsNaming(spell, hero, combat).map((n) => `${conditionPhrase(n, spell)}: remove it when that spell ends.`);
-  if (hero && mayBeOthersShieldOfFaith(spell, hero)) {
-    lines.push(`${hero.name.trim() || 'The hero'}'s Shield of Faith +2: if it is ${caster}'s, end it with update_character ac_spells_end ["Shield of Faith"] when that spell ends.`);
+  for (const sheet of sheetsOf(hero)) {
+    if (mayBeOthersShieldOfFaith(spell, sheet)) {
+      lines.push(`${heroName(sheet)}'s Shield of Faith +2: if it is ${caster}'s, end it with update_character ac_spells_end ["Shield of Faith"] when that spell ends.`);
+    }
   }
   return lines;
 }
@@ -485,9 +495,12 @@ export function companionSpellLines(companions: readonly Companion[], spell: str
   return companionConditionsNaming(companions, spell).map((n) => `${conditionPhrase(n, spell)}: ${call}.`);
 }
 
-/** The hero's combatant with its countdown set to `countdown`, or without one (the field removed). */
-export function withHeroCountdown(state: CombatState, countdown: { spell: string; roundsLeft: number } | undefined): CombatState {
-  const hero = state.combatants.find((c) => c.isPlayer);
+/**
+ * The hero's combatant with its countdown set to `countdown`, or without one (the field removed). Two heroes: the row
+ * of the hero `heroId` names (heroRow).
+ */
+export function withHeroCountdown(state: CombatState, countdown: { spell: string; roundsLeft: number } | undefined, heroId?: string): CombatState {
+  const hero = heroRow(state, heroId);
   if (!hero) return state;
   const now = hero.concentrationCountdown;
   if (countdown ? now?.spell === countdown.spell && now.roundsLeft === countdown.roundsLeft : now === undefined) return state;

@@ -6,7 +6,7 @@ import { addAcSpell, endAcSpell, setConcentration } from '@/engine/character';
 import { generatePortrait } from '@/images';
 import { useGame } from '@/state/gameStore';
 import { importedPlaceholder } from '@/lib/importedContent';
-import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
 import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
 import { Toaster } from '@/ui/components/toast';
@@ -1757,5 +1757,62 @@ describe('spell choices on the sheet', () => {
     act(() => useGame.setState({ character: wizard4() }));
     expect(screen.getByRole('button', { name: 'Spells to choose: Wizard 4' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('CharacterSheet — two heroes', () => {
+  /** Linnet Corbie's sheet on screen, Mira Voss's beside it. */
+  function linnetInFocus() {
+    const linnet = sampleSecondHero();
+    resetFakeGame({ campaign: samplePartyCampaign(), character: linnet, party: [sampleCharacter(), linnet] });
+  }
+
+  it("edits the hero on screen: Linnet Corbie's damage changes Linnet's sheet, and the notice names Linnet's player", async () => {
+    linnetInFocus();
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.type(screen.getByLabelText('Amount of damage or healing'), '5');
+    await user.click(screen.getByRole('button', { name: 'Damage' }));
+    expect(useGame.getState().updateCharacter).toHaveBeenCalledWith(expect.any(Function), 'char-2');
+    expect(useGame.getState().party.map((h) => h.hp.current)).toEqual([12, 16]);
+    expect(useGame.getState().queueDmNotice).toHaveBeenCalledWith('Player changed HP 21 → 16 (5 damage)', 'char-2');
+    expect(useGame.getState().pendingDmNotices).toEqual(["Linnet Corbie's player changed HP 21 → 16 (5 damage)"]);
+  });
+
+  it("logs Linnet Corbie's unprompted roll as Linnet's", async () => {
+    linnetInFocus();
+    const user = userEvent.setup();
+    queueRolls(15);
+    render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Roll Insight check' }));
+    expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).toMatchObject({ kind: 'roll', actor: 'player', characterId: 'char-2' });
+    expect(useGame.getState().pendingDmNotices).toEqual(["Linnet Corbie's player rolled insight check on their own: 20 (d20 (15) + 5 = 20)."]);
+  });
+
+  it("levels up the hero on screen, named in the dialog's title", async () => {
+    linnetInFocus();
+    const user = userEvent.setup();
+    render(<LevelUpDialog open onClose={() => undefined} />);
+    expect(screen.getByRole('heading', { name: 'Level up Linnet Corbie' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Cleric 3 → 4/ })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('button', { name: 'Level up' }));
+    expect(useGame.getState().updateCharacter).toHaveBeenCalledWith(expect.any(Function), 'char-2');
+    expect(useGame.getState().party.map((h) => h.classes[0].level)).toEqual([3, 4]);
+    expect(useGame.getState().pendingDmNotices[0]).toMatch(/^Linnet Corbie's player leveled up to Cleric 4 \(character level 4\)/);
+  });
+
+  it('one hero: updateCharacter and the notice get no hero id, as before', async () => {
+    const user = userEvent.setup();
+    queueRolls(15);
+    render(<Harness />);
+    await user.type(screen.getByLabelText('Amount of damage or healing'), '5');
+    await user.click(screen.getByRole('button', { name: 'Damage' }));
+    expect(vi.mocked(useGame.getState().updateCharacter).mock.calls[0]).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Roll Arcana check' }));
+    expect(vi.mocked(useGame.getState().queueDmNotice).mock.calls).toEqual([
+      ['Player changed HP 12 → 7 (5 damage)'],
+      ['The player rolled arcana check on their own: 20 (d20 (15) + 5 = 20).'],
+    ]);
+    expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).not.toHaveProperty('characterId');
   });
 });

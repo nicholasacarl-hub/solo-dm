@@ -4,7 +4,7 @@ vi.mock('@/engine', () => import('../testing/fakeEngine'));
 vi.mock('@/data', () => import('../testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 
-import { sampleCombat, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCombat, sampleMappedCombat, sampleParty, samplePartyCampaign, samplePartyCombat, sampleStopCombat } from '@/test/fixtures';
 import type { BattleMap, Combatant, CombatState, InteractionRequest, LogEntry, MapEffect, TerrainFeature, ToolLogEntry } from '@/types';
 import { mapCells, planMove } from '@/engine';
 import { DmCancelledError } from '../errors';
@@ -12,7 +12,7 @@ import { deps, resetDmDeps } from '../deps';
 import { fakeDice } from '../testing/fakeEngine';
 import { autoRespond } from '../testing/fakeStore';
 import { setupHarness, type Harness, type HarnessOptions } from '../testing/harness';
-import type { ToolContext } from './context';
+import { PARTY_MAPS, type ToolContext } from './context';
 import { runTool } from './handlers';
 import { refitHeroAfterSheetChange } from './map';
 
@@ -767,5 +767,22 @@ describe("the DM resolves the player's stop and finishes the hero's move (spec Â
     expect(byName(s, 'Dock Ogre').reactionUsed).toBe(true);
     expect(byName(s, 'Mira Voss').position).toEqual(sq('A7'));
     expect(lastLine(h)?.summary).toBe('You move to A7');
+  });
+});
+
+describe('two heroes: no battle map yet (party batch 1)', () => {
+  it('refuses each of the four map tools in a two-hero fight, changing nothing', async () => {
+    const h = setup(samplePartyCombat(), { campaign: { party: samplePartyCampaign().party }, state: { party: sampleParty() } });
+    const cellar = { name: 'Cellar', width: 10, height: 8 };
+    for (const [name, input] of [
+      ['move_tokens', { moves: [{ who: 'Bandit 1', to: 'hero' }] }],
+      ['resolve_area', { label: 'Fireball', shape: 'sphere', size_ft: 20, at: 'G4' }],
+      ['check_map', { show: true }],
+      ['update_map', { create: cellar }],
+    ] as const) {
+      expect(await h.run(name, input)).toEqual({ isError: true, content: PARTY_MAPS });
+    }
+    expect(h.s().combat).toEqual(samplePartyCombat());
+    expect(h.s().log).toHaveLength(0);
   });
 });

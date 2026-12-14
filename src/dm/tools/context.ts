@@ -2,7 +2,16 @@
  * What a tool handler receives, plus helpers shared by the handlers: precondition checks,
  * atomic character updates, and log lines.
  */
-import { conditionKey, conditionName, matchStandardCondition, normalizeConditionId } from '@/engine';
+import {
+  conditionKey,
+  conditionName,
+  findHero,
+  heroName,
+  isAway,
+  matchStandardCondition,
+  normalizeConditionId,
+  type HeroSheets,
+} from '@/engine';
 import type { DmPhase, GameStore } from '@/state/gameStore';
 import type {
   ActiveCondition,
@@ -59,6 +68,82 @@ export function requireCharacter(store: GameStore): Character {
   return store.character;
 }
 
+/** Two heroes are in play (the store's party): every two-hero branch of the DM checks this. */
+export function twoHeroes(store: Pick<GameStore, 'party'>): boolean {
+  return store.party.length > 1;
+}
+
+/** What spell-end cascades and checks read: the one hero's sheet (or null), or both heroes' in seat order. */
+export function heroSheets(store: Pick<GameStore, 'party' | 'character'>): HeroSheets {
+  return twoHeroes(store) ? store.party : store.character;
+}
+
+/** Tools that act on one hero, and whether an away hero is refused. take_rest picks its heroes itself (B4). */
+export const HERO_TOOLS: ReadonlyMap<string, { present: boolean }> = new Map([
+  ['request_player_roll', { present: true }],
+  ['update_character', { present: false }],
+  ['level_up', { present: true }],
+  ['transform_character', { present: true }],
+  ['get_character_sheet', { present: false }],
+]);
+
+/** Why an away hero can't act now. */
+export function awayRefusal(hero: Pick<Character, 'name'>): string {
+  const n = heroName(hero);
+  return `${n} is away: this waits until ${n}'s player is back. Keep ${n} off-screen until then.`;
+}
+
+/**
+ * Two heroes: the hero a tool's `hero` names (findHero: the full name, or a first name only one hero has). Missing
+ * or unknown is an error naming both; with `present`, an away hero is refused.
+ */
+export function requireHero(store: Pick<GameStore, 'party' | 'campaign'>, name: string | undefined, opts: { present: boolean }): Character {
+  const names = store.party.map((h) => `"${h.name.trim()}"`).join(' or ');
+  if (name === undefined) throw new ToolInputError(`Two heroes are in play: pass hero ${names}.`);
+  const hero = findHero(store.party, name);
+  if (!hero) throw new ToolInputError(`No hero is called "${name.trim()}": pass hero ${names}.`);
+  if (opts.present && isAway(store.campaign, hero.id)) throw new ToolInputError(awayRefusal(hero));
+  return hero;
+}
+
+/** A log line written for one hero of two: the player's roll card carries the hero's id, a tool line the name. */
+function heroEntry(entry: NewLogEntry, hero: Character): NewLogEntry {
+  if (entry.kind === 'roll' && entry.actor === 'player') return { ...entry, characterId: hero.id };
+  if (entry.kind === 'tool') return { ...entry, summary: `${heroName(hero)}: ${entry.summary}` };
+  return entry;
+}
+
+/**
+ * Two heroes: the context a tool runs in for one hero. Its store is the live store with that hero as `character`,
+ * so the one-hero code (rolls, sheet changes, level-ups, rests, dialogs, log lines) acts on that hero. One hero: ctx.
+ */
+export function forHero(ctx: ToolContext, characterId: string): ToolContext {
+  if (!twoHeroes(ctx.deps.store())) return ctx;
+  const store = (): GameStore => {
+    const s = ctx.deps.store();
+    const hero = s.party.find((h) => h.id === characterId);
+    if (!hero) throw new ToolInputError("That hero isn't part of this campaign.");
+    return {
+      ...s,
+      character: hero,
+      updateCharacter: (fn, id) => s.updateCharacter(fn, id ?? characterId),
+      // The roll and Hit Dice dialogs name the hero; a confirm dialog isn't about one hero.
+      requestInteraction: (request) => s.requestInteraction(request.kind === 'confirm' ? request : { ...request, characterId }),
+      appendLog: (entry) => s.appendLog(heroEntry(entry, hero)),
+    };
+  };
+  return { ...ctx, deps: { ...ctx.deps, store } };
+}
+
+/** The line for a hero who can level up: today's words with one hero; with two, by name (an away hero's waits). */
+export function levelUpReadyLine(store: Pick<GameStore, 'party' | 'campaign'>, hero: Character): string {
+  if (!twoHeroes(store)) return 'The hero has enough XP to level up: call level_up at a fitting moment.';
+  const name = heroName(hero);
+  return isAway(store.campaign, hero.id)
+    ? `${name} has enough XP to level up; the level-up waits until ${name}'s player is back.`
+    : `${name} has enough XP to level up: call level_up with hero "${name}" at a fitting moment.`;
+}
+
 /** Result shape of the engine's pure character functions. */
 export interface CharacterChange {
   character: Character;
@@ -87,6 +172,9 @@ export async function mutateCharacter<T extends CharacterChange>(
 export const NO_COMBAT = 'No combat is active. Use start_combat first.';
 export const NO_MAP = 'This fight has no battle map: describe positions in words, or add one with update_map create.';
 export const MAPS_OFF = "Battle maps are Off in this campaign's table rules: keep this fight in the theater of the mind.";
+/** Two heroes: battle maps are for one hero for now (the map tools refuse; start_combat ignores a map). */
+export const PARTY_MAPS = "Battle maps aren't available with two heroes yet: keep this fight in the theater of the mind.";
+export const PARTY_MAP_IGNORED = "Battle maps aren't available with two heroes yet: the map was ignored.";
 
 /**
  * Apply a pure engine change to the store's latest combat (store.updateCombat) and return the engine's full result.

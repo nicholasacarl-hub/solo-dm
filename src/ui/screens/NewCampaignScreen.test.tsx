@@ -157,6 +157,48 @@ describe('NewCampaignScreen', () => {
     expect(vi.mocked(createCampaign).mock.calls[0][0].settings.battleMaps).toBe('always');
   });
 
+  it('asks "One hero or two?" and creates a campaign for two heroes, the summary saying so', async () => {
+    vi.mocked(createCampaign).mockResolvedValue(sampleCampaign({ id: 'camp-new', status: 'setup', characterId: null, party: [] }));
+    const user = userEvent.setup();
+    renderWizard();
+    await user.type(screen.getByLabelText('Campaign name'), 'Two Lanterns');
+    const heroes = screen.getByRole('group', { name: 'One hero or two?' });
+    expect(heroes).toHaveTextContent('Two players take turns at this device, each playing a hero of their own.');
+    expect(within(heroes).getByRole('radio', { name: 'One hero' })).toBeChecked();
+    await user.click(within(heroes).getByRole('radio', { name: 'Two heroes' }));
+    await user.click(nextButton());
+    await user.click(nextButton());
+
+    const summary = screen.getByRole('region', { name: 'Summary' });
+    expect(within(summary).getByText('Heroes')).toBeInTheDocument();
+    expect(within(summary).getByText('Two, taking turns at this device')).toBeInTheDocument();
+    expect(within(summary).getByText('Off with two heroes (for now)')).toBeInTheDocument();
+    expect(within(summary).getByText('Next you’ll create the first hero, then the second.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create campaign' }));
+
+    await waitFor(() => expect(createCampaign).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createCampaign).mock.calls[0][0]).toMatchObject({ name: 'Two Lanterns', twoHeroes: true });
+    expect(await screen.findByTestId('location')).toHaveTextContent('/campaign/camp-new/character');
+  });
+
+  it('creates a campaign for one hero by default: no twoHeroes key, and the summary says one', async () => {
+    vi.mocked(createCampaign).mockResolvedValue(sampleCampaign({ id: 'camp-new', status: 'setup', characterId: null }));
+    const user = userEvent.setup();
+    renderWizard();
+    await user.type(screen.getByLabelText('Campaign name'), 'One Lantern');
+    await user.click(nextButton());
+    await user.click(nextButton());
+
+    const summary = screen.getByRole('region', { name: 'Summary' });
+    expect(within(summary).getByText('One')).toBeInTheDocument();
+    expect(within(summary).getByText('When it helps')).toBeInTheDocument();
+    expect(within(summary).getByText('Next you’ll create your character.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create campaign' }));
+
+    await waitFor(() => expect(createCampaign).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createCampaign).mock.calls[0][0]).not.toHaveProperty('twoHeroes');
+  });
+
   it('lets the player go back without losing choices', async () => {
     const user = userEvent.setup();
     renderWizard();

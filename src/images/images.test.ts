@@ -202,6 +202,66 @@ describe('requestIllustration', () => {
     expect((await getImage(item.imageId))!.prompt).not.toContain('The hero in this picture');
   });
 
+  it('with two heroes, describes the heroes the picture shows, not the hero whose sheet is on screen', async () => {
+    game().unloadCampaign();
+    await whenPersisted();
+    await seedCampaign('b', { secondHero: {} });
+    await game().loadCampaign('b-camp');
+    expect(game().party.map((h) => h.name)).toEqual(['Mira Voss', 'Linnet Corbie']);
+    expect(game().character?.name).toBe('Mira Voss');
+    sdk.generate.mockResolvedValue(painted());
+    const linnet = await started({ campaignId: 'b-camp', title: 'The lantern raised', prompt: 'Linnet raises the lantern over the black water' });
+    const both = await started({ campaignId: 'b-camp', subject: 'battle', title: 'Ambush', prompt: 'Bandits pour over the dock rail' });
+    await vi.waitFor(async () => expect(await getImage(linnet.imageId)).toBeDefined());
+    await vi.waitFor(async () => expect(await getImage(both.imageId)).toBeDefined());
+
+    const ofLinnet = (await getImage(linnet.imageId))!.prompt;
+    expect(ofLinnet).toContain('The hero in this picture: Linnet Corbie (they/them), a human cleric (Life Domain).');
+    expect(ofLinnet).not.toContain('Mira');
+    expect(ofLinnet).not.toContain('Also in this picture');
+    const ofBoth = (await getImage(both.imageId))!.prompt;
+    expect(ofBoth).toContain('The hero in this picture: Mira Voss (she/her), an elf (High Elf lineage) wizard (Evoker).');
+    expect(ofBoth).toContain('Also in this picture: Linnet Corbie (they/them), a human cleric (Life Domain).');
+  });
+
+  it('with two heroes and Linnet Corbie away, a picture that names neither hero shows only Mira Voss', async () => {
+    game().unloadCampaign();
+    await whenPersisted();
+    await seedCampaign('b', { secondHero: {}, campaign: { party: [{ characterId: 'b-char' }, { characterId: 'b-char-2', away: true }] } });
+    await game().loadCampaign('b-camp');
+    expect(game().campaign?.party).toEqual([{ characterId: 'b-char' }, { characterId: 'b-char-2', away: true }]);
+    sdk.generate.mockResolvedValue(painted());
+    const battle = await started({ campaignId: 'b-camp', subject: 'battle', title: 'Ambush', prompt: 'Bandits pour over the dock rail' });
+    const named = await started({ campaignId: 'b-camp', title: 'The far shore', prompt: 'Linnet raises the lantern on the far shore' });
+    await vi.waitFor(async () => expect(await getImage(battle.imageId)).toBeDefined());
+    await vi.waitFor(async () => expect(await getImage(named.imageId)).toBeDefined());
+
+    const ofBattle = (await getImage(battle.imageId))!.prompt;
+    expect(ofBattle).toContain('The hero in this picture: Mira Voss (she/her), an elf (High Elf lineage) wizard (Evoker).');
+    expect(ofBattle).not.toContain('Linnet');
+    expect(ofBattle).not.toContain('Also in this picture');
+    // Naming a hero is the DM's own call, away or not.
+    expect((await getImage(named.imageId))!.prompt).toContain('The hero in this picture: Linnet Corbie (they/them), a human cleric');
+  });
+
+  it('with two heroes and Linnet Corbie dead, a battle that names neither hero shows only Mira Voss', async () => {
+    game().unloadCampaign();
+    await whenPersisted();
+    // "On your third failure, you die." (srd:rule:damage-and-healing-dropping-to-0-hit-points-death-saving-throws)
+    const deathSaves = { successes: 0, failures: 3, stable: false, dead: true };
+    await seedCampaign('b', { secondHero: { hp: { max: 21, current: 0, temp: 0 }, deathSaves } });
+    await game().loadCampaign('b-camp');
+    expect(game().party.map((h) => h.deathSaves.dead)).toEqual([false, true]);
+    sdk.generate.mockResolvedValue(painted());
+    const battle = await started({ campaignId: 'b-camp', subject: 'battle', title: 'Ambush', prompt: 'Bandits pour over the dock rail' });
+    await vi.waitFor(async () => expect(await getImage(battle.imageId)).toBeDefined());
+
+    const ofBattle = (await getImage(battle.imageId))!.prompt;
+    expect(ofBattle).toContain('The hero in this picture: Mira Voss (she/her), an elf (High Elf lineage) wizard (Evoker).');
+    expect(ofBattle).not.toContain('Linnet');
+    expect(ofBattle).not.toContain('Also in this picture');
+  });
+
   it('marks the card failed with a friendly reason, and stores nothing', async () => {
     sdk.generate.mockRejectedValueOnce(new sdk.APIError(400, { message: 'Rejected by the safety system', code: 'moderation_blocked' }));
     const declined = await started();

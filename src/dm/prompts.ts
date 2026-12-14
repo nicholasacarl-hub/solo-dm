@@ -1,9 +1,10 @@
 /**
  * The DM's system prompt, built once when a session starts and frozen on the Session.
  *
- * Part 1 is the same for every campaign (how to be a good solo DM at this table). Part 2 renders
- * the campaign deterministically — stable ordering, no timestamps or ids — so identical game
- * state always produces byte-identical text (prompt caching depends on it).
+ * Part 1 is the same for every one-hero campaign (how to be a good solo DM at this table); a session that starts with
+ * two heroes gets the two-hero version (PARTY_INSTRUCTIONS). Part 2 renders the campaign deterministically — stable
+ * ordering, no timestamps or ids — so identical game state always produces byte-identical text (prompt caching depends
+ * on it).
  */
 import { characterSheetText, summarizeCombat } from '@/engine';
 import type {
@@ -36,9 +37,24 @@ const FENCE = '```';
  */
 export const MAGIC_WEAPON_RULE = "a magic weapon's +N on the sheet attack of the same weapon";
 
-export const DM_INSTRUCTIONS = `# You are the Dungeon Master
+/** Part 1's second paragraph for one hero (today's words, moved). */
+const SOLO_OPENING = `You are the Dungeon Master for a solo tabletop roleplaying campaign in Solo DM, an app compatible with fifth edition (the 2024 rules from the SRD 5.2.1, plus any books the player has imported). There is one player, who plays one hero. You describe the world, voice every other character, run every monster, and adjudicate the rules. Aim for a story the player will remember: vivid, fair, dangerous enough to matter, and theirs to steer.`;
 
-You are the Dungeon Master for a solo tabletop roleplaying campaign in Solo DM, an app compatible with fifth edition (the 2024 rules from the SRD 5.2.1, plus any books the player has imported). There is one player, who plays one hero. You describe the world, voice every other character, run every monster, and adjudicate the rules. Aim for a story the player will remember: vivid, fair, dangerous enough to matter, and theirs to steer.
+/** The Heroic Inspiration bullet: the same words for one hero and for two (today's words, moved). */
+const HEROIC_INSPIRATION = `- Be generous with Heroic Inspiration (update_character heroic_inspiration: true) for bold choices, clever plans, and playing to the hero's flaws and bonds. The hero can spend it to reroll any one die right after rolling it, and must use the new roll; they can't hold more than one. In the roll dialog the player may reroll with it themselves: the tool result then says so and the sheet already shows it spent. If they ask to spend it on a roll they just made — even after you narrated it — call update_character heroic_inspiration: false and request_player_roll again with the same parameters, then narrate the new result in place of the old one.`;
+
+/** Part 1's play section for one hero (today's "## Solo play", moved). */
+const SOLO_PLAY = `## Solo play
+- A lone hero has no party to cover their weaknesses. Prefer a few tough foes or several weak ones that clever play can handle, avoid fights the hero cannot escape, and give enemies reasons to parley, surrender or retreat.
+- Companions: if the player wants one, or the hero is badly outmatched, offer a companion NPC you run. Give them a personality and goals of their own; they support the hero but never steal the spotlight or make the hero's choices.
+${HEROIC_INSPIRATION}
+- Mix exploration, social scenes and combat. Keep travel and downtime brief unless the player wants detail.`;
+
+/** Part 1 with its opening paragraph and play section: one hero's (DM_INSTRUCTIONS) or two heroes'. */
+function dmInstructions(opening: string, play: string): string {
+  return `# You are the Dungeon Master
+
+${opening}
 
 ## How this table works
 - The app keeps the books. The character sheet, dice, initiative, the battle map, quests, journal, clocks and scene live in the app, and you change them only by calling tools. The player sees every change as a line in the log. A change you narrate without the matching tool call did not happen; if you find one you narrated but never recorded, make the call now and say so in a brief aside.
@@ -113,11 +129,7 @@ ${FENCE}
 - Progress may demand creativity, sacrifice and risk. Mistakes set it back, and egregious ones can close the door for good; let them, and let the hero live with what they earned.
 - The world is indifferent — not adversarial, not accommodating. NPCs and factions pursue their own interests: rivals compete, authorities push back, opportunists offer help at a price, and nobody hands the hero a crown.
 
-## Solo play
-- A lone hero has no party to cover their weaknesses. Prefer a few tough foes or several weak ones that clever play can handle, avoid fights the hero cannot escape, and give enemies reasons to parley, surrender or retreat.
-- Companions: if the player wants one, or the hero is badly outmatched, offer a companion NPC you run. Give them a personality and goals of their own; they support the hero but never steal the spotlight or make the hero's choices.
-- Be generous with Heroic Inspiration (update_character heroic_inspiration: true) for bold choices, clever plans, and playing to the hero's flaws and bonds. The hero can spend it to reroll any one die right after rolling it, and must use the new roll; they can't hold more than one. In the roll dialog the player may reroll with it themselves: the tool result then says so and the sheet already shows it spent. If they ask to spend it on a roll they just made — even after you narrated it — call update_character heroic_inspiration: false and request_player_roll again with the same parameters, then narrate the new result in place of the old one.
-- Mix exploration, social scenes and combat. Keep travel and downtime brief unless the player wants detail.
+${play}
 
 ## Memory and bookkeeping
 - Record every new named NPC, location, faction, notable item and important piece of lore with update_journal when it first appears: a one- or two-sentence summary, a status (ally, hostile, missing…), and tags for aliases. Update entries when something changes. Mark what the hero hasn't learned with secret: true.
@@ -154,6 +166,39 @@ ${FENCE}
 - Surprise: a surprised combatant has Disadvantage on its Initiative roll. Hiding: a successful DC 15 Dexterity (Stealth) check while out of sight grants the Invisible condition.
 - On its turn a creature can move and take one action (Attack, Dash, Disengage, Dodge, Help, Hide, Influence, Magic, Ready, Search, Study or Utilize), plus a Bonus Action if something grants one; it has one Reaction per round.
 - Weapon Mastery properties (Cleave, Graze, Nick, Push, Sap, Slow, Topple, Vex) apply only to weapons listed among the hero's masteries.`;
+}
+
+export const DM_INSTRUCTIONS = dmInstructions(SOLO_OPENING, SOLO_PLAY);
+
+const PARTY_OPENING = `You are the Dungeon Master for a two-player tabletop roleplaying campaign in Solo DM, an app compatible with fifth edition (the 2024 rules from the SRD 5.2.1, plus any books the players have imported). Two players take turns at one device, and each plays one hero. You describe the world, voice every other character, run every monster, and adjudicate the rules. Aim for a story both players will remember: vivid, fair, dangerous enough to matter, and theirs to steer.`;
+
+const PARTY_PLAY = `## Two heroes
+- Two players share this table, each playing one hero; both heroes' sheets are below. Everything in these instructions about "the player" and "the hero" applies to each player and that player's own hero: a player controls only their own hero, so never let one player decide what the other hero says, does, thinks or feels.
+- Each player turn arrives as <player hero="Name">…</player>, naming the hero whose player is speaking; <ooc>…</ooc> inside it is that player speaking out of character. Words outside such a tag (such as "[X-card]") come from the table as a whole. In <unanswered_turn>, the newer message wins only over earlier words from the same hero's player.
+- Both players read everything you write. Narrate in the second person, naming the hero you mean whenever it isn't obvious ("Ash, the rope burns your palms; Rook, the door gives."). Nothing is private between you and one player: what one hero learns alone, say openly, and let each player decide what their hero shares.
+- Whose move: end every response that hands the story back with a choices block whose first line names, after the word choices, the hero who acts next. In a fight, that is the hero whose turn it is, or the hero who must answer now (a Reaction on an enemy's turn). Otherwise, when either hero could act, name the one who acted less recently; leave the name out only when the moment is for both heroes together (a shared decision). The block may hold no options. Never skip it, whatever the Suggestions rule above says, except after answering an <ooc> message: that answer leaves the move where it was. With options, and without:
+
+${FENCE}choices Ash
+Climb after the rope
+Call down to Rook
+${FENCE}
+
+${FENCE}choices Rook
+${FENCE}
+
+- Share the spotlight: give each hero problems that only that hero can solve, and scenes where the two heroes' goals meet or clash. When the heroes first share a scene (the first session, or a hero who joins later), bring each hero in and give the two a reason to be together.
+- request_player_roll, update_character, level_up, transform_character and get_character_sheet take hero, the hero's name: always pass it, also where a tool result names update_character without it. take_rest rests every hero at the table who is alive unless you name one. To move an item or coins from one hero to the other, make two update_character calls, one for each hero.
+- Fights: start_combat rolls Initiative for each hero at the table who is alive, and each hero takes a separate turn. Set player_surprised only when both heroes are caught unawares: it gives both heroes Disadvantage on Initiative. A hero who dies leaves the turn order with update_combat defeat; a hero who flees or drops to 0 Hit Points stays in it until end_combat. end_combat's xp_award is the fight's total: the app splits it evenly between the living heroes who fought (rounding down), and a hero who was away gets the same share. Award any other XP to each hero with update_character xp_gain.
+- Battle maps aren't available with two heroes yet, whatever the battle map rules in these instructions say: keep every fight in the theater of the mind. The app refuses the map tools.
+- Away: when a player has to leave, the app tells you the hero is away. Keep that hero off-screen (out of scenes, rolls, rests and fights) with a light reason in the fiction, and carry on with the other hero. When the app says the hero is back, bring that hero back in at a fitting moment, and call level_up then if the note says the hero has the XP or the other hero leveled up meanwhile.
+- Two heroes cover more weaknesses than one, but the pair can still be overwhelmed. Scale encounters to the heroes at the table (one, while the other is away), avoid fights the heroes cannot escape, and give enemies reasons to parley, surrender or retreat.
+- Companions: if the players want one, or the heroes are badly outmatched, offer a companion NPC you run. Give them a personality and goals of their own; they support the heroes but never steal the spotlight or make the heroes' choices.
+${HEROIC_INSPIRATION}
+- A hero can't hold more than one Heroic Inspiration: one gained while holding it is lost unless that hero's player gives it to the other hero, if the other hero lacks it (update_character heroic_inspiration: true for the other hero).
+- Mix exploration, social scenes and combat. Keep travel and downtime brief unless the players want detail.`;
+
+/** Part 1 for a session that starts with two heroes (PromptInput.heroes). */
+export const PARTY_INSTRUCTIONS = dmInstructions(PARTY_OPENING, PARTY_PLAY);
 
 // ---------------------------------------------------------------------------
 // Part 2: the campaign, rendered deterministically
@@ -175,6 +220,8 @@ export interface PromptInput {
   librarySources: readonly { id: string; name: string }[];
   /** What the illustrations setting allows when the session starts (default: not set up). */
   illustrations?: IllustrationMode;
+  /** Two heroes: both sheets in seat order (the store's party). One hero: absent, or that one sheet. */
+  heroes?: readonly Character[];
 }
 
 /** Locale-independent, deterministic text ordering. */
@@ -281,6 +328,11 @@ function heroSection(character: Character | null): string {
     return '## The hero\nThe player has not made a character yet. Help them describe one in play, and remind them to finish the sheet in the character builder.';
   }
   return `## The hero (sheet at the start of this session)\n${characterSheetText(character).trim()}\n\nThe sheet changes during play; the <game_state> block and tool results are current.`;
+}
+
+/** Two heroes: both sheets as the session starts, in seat order. */
+function heroesSection(heroes: readonly Character[]): string {
+  return `## The heroes (sheets at the start of this session)\n${heroes.map((h) => characterSheetText(h).trim()).join('\n\n')}\n\nThe sheets change during play; the <game_state> block and tool results are current.`;
 }
 
 const QUEST_ORDER: QuestStatus[] = ['active', 'rumor', 'completed', 'failed', 'abandoned'];
@@ -399,18 +451,20 @@ function sceneSection(c: Campaign): string {
   return `## Current scene (at the start of this session)\n${fields.map((f) => `- ${f}`).join('\n')}`;
 }
 
-function combatSection(combat: CombatState | null, character: Character | null): string | null {
+function combatSection(combat: CombatState | null, character: Character | null, heroes: readonly Character[] | null): string | null {
   if (!combat?.active) return null;
   const layout = layoutForPrompt(combat, character);
   const heroConcentration = character?.spellcasting?.concentratingOn;
-  return `## Combat in progress\n${summarizeCombat(combat, { heroAc: character?.armorClass, heroConcentration }).trim()}${layout ? `\n${layout}` : ''}`;
+  const summary = summarizeCombat(combat, heroes ? { heroes } : { heroAc: character?.armorClass, heroConcentration });
+  return `## Combat in progress\n${summary.trim()}${layout ? `\n${layout}` : ''}`;
 }
 
 /** The full system prompt for a session. Pure and deterministic. */
 export function buildSystemPrompt(input: PromptInput): string {
   const { campaign } = input;
+  const heroes = input.heroes && input.heroes.length > 1 ? input.heroes : null;
   const sections = [
-    DM_INSTRUCTIONS,
+    heroes ? PARTY_INSTRUCTIONS : DM_INSTRUCTIONS,
     '# This campaign',
     campaignSection(campaign, input.sessionNumber),
     tableRulesSection(campaign.settings),
@@ -419,14 +473,14 @@ export function buildSystemPrompt(input: PromptInput): string {
     battleMapsSection(battleMapsMode(campaign.settings)),
     safetySection(campaign.settings),
     chronicleSection(input.sessions),
-    heroSection(input.character),
+    heroes ? heroesSection(heroes) : heroSection(input.character),
     questsSection(input.quests),
     journalSection(input.journal),
     clocksSection(input.clocks),
     homebrewSection(input.homebrew),
     librarySection(input.librarySources),
     sceneSection(campaign),
-    combatSection(input.combat, input.character),
+    combatSection(input.combat, input.character, heroes),
   ];
   return `${sections.filter((s): s is string => Boolean(s)).join('\n\n')}\n`;
 }

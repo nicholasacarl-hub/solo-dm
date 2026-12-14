@@ -16,10 +16,13 @@ import type {
   BetaToolUseBlockParam,
   MessageCreateParamsBase,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { findHero } from '@/engine';
 import type { GameStore } from '@/state/gameStore';
-import type { RollLogEntry } from '@/types';
+import type { Character, RollLogEntry } from '@/types';
 import type { DmClient, DmDeps } from './deps';
+import { parsePartyTurn } from './narration';
 import { makeMessage, scriptedStream, textBlock, toolUseBlock } from './scripted';
+import { HERO_TOOLS } from './tools/context';
 import { appRequestKind, isTurnStart } from './transcript';
 
 export const MOCK_MODEL = 'solo-dm-demo';
@@ -49,6 +52,8 @@ interface MockContext {
   firstTool: string | undefined;
   /** Text of the tool results the app returned for the previous reply (empty at the start of a turn). */
   results: string[];
+  /** The hero whose player spoke this turn (the <player hero> tag), else the hero in focus. */
+  hero: Character | null;
   heroName: string;
 }
 
@@ -57,10 +62,16 @@ function blocks(param: BetaMessageParam): BetaContentBlockParam[] {
   return param.content;
 }
 
-/** The player's words: the turn's last text block (an earlier unanswered message may come before it). */
-function playerWords(turnStart: BetaMessageParam): string {
+/** The turn's last text block, as sent (an earlier unanswered message may come before it); empty for app turns. */
+function lastText(turnStart: BetaMessageParam): string {
   const texts = blocks(turnStart).filter((b): b is Extract<BetaContentBlockParam, { type: 'text' }> => b.type === 'text');
   return texts.length > 1 ? (texts.at(-1)?.text ?? '') : '';
+}
+
+/** The player's words: the turn's last text block, without a two-hero turn's <player hero> tag (parsePartyTurn). */
+function playerWords(turnStart: BetaMessageParam): string {
+  const raw = lastText(turnStart);
+  return parsePartyTurn(raw)?.words ?? raw;
 }
 
 function resultsOf(message: BetaMessageParam | undefined): string[] {
@@ -94,6 +105,8 @@ function readContext(deps: DmDeps, params: MessageCreateParamsBase): MockContext
   const previous = toolsOf(replies.at(-1));
   const firstTool = toolsOf(replies[0])[0]?.name;
   const store = deps.store();
+  const speaker = turnStart ? (parsePartyTurn(lastText(turnStart))?.hero ?? null) : null;
+  const hero = (speaker !== null ? findHero(store.party, speaker) : null) ?? store.character;
   return {
     deps,
     store,
@@ -103,7 +116,8 @@ function readContext(deps: DmDeps, params: MessageCreateParamsBase): MockContext
     previous,
     firstTool,
     results: previous.length ? resultsOf(messages.at(-1)) : [],
-    heroName: store.character?.name ?? 'traveler',
+    hero,
+    heroName: hero?.name ?? 'traveler',
   };
 }
 
@@ -141,7 +155,11 @@ function say(text: string, choices?: string[]): Reply {
 
 function call(ctx: MockContext, text: string | null, ...uses: { name: string; input: Record<string, unknown> }[]): Reply {
   const content: BetaContentBlock[] = text ? [textBlock(text)] : [];
-  for (const use of uses) content.push(toolUseBlock(`toolu_demo_${ctx.deps.newId().replace(/-/g, '')}`, use.name, use.input));
+  for (const use of uses) {
+    // Two heroes: the hero tools name the hero whose player spoke.
+    const input = ctx.store.party.length > 1 && ctx.hero && HERO_TOOLS.has(use.name) ? { ...use.input, hero: ctx.hero.name } : use.input;
+    content.push(toolUseBlock(`toolu_demo_${ctx.deps.newId().replace(/-/g, '')}`, use.name, input));
+  }
   return { content, tools: true };
 }
 
@@ -249,7 +267,7 @@ const DEMO_MAP = {
 function combatStart(ctx: MockContext): Reply {
   const prev = lastTool(ctx);
   const combat = ctx.store.combat;
-  const heroAc = ctx.store.character?.armorClass ?? 12;
+  const heroAc = ctx.hero?.armorClass ?? 12;
   const advanceOrEnd = (): Reply => {
     const current = combat ? combat.combatants[combat.turnIndex] : undefined;
     if (combat?.active && current && !current.isPlayer) {
@@ -301,7 +319,7 @@ function combatStart(ctx: MockContext): Reply {
 
 function combatResolve(ctx: MockContext): Reply {
   const prev = lastTool(ctx);
-  const attack = ctx.store.character?.attacks[0];
+  const attack = ctx.hero?.attacks[0];
   if (!prev) {
     if (attack) {
       return call(ctx, null, {

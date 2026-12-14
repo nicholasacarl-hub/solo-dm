@@ -106,8 +106,10 @@ import {
   NO_COMBAT,
   NO_MAP,
   ok,
+  PARTY_MAPS,
   requireCampaign,
   ToolInputError,
+  twoHeroes,
   type ToolContext,
   type ToolOutcome,
 } from './context';
@@ -270,6 +272,7 @@ type MapCheck = { ok: true; state: CombatState } | { ok: false; outcome: ToolOut
 function mappedCombat(ctx: ToolContext): MapCheck {
   const state = ctx.deps.store().combat;
   if (!state?.active) return { ok: false, outcome: fail(NO_COMBAT) };
+  if (twoHeroes(ctx.deps.store())) return { ok: false, outcome: fail(PARTY_MAPS) };
   if (!state.map) return { ok: false, outcome: fail(NO_MAP) };
   return { ok: true, state };
 }
@@ -751,6 +754,7 @@ export async function updateMapTool(input: UpdateMapInput, ctx: ToolContext): Pr
   const store = ctx.deps.store();
   const state = store.combat;
   if (!state?.active) return fail(NO_COMBAT);
+  if (twoHeroes(store)) return fail(PARTY_MAPS);
   if (!anyField(input)) throw new ToolInputError('update_map needs something to do: create, remove, or an edit (terrain_add, terrain_clear, doors, places_add, places_remove, creatures, effects_end).');
   if ((input.replace || input.positions) && !input.create) throw new ToolInputError('update_map: replace and positions go only with create.');
   if (input.remove) {

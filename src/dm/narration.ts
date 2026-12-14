@@ -63,6 +63,38 @@ export function playerTextForModel(text: string): string {
   return `<ooc>${trimmed.replace(OOC_PREFIX, '').trim()}</ooc>`;
 }
 
+/** Two heroes: a player turn as sent to Claude, naming the hero whose player speaks. */
+export function partyTurnText(hero: string, words: string): string {
+  return `<player hero="${hero.replace(/["<>]/g, '')}">${words}</player>`;
+}
+
+const PARTY_TURN = /^<player hero="([^"<>]*)">([\s\S]*)<\/player>$/;
+
+/** The hero and the words of a two-hero player turn (partyTurnText); null for any other text. */
+export function parsePartyTurn(text: string): { hero: string; words: string } | null {
+  const m = PARTY_TURN.exec(text);
+  return m ? { hero: m[1], words: m[2] } : null;
+}
+
+const CHOICES_HEADER = /```[ \t]*choices([^\n]*)(?:\n|$)/gi;
+
+/**
+ * Two heroes: whose move the DM named — the text after "choices" on the first line of the last choices block
+ * ("```choices Ash" → "Ash"; a block squeezed onto one line, "```choices Ash```", too), without a leading colon or
+ * dash, at most 80 characters; undefined when none.
+ */
+export function choicesHeader(raw: string): string | undefined {
+  let last: string | undefined;
+  for (const m of raw.matchAll(CHOICES_HEADER)) last = m[1];
+  const name = last?.replace(/`+\s*$/, '').replace(/^[\s:\-–—]+/, '').trim().slice(0, 80);
+  return name ? name : undefined;
+}
+
+/** The X-card (the composer's "[X-card] …"): it speaks for the whole table, never as one hero. */
+export function isXCard(text: string): boolean {
+  return text.trim().startsWith('[X-card]');
+}
+
 export interface SessionWrapUp {
   recap: string;
   dmNotes: string | null;

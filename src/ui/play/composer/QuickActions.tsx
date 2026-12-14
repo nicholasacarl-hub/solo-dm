@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowBigUpDash, CircleHelp, Coffee, Dices, ImageIcon, Moon, Plus } from 'lucide-react';
+import { useGame } from '@/state/gameStore';
 import { LevelUpDialog } from '@/ui/sheet/LevelUpDialog';
 import { Menu, type MenuItem } from '../components/Menu';
 import { sendToDm } from '../dmStatus';
@@ -7,6 +8,7 @@ import { OOC_PREFIX } from '../format';
 import { useImagesAvailability } from '../images/availability';
 import { IllustrationsOffDialog } from '../images/IllustrationsOffDialog';
 import { usePlayView } from '../playView';
+import { useSpeaker } from '../speaker';
 import { RollDiceDialog } from './RollDiceDialog';
 
 export const SHORT_REST_MESSAGE = "I'd like to take a short rest.";
@@ -21,6 +23,8 @@ export function QuickActions({ busy }: { busy: boolean }) {
   const [imagesOffReason, setImagesOffReason] = useState<string | null>(null);
   const prefillComposer = usePlayView((s) => s.prefillComposer);
   const images = useImagesAvailability();
+  // Two heroes: the dice and the level-up are the speaking hero's (one hero: null, as before).
+  const { speaker } = useSpeaker();
 
   const items: MenuItem[] = [
     {
@@ -66,7 +70,11 @@ export function QuickActions({ busy }: { busy: boolean }) {
       id: 'level-up',
       label: 'Level up…',
       icon: <ArrowBigUpDash className="size-4" aria-hidden />,
-      onSelect: () => setLevelingUp(true),
+      onSelect: () => {
+        // The dialog levels the hero on screen: the hero who speaks comes into focus first.
+        if (speaker) useGame.getState().focusHero(speaker.id);
+        setLevelingUp(true);
+      },
     },
   ];
 
@@ -89,7 +97,7 @@ export function QuickActions({ busy }: { busy: boolean }) {
           </button>
         )}
       />
-      <RollDiceDialog open={rolling} onClose={() => setRolling(false)} />
+      <RollDiceDialog open={rolling} onClose={() => setRolling(false)} hero={speaker} />
       <LevelUpDialog open={levelingUp} onClose={() => setLevelingUp(false)} />
       <IllustrationsOffDialog
         open={imagesOffReason !== null}

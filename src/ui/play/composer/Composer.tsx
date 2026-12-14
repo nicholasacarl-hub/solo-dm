@@ -6,8 +6,10 @@ import { Button } from '@/ui/components/ui';
 import { cancelDm, isBusyPhase, sendToDm } from '../dmStatus';
 import { withOocPrefix } from '../format';
 import { usePlayView } from '../playView';
+import { useSpeaker } from '../speaker';
 import { useIsTouch } from '../useMediaQuery';
 import { QuickActions } from './QuickActions';
+import { SpeakerBar } from './SpeakerBar';
 import { emptySendWords } from './turnWords';
 import { XCardButton } from './XCardButton';
 
@@ -30,6 +32,8 @@ export function Composer() {
   const text = usePlayView((s) => s.draft);
   const ooc = usePlayView((s) => s.ooc);
   const { setDraft: setText, setOoc } = usePlayView.getState();
+  // Two heroes: the hero the next words go as (one hero: null, and the composer reads as before).
+  const { speaker } = useSpeaker();
   const isTouch = useIsTouch();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Focus requests made before this composer mounted (it remounts across the desktop breakpoint) are old news.
@@ -85,7 +89,8 @@ export function Composer() {
   };
 
   const canSend = text.trim().length > 0 || moveWords !== null;
-  const placeholder = moveWords ?? (ooc ? 'Ask the DM out of character…' : 'What do you do?');
+  const inCharacter = speaker ? `What does ${speaker.name} do?` : 'What do you do?';
+  const placeholder = moveWords ?? (ooc ? 'Ask the DM out of character…' : inCharacter);
 
   // Not a <form>: the X-card popover and the roll dialog inside the toolbar have forms of their own.
   return (
@@ -95,8 +100,9 @@ export function Composer() {
         ooc ? 'border-dashed border-info' : 'border-border',
       )}
     >
+      <SpeakerBar busy={busy} />
       <label htmlFor={inputId} className="sr-only">
-        {ooc ? 'Out-of-character message to the DM' : 'What do you do?'}
+        {ooc ? 'Out-of-character message to the DM' : inCharacter}
       </label>
       <textarea
         id={inputId}

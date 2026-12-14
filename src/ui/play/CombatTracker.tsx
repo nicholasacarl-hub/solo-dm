@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import type { ActiveCondition, Character, Combatant, CombatSide, CombatState, ConditionId, HitPoints } from '@/types';
 import { Badge, IconButton } from '@/ui/components/ui';
+import { battleMapsMode } from '@/ui/shell/campaignOptions';
 import { capitalize } from './format';
 import { usePlayView } from './playView';
 import { useIsTouch } from './useMediaQuery';
@@ -69,7 +70,7 @@ function placeChips(combatants: readonly Combatant[], hero: Character | null): M
  * the current-turn marker stays on the last creature the player saw act. "Show DM secrets" adds the hidden rows back
  * (dimmed, "Unseen") without moving the marker.
  */
-function trackerRows(combat: CombatState, hero: Character | null, showSecrets: boolean): { rows: TrackerRow[]; yourTurn: boolean; round: number } {
+function trackerRows(combat: CombatState, hero: Character | null, showSecrets: boolean): { rows: TrackerRow[]; yourTurn: boolean; turnName: string | null; round: number } {
   // With nobody hidden, the player's view is the fight itself.
   const view = combat.combatants.some((c) => c.hidden) ? playerView(combat) : combat;
   const current = view.combatants[view.turnIndex];
@@ -83,6 +84,8 @@ function trackerRows(combat: CombatState, hero: Character | null, showSecrets: b
       place: chips.get(c.id) ?? null,
     })),
     yourTurn: current?.isPlayer ?? false,
+    // Two heroes: the hero whose turn it is, by name (one hero: rows carry no id, and it is "Your turn").
+    turnName: current?.isPlayer && current.characterId !== undefined ? current.name : null,
     // The player view's round (K1): a hidden creature first in a new round doesn't tick "Round N" over before anyone
     // the player can see acts.
     round: view.round,
@@ -93,6 +96,9 @@ function trackerRows(combat: CombatState, hero: Character | null, showSecrets: b
 export function CombatTracker({ className }: { className?: string }) {
   const combat = useGame((s) => s.combat);
   const hero = useGame((s) => s.character);
+  // Each hero row's own sheet (a stored reference), and with two heroes whether the campaign asks for battle maps.
+  const party = useGame((s) => s.party);
+  const mapsAsked = useGame((s) => s.party.length > 1 && s.campaign !== null && battleMapsMode(s.campaign.settings) !== 'off');
   const showSecrets = usePlayView((s) => s.showSpoilers);
   const titleId = useId();
   const tracker = useMemo(
@@ -101,6 +107,8 @@ export function CombatTracker({ className }: { className?: string }) {
   );
   if (!combat?.active || !tracker) return null;
   const onMap = combat.map !== undefined;
+  // A hero row with characterId plays that hero's sheet; one without, the hero's (one hero).
+  const sheetOf = (c: Combatant) => (c.characterId !== undefined ? (party.find((h) => h.id === c.characterId) ?? null) : hero);
 
   return (
     <section
@@ -116,9 +124,10 @@ export function CombatTracker({ className }: { className?: string }) {
         </div>
         <Badge>Round {tracker.round}</Badge>
       </div>
+      {mapsAsked && <p className="border-b border-border px-4 py-2 text-xs text-muted">Battle maps aren't available with two heroes yet.</p>}
       {tracker.yourTurn && (
         <p role="status" className="border-b border-border bg-accent-soft px-4 py-2 text-sm font-semibold text-accent">
-          Your turn
+          {tracker.turnName ? `${tracker.turnName}'s turn` : 'Your turn'}
         </p>
       )}
       <ol aria-label="Initiative order" className="divide-y divide-border">
@@ -127,8 +136,8 @@ export function CombatTracker({ className }: { className?: string }) {
             key={row.combatant.id}
             row={row}
             onMap={onMap}
-            playerHp={row.combatant.isPlayer ? (hero?.hp ?? null) : null}
-            playerAc={row.combatant.isPlayer ? (hero?.armorClass ?? null) : null}
+            playerHp={row.combatant.isPlayer ? (sheetOf(row.combatant)?.hp ?? null) : null}
+            playerAc={row.combatant.isPlayer ? (sheetOf(row.combatant)?.armorClass ?? null) : null}
           />
         ))}
       </ol>
@@ -217,7 +226,7 @@ const CombatantRow = memo(function CombatantRow({
         <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium">
           <span className={cn('size-2 shrink-0 rounded-full', SIDE_DOT[c.side])} aria-hidden />
           <span className={cn('min-w-0 truncate', c.defeated && 'line-through')}>{c.name}</span>
-          <span className="shrink-0 text-xs font-normal text-faint">({SIDE_LABEL[c.side]})</span>
+          <span className="shrink-0 text-xs font-normal text-faint">({c.characterId !== undefined ? 'hero' : SIDE_LABEL[c.side]})</span>
           {current && <span className="sr-only">, current turn</span>}
           {unseen && (
             <Badge className="shrink-0 border-dashed">

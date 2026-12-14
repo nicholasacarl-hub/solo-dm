@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ImageSubject, Transformation } from '@/types';
-import { sampleCampaign, sampleCharacter, sampleSettings } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, sampleSecondHero, sampleSettings } from '@/test/fixtures';
 import {
   ART_STYLE_PRESETS,
   DEFAULT_ART_STYLE,
@@ -9,6 +9,7 @@ import {
   defaultArtStyle,
   describeHero,
   equippedGear,
+  heroesInFrame,
   heroInFrame,
   portraitDescription,
   toneArtStylePreset,
@@ -148,5 +149,51 @@ describe('the hero in pictures', () => {
 
   it('describes a portrait with personality', () => {
     expect(portraitDescription(sampleCharacter())).toMatch(/^A portrait of Mira Voss .*Personality, shown in expression and pose/);
+  });
+});
+
+describe('the heroes in pictures (two heroes)', () => {
+  const heroes = [sampleCharacter(), sampleSecondHero()];
+  const ask = (subject: ImageSubject, prompt: string, extra: { heroInFrame?: boolean; title?: string } = {}) =>
+    heroesInFrame({ subject, title: 'A picture', prompt, ...extra }, heroes).map((h) => h.name);
+
+  it('shows none when the DM says no hero is in frame', () => {
+    expect(ask('battle', 'Linnet raises the lantern', { heroInFrame: false })).toEqual([]);
+  });
+
+  it('shows the heroes the title or description names, in seat order', () => {
+    expect(ask('scene', 'Linnet raises the lantern over the black water')).toEqual(['Linnet Corbie']);
+    expect(ask('scene', 'The tide goes out', { title: 'Mira Voss on the breakwater' })).toEqual(['Mira Voss']);
+    expect(ask('battle', 'Linnet and Mira hold the gate')).toEqual(['Mira Voss', 'Linnet Corbie']);
+  });
+
+  it('shows both in a battle (or when the DM says a hero is in frame) that names neither, and none in a scene', () => {
+    expect(ask('battle', 'Bandits pour over the dock rail')).toEqual(['Mira Voss', 'Linnet Corbie']);
+    expect(ask('scene', 'The lighthouse at dusk', { heroInFrame: true })).toEqual(['Mira Voss', 'Linnet Corbie']);
+    expect(ask('scene', 'The lighthouse at dusk')).toEqual([]);
+  });
+
+  it('when it names neither hero, shows only the heroes present (at the table and alive)', () => {
+    const miraOnly = (request: { subject: ImageSubject; prompt: string; heroInFrame?: boolean }) =>
+      heroesInFrame({ title: 'A picture', ...request }, heroes, [heroes[0]]).map((h) => h.name);
+    expect(miraOnly({ subject: 'battle', prompt: 'Bandits pour over the dock rail' })).toEqual(['Mira Voss']);
+    expect(miraOnly({ subject: 'scene', prompt: 'The lighthouse at dusk', heroInFrame: true })).toEqual(['Mira Voss']);
+    expect(miraOnly({ subject: 'battle', prompt: 'Bandits pour over the dock rail', heroInFrame: false })).toEqual([]);
+    // Naming a hero is the DM's own call: a named hero is in the picture, present or not.
+    expect(miraOnly({ subject: 'battle', prompt: 'Linnet raises the lantern' })).toEqual(['Linnet Corbie']);
+  });
+
+  it('describes the other hero right after the hero, only when given', () => {
+    const both = buildImagePrompt({
+      prompt: 'Two figures on the breakwater',
+      subject: 'scene',
+      heroAppearance: 'Mira Voss (she/her), an elf wizard',
+      otherHeroAppearance: 'Linnet Corbie (they/them), a human cleric',
+    }).split('\n\n');
+    const at = both.indexOf('The hero in this picture: Mira Voss (she/her), an elf wizard.');
+    expect(at).toBeGreaterThan(0);
+    expect(both[at + 1]).toBe('Also in this picture: Linnet Corbie (they/them), a human cleric.');
+    const one = buildImagePrompt({ prompt: 'A figure on the breakwater', subject: 'scene', heroAppearance: 'Mira Voss (she/her), an elf wizard' });
+    expect(one).not.toContain('Also in this picture');
   });
 });

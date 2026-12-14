@@ -5,7 +5,9 @@
 import { dm } from '@/dm';
 import { useGame, type DmPhase } from '@/state/gameStore';
 import { toast } from '@/ui/components/toast';
-import { errorMessage } from './format';
+import { errorMessage, isXCard } from './format';
+import { usePlayView } from './playView';
+import { currentSpeaker } from './speaker';
 
 const IDLE_PHASES: readonly DmPhase[] = ['idle', 'error'];
 
@@ -45,12 +47,18 @@ export function waitForDmIdle(timeoutMs = 5000): Promise<void> {
   });
 }
 
-/** Send the player's words to the DM. Resolves false (after a toast) if the DM rejected them. */
+/** Send the player's words to the DM (two heroes: as the speaker). Resolves false (after a toast) if rejected. */
 export async function sendToDm(text: string): Promise<boolean> {
+  // The X-card speaks for the whole table, never as a hero.
+  const hero = isXCard(text) ? null : currentSpeaker();
+  // A hand pick lasts for one message sent as a hero.
+  const pick = hero ? usePlayView.getState().speaker : null;
+  if (pick !== null) usePlayView.getState().setSpeaker(null);
   try {
-    await dm.sendPlayerMessage(text);
+    await (hero ? dm.sendPlayerMessage(text, hero.id) : dm.sendPlayerMessage(text));
     return true;
   } catch (err) {
+    if (pick !== null) usePlayView.getState().setSpeaker(pick);
     toast.error(errorMessage(err));
     return false;
   }

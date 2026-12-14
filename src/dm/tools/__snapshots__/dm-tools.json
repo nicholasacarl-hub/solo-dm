@@ -160,6 +160,12 @@
         "critical": {
           "description": "Damage after a Critical Hit: double the dice.",
           "type": "boolean"
+        },
+        "hero": {
+          "description": "Which hero, by name.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
         }
       },
       "required": [
@@ -818,6 +824,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "hero": {
+          "description": "Which hero, by name.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
         }
       },
       "additionalProperties": false
@@ -842,6 +854,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "hero": {
+          "description": "Two heroes: the one hero who rests (without it, every hero at the table who is alive rests).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
         }
       },
       "required": [
@@ -960,6 +978,12 @@
             ],
             "additionalProperties": false
           }
+        },
+        "hero": {
+          "description": "Which hero, by name.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
         }
       },
       "required": [
@@ -1201,6 +1225,12 @@
           "minLength": 1,
           "maxLength": 200,
           "description": "What happened in the fiction, shown in the log: \"Bitten by Count Varo\", \"Drank from the Moonwell\"."
+        },
+        "hero": {
+          "description": "Which hero, by name.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
         }
       },
       "required": [
@@ -2607,7 +2637,14 @@
     "description": "Get the hero's full current character sheet: abilities, saves, skills, attacks, spells and slots, features and their uses, inventory, money, personality and backstory. The per-turn status line is usually enough; use this for detail — e.g. to check an item or spell the player says they have.",
     "input_schema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "hero": {
+          "description": "Which hero, by name.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
       "additionalProperties": false
     },
     "eager_input_streaming": true

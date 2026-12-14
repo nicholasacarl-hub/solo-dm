@@ -8,7 +8,7 @@ import type { BetaRawMessageStreamEvent } from '@anthropic-ai/sdk/resources/beta
 import type { DmPhase } from '@/state/gameStore';
 import type { ThinkingDisplay } from '@/types';
 import type { DmDeps } from './deps';
-import { parseChoices, truncate, visibleWhileStreaming } from './narration';
+import { choicesHeader, parseChoices, truncate, visibleWhileStreaming } from './narration';
 import { toolActivity } from './tools/definitions';
 
 /** State shared by every request of one agent-loop run (one player turn). */
@@ -98,7 +98,9 @@ class NarrationWriter {
       return;
     }
     const parsed = parseChoices(this.text);
-    await this.deps.store().updateLog(this.entryId, { text: parsed.text, choices: parsed.choices, streaming: false });
+    // Two heroes: the name after "choices" is whose move it is (DmLogEntry.next).
+    const next = this.deps.store().party.length > 1 ? choicesHeader(this.text) : undefined;
+    await this.deps.store().updateLog(this.entryId, { text: parsed.text, choices: parsed.choices, ...(next !== undefined ? { next } : {}), streaming: false });
   }
 }
 

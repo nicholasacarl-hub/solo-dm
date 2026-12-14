@@ -1,6 +1,8 @@
 import '../testing/setup';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useGame } from '@/state/gameStore';
+import { sampleCharacter, sampleParty, sampleSecondHero } from '@/test/fixtures';
 import type { PlayerLogEntry } from '@/types';
 import { PlayerEntry } from './SimpleEntries';
 
@@ -45,5 +47,31 @@ describe('PlayerEntry', () => {
       expect(container.querySelector('svg.lucide-footprints')).toBeNull();
       unmount();
     }
+  });
+});
+
+describe('PlayerEntry (two heroes)', () => {
+  beforeEach(() => {
+    useGame.setState({ party: sampleParty() });
+  });
+  afterEach(() => {
+    useGame.setState({ party: [] });
+  });
+
+  it("names the hero whose player sent the words, by the hero's current name", () => {
+    render(<PlayerEntry entry={entry({ characterId: 'char-2' })} pending />);
+    expect(screen.getByText('Linnet Corbie')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('Linnet Corbie:').parentElement).toHaveTextContent('Linnet Corbie: I duck behind the crates.');
+    expect(screen.getByText('Not answered yet. It goes to the DM with the next message.')).toBeInTheDocument();
+
+    act(() => useGame.setState({ party: [sampleCharacter(), sampleSecondHero({ name: 'Linnet Vale' })] }));
+    expect(screen.getByText('Linnet Vale')).toBeInTheDocument();
+    expect(screen.queryByText('Linnet Corbie')).not.toBeInTheDocument();
+  });
+
+  it('reads "You: " as before for words without a hero', () => {
+    const { container } = render(<PlayerEntry entry={entry()} pending />);
+    expect(container).toHaveTextContent('You: I duck behind the crates.');
+    expect(screen.getByText('Not answered yet. It goes to the DM with your next message.')).toBeInTheDocument();
   });
 });

@@ -43,6 +43,8 @@ export interface CharacterBuilderProps {
   spells: SpellOptionsState;
   /** Keep this id when rebuilding an existing character from scratch. */
   characterId?: string;
+  /** The key its draft is kept under (default: the campaign's id). */
+  draftFor?: string;
   onSave: (character: Character) => Promise<void>;
 }
 
@@ -111,8 +113,8 @@ function StepNav({
   );
 }
 
-export function CharacterBuilder({ campaign, data, spells, characterId, onSave }: CharacterBuilderProps) {
-  const { draft, setDraft } = useBuilderDraft(campaign.id);
+export function CharacterBuilder({ campaign, data, spells, characterId, draftFor, onSave }: CharacterBuilderProps) {
+  const { draft, setDraft } = useBuilderDraft(draftFor ?? campaign.id);
   const ctx = useMemo<BuilderContext>(() => ({ data, spells: spells.spells }), [data, spells.spells]);
   const steps = activeSteps(draft, data);
   const step: BuilderStep = steps.includes(draft.step)
@@ -158,7 +160,7 @@ export function CharacterBuilder({ campaign, data, spells, characterId, onSave }
     try {
       const character = buildCharacter(draft, ctx, { campaignId: campaign.id, id: characterId });
       await onSave(character);
-      clearDraft(campaign.id);
+      clearDraft(draftFor ?? campaign.id);
     } catch (err) {
       toast.error(`Couldn't save your character: ${errorText(err)}`);
       setSaving(false);

@@ -59,7 +59,7 @@ export function EditCharacterDetails({
   onSaved: () => void;
   onRebuild: () => void;
 }) {
-  const edit = useSheetEdit();
+  const edit = useSheetEdit(character.id);
   const [value, setValue] = useState<DetailsValue>(() => ({
     name: character.name,
     pronouns: character.pronouns ?? '',

@@ -20,7 +20,15 @@ import { gainedFeatures, keptRulings, refreshFeatureUses } from '@/data/options/
 import { knownSpellFromEntry } from '@/data/options/levelUpChoices';
 import { owedSpells } from '@/data/options/spellPicks';
 import { characterSheetText, featureToRewrite, levelUp, manualRollResult, nameUseCount, recomputeSlots, weaponCritRange } from '@/engine';
-import { sampleCharacter, sampleCombat, sampleCompanions, sampleMappedCombat } from '@/test/fixtures';
+import {
+  sampleCharacter,
+  sampleCombat,
+  sampleCompanions,
+  sampleMappedCombat,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleSecondHero,
+} from '@/test/fixtures';
 import { EXPECTED_MERGED, GLOAMWOOD_MARKERS, GLOAMWOOD_TITLE, gloamwoodEntryId, importedRef, SRD_BUILDER_DATA, TEXT } from '@/test/structuredFixtures';
 import {
   HOMEBREW_SOURCE_ID,
@@ -39,6 +47,8 @@ import {
   type FeatureSource,
   type HomebrewEntry,
   type ImportedRef,
+  type InteractionRequest,
+  type InteractionResponse,
   type KnownSpell,
   type MapEffect,
   type OptionSource,
@@ -5512,5 +5522,151 @@ describe("the hero's companions at a rest and when the hero's Concentration ends
     const expected = (await alone.run('update_character', { concentration: null })).content;
     const h = setup({ character: concentratingOn('Invisibility'), campaign: { companions: party({ Sella: { conditions: [{ id: 'poisoned', source: 'Bad stew' }] } }) } });
     expect((await h.run('update_character', { concentration: null })).content).toBe(expected);
+  });
+});
+
+describe('two heroes: rests and the level-up line (party batch 1)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  const DEAD = { successes: 0, failures: 3, stable: false, dead: true };
+
+  /** Mira Voss and Linnet Corbie at the table (Linnet's player away with `away`), with the waiting status seen. */
+  function partySetup(opts: HarnessOptions & { mira?: Partial<Character>; linnet?: Partial<Character>; away?: boolean } = {}) {
+    const { mira, linnet, away, ...rest } = opts;
+    const heroes = [sampleCharacter(mira), sampleSecondHero(linnet)];
+    const h = setupHarness({
+      withSession: true,
+      rules: RULES,
+      ...rest,
+      campaignSettings: { enabledSources: ['srd-5.2.1', 'gloam'], ...rest.campaignSettings },
+      campaign: { party: away ? [SEATS[0], { ...SEATS[1], away: true }] : SEATS, ...rest.campaign },
+      character: heroes[0],
+      state: { party: heroes, ...rest.state },
+    });
+    const status = vi.fn();
+    const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status };
+    return { ...h, status, run: (name: string, input: unknown) => runTool(name, input, ctx) };
+  }
+  const restLines = (h: ReturnType<typeof partySetup>) => h.s().log.flatMap((e) => (e.kind === 'tool' && e.tool === 'take_rest' ? [e.summary] : []));
+
+  it('take_rest long without hero rests each hero at the table in seat order, the companions once (srd:rule:long-rest)', async () => {
+    const companions = sampleCompanions().map((c) => (c.name === 'Brindle' ? { ...c, hp: { max: 5, current: 2, temp: 0 } } : c));
+    const h = partySetup({ linnet: { hp: { max: 21, current: 9, temp: 0 } }, campaign: { companions } });
+    const out = await h.run('take_rest', { kind: 'long', reason: 'Camp in the ruins' });
+    expect(out.isError).toBeUndefined();
+    const blocks = out.content.split('\n\n');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatch(/^Mira Voss: Long rest: HP, Hit Dice and spell slots restored\n/);
+    expect(blocks[1]).toMatch(/^Linnet Corbie: Long rest: HP, Hit Dice and spell slots restored\n/);
+    expect(blocks[0]).toContain('Companions after the rest: Brindle HP 5/5; Sella HP 11/11.');
+    expect(out.content.split('Companions after the rest:')).toHaveLength(2);
+    expect(h.s().party.map((c) => c.hp.current)).toEqual([17, 21]);
+    expect(h.s().campaign?.companions?.[0].hp.current).toBe(5);
+    // Each hero's log line names the hero.
+    expect(restLines(h)).toEqual(['Mira Voss: Long rest: HP, Hit Dice and spell slots restored', 'Linnet Corbie: Long rest: HP, Hit Dice and spell slots restored']);
+  });
+
+  it('rests only the hero named; an away hero is left out and cannot be named', async () => {
+    const hurt = { hp: { max: 21, current: 9, temp: 0 } };
+    const one = partySetup({ linnet: hurt });
+    const out = await one.run('take_rest', { kind: 'long', hero: 'Linnet' });
+    expect(out.content).toMatch(/^Linnet Corbie: Long rest: /);
+    expect(out.content).not.toContain('Mira Voss:');
+    expect(one.s().party.map((c) => c.hp.current)).toEqual([12, 21]);
+
+    const away = partySetup({ linnet: hurt, away: true });
+    const rest = await away.run('take_rest', { kind: 'long' });
+    expect(rest.content).toMatch(/^Mira Voss: Long rest: /);
+    expect(rest.content).not.toContain('Linnet Corbie');
+    expect(away.s().party.map((c) => c.hp.current)).toEqual([17, 9]);
+    expect(await away.run('take_rest', { kind: 'long', hero: 'Linnet Corbie' })).toEqual({
+      isError: true,
+      content: "Linnet Corbie is away: this waits until Linnet Corbie's player is back. Keep Linnet Corbie off-screen until then.",
+    });
+  });
+
+  it('leaves a dead hero out of the rest; named, a dead hero is refused; with nobody alive, nobody rests', async () => {
+    const h = partySetup({ linnet: { hp: { max: 21, current: 0, temp: 0 }, deathSaves: DEAD } });
+    const out = await h.run('take_rest', { kind: 'long' });
+    const blocks = out.content.split('\n\n');
+    expect(blocks[0]).toMatch(/^Mira Voss: Long rest: /);
+    expect(blocks.at(-1)).toBe('Linnet Corbie is dead: no rest.');
+    expect(h.s().party[0].hp.current).toBe(17);
+    expect(await h.run('take_rest', { kind: 'long', hero: 'Linnet' })).toEqual({ isError: true, content: "For Linnet Corbie: The hero is dead; the dead don't rest." });
+
+    const both = partySetup({ mira: { hp: { max: 17, current: 0, temp: 0 }, deathSaves: DEAD }, linnet: { hp: { max: 21, current: 0, temp: 0 }, deathSaves: DEAD } });
+    expect(await both.run('take_rest', { kind: 'short' })).toEqual({ isError: true, content: 'No hero at the table is alive to rest.' });
+  });
+
+  it("stops everyone's rest on a dying hero's refusal, before anyone rests (srd:rule:long-rest)", async () => {
+    // "To start a Long Rest, you must have at least 1 Hit Point."
+    const h = partySetup({ linnet: { hp: { max: 21, current: 0, temp: 0 } } });
+    const logged = h.s().log.length;
+    const out = await h.run('take_rest', { kind: 'long' });
+    expect(out.isError).toBe(true);
+    expect(out.content).toMatch(/^For Linnet Corbie: A Long Rest needs at least 1 HP \(SRD 5\.2\.1\)\. The sheet has the hero dying, not Stable/);
+    expect(h.s().party[0].hp.current).toBe(12);
+    expect(h.s().log).toHaveLength(logged);
+  });
+
+  it("keeps the rests already taken when a later hero's rest fails", async () => {
+    const h = partySetup({ linnet: { hp: { max: 21, current: 9, temp: 0 } } });
+    const real = h.s().updateCharacter;
+    h.store.setState({
+      updateCharacter: async (fn, id) => {
+        if (id === 'char-2') throw new Error('the save failed');
+        return real(fn, id);
+      },
+    });
+    const out = await h.run('take_rest', { kind: 'long' });
+    expect(out.isError).toBeUndefined();
+    const blocks = out.content.split('\n\n');
+    expect(blocks[0]).toMatch(/^Mira Voss: Long rest: /);
+    expect(blocks[1]).toBe('Linnet Corbie: not rested (the save failed).');
+    expect(h.s().party.map((c) => c.hp.current)).toEqual([17, 9]);
+  });
+
+  it('no hero rests during a fight', async () => {
+    const h = partySetup({ state: { combat: samplePartyCombat() } });
+    expect(await h.run('take_rest', { kind: 'long' })).toEqual({ isError: true, content: 'No hero can rest during combat. End the combat first.' });
+  });
+
+  it("a Short Rest's Hit Dice dialog and waiting status name the resting hero (srd:rule:short-rest)", async () => {
+    const h = partySetup({ campaignSettings: { playerRollMode: 'prompt' } });
+    const asked = vi.fn((req: InteractionRequest): InteractionResponse | null => (req.kind === 'short-rest' ? { kind: 'short-rest', response: { spent: [] } } : null));
+    autoRespond(h.store, asked);
+    const out = await h.run('take_rest', { kind: 'short' });
+    expect(out.content).toMatch(/^Mira Voss: Short rest: /);
+    expect(out.content).toContain('\n\nLinnet Corbie: Short rest: ');
+    expect(asked.mock.calls.map(([req]) => (req.kind === 'short-rest' ? req.characterId : null))).toEqual(['char-1', 'char-2']);
+    expect(h.status).toHaveBeenCalledWith('Waiting for Mira Voss to spend Hit Dice…', 'waiting-player');
+    expect(h.status).toHaveBeenCalledWith('Waiting for Linnet Corbie to spend Hit Dice…', 'waiting-player');
+  });
+
+  it("names a Resourceful Heroic Inspiration that would be lost, for the hero who lacks one (srd:species:human, srd:rule:heroic-inspiration)", async () => {
+    // srd:species:human, Resourceful: "You gain Heroic Inspiration whenever you finish a Long Rest."
+    // srd:rule:heroic-inspiration: "If you gain Heroic Inspiration but already have it, it's lost unless you give it
+    // to a player character who lacks it."
+    const resourceful: Feature = { id: 'feat-resourceful', name: 'Resourceful', source: 'species', sourceName: 'Human', description: 'Heroic Inspiration after a Long Rest.' };
+    const linnet = { heroicInspiration: true, features: [...sampleSecondHero().features, resourceful] };
+    const h = partySetup({ mira: { heroicInspiration: false }, linnet });
+    const out = await h.run('take_rest', { kind: 'long' });
+    expect(out.content.split('\n\n').at(-1)).toBe(
+      'Linnet Corbie already had Heroic Inspiration: Resourceful\'s new one is lost unless Linnet Corbie\'s player gives it to Mira Voss (update_character hero "Mira Voss" heroic_inspiration: true).',
+    );
+    // Mira holds one: nothing to give.
+    const held = partySetup({ linnet });
+    expect((await held.run('take_rest', { kind: 'long' })).content).not.toContain('already had Heroic Inspiration');
+  });
+
+  it('names the hero who has the XP to level up, and an away hero\'s level-up waits (srd:rule:level-advancement)', async () => {
+    // "| 4 | 2,700 | +2 |": Linnet's 900 XP + 1,800 reaches level 4.
+    const xp = { milestoneLeveling: false };
+    const h = partySetup({ campaignSettings: xp });
+    const out = await h.run('update_character', { xp_gain: 1800, reason: 'The lantern relit', hero: 'Linnet' });
+    expect(out.content).toContain('Linnet Corbie has enough XP to level up: call level_up with hero "Linnet Corbie" at a fitting moment.');
+    expect(h.s().party.map((c) => c.xp)).toEqual([900, 2700]);
+    const away = partySetup({ campaignSettings: xp, away: true });
+    const waits = await away.run('update_character', { xp_gain: 1800, reason: 'The lantern relit', hero: 'Linnet' });
+    expect(waits.content).toContain("Linnet Corbie has enough XP to level up; the level-up waits until Linnet Corbie's player is back.");
   });
 });

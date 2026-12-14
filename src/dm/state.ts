@@ -4,7 +4,7 @@
  * entries mentioned in the player's words or the DM's last narration (cheap retrieval that keeps the DM from
  * contradicting itself).
  */
-import { characterStatusLine, partyLine, readCompanions, summarizeCombat } from '@/engine';
+import { characterStatusLine, heroName, isAway, partyLine, readCompanions, summarizeCombat } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import type { Campaign, Character, Clock, CombatState, JournalEntry } from '@/types';
 import { mapStateLines } from './mapText';
@@ -31,6 +31,8 @@ export interface GameStateInput {
    * answered (frozen as SEEN_SEQ).
    */
   answered?: (seq: number) => boolean;
+  /** Two heroes: both sheets in seat order (the store's party). One hero: absent, or that one sheet. */
+  heroes?: readonly Character[];
 }
 
 function escapeRegExp(text: string): string {
@@ -99,13 +101,21 @@ function clocksLine(clocks: readonly Clock[]): string | null {
 /** The per-turn state block (first text block of every turn-opening user message). */
 export function buildGameState(input: GameStateInput): string {
   const lines: string[] = [GAME_STATE_OPEN];
-  lines.push(`Hero: ${input.character ? characterStatusLine(input.character) : '(no character sheet yet)'}`);
+  const heroes = input.heroes && input.heroes.length > 1 ? input.heroes : null;
+  if (heroes) {
+    for (const h of heroes) {
+      const name = heroName(h);
+      lines.push(isAway(input.campaign, h.id) ? `Hero: ${name} is away (off-screen until ${name}'s player is back)` : `Hero: ${characterStatusLine(h)}`);
+    }
+  } else {
+    lines.push(`Hero: ${input.character ? characterStatusLine(input.character) : '(no character sheet yet)'}`);
+  }
   const party = partyLine(readCompanions(input.campaign), input.combat);
   if (party) lines.push(party);
   lines.push(`Scene: ${formatScene(input.campaign.scene)} · Tension ${input.campaign.tension}/9`);
   if (input.combat?.active) {
     const heroConcentration = input.character?.spellcasting?.concentratingOn;
-    lines.push(`Combat:\n${summarizeCombat(input.combat, { heroAc: input.character?.armorClass, heroConcentration }).trim()}`);
+    lines.push(`Combat:\n${summarizeCombat(input.combat, heroes ? { heroes } : { heroAc: input.character?.armorClass, heroConcentration }).trim()}`);
     // The battle map: positions, reach, the current turn and the player's unseen moves (spec §5.4).
     if (input.combat.map) lines.push(...mapStateLines(input.combat, input.character, input.answered ?? ((seq) => isSeqAnswered([], seq))));
   }

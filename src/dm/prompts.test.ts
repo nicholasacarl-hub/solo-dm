@@ -11,13 +11,16 @@ import {
   sampleCombat,
   sampleJournal,
   sampleMappedCombat,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
   sampleQuests,
   sampleSession,
 } from '@/test/fixtures';
 import type { BattleMapsMode, MapEffect } from '@/types';
 import type { HomebrewEntry, Quest, TransformationsMode } from '@/types';
 import type { IllustrationMode } from './modes';
-import { buildSystemPrompt, DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, type PromptInput } from './prompts';
+import { buildSystemPrompt, DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS, type PromptInput } from './prompts';
 
 function homebrew(name: string, status: 'active' | 'retired', campaignId: string | null = 'camp-1'): HomebrewEntry {
   return {
@@ -600,5 +603,32 @@ describe('the battle map in the prompt (spec §5.1–§5.3)', () => {
     expect(fight).toContain('Effects: Web G7:J10 (difficult, obscured)');
     expect(fight).not.toMatch(/\bc-\d|map-\d|\b[tpe]\d+\b/);
     expect(buildSystemPrompt(input({ combat: sampleCombat() }))).not.toContain('Battle map at the start');
+  });
+});
+
+describe('two heroes (party batch 1)', () => {
+  const party = (overrides: Partial<PromptInput> = {}) => input({ campaign: samplePartyCampaign({ settings: input().campaign.settings }), heroes: sampleParty(), ...overrides });
+
+  it('starts with the two-hero instructions, then both sheets in seat order and no one-hero sheet', () => {
+    const text = buildSystemPrompt(party());
+    expect(text.startsWith(`${PARTY_INSTRUCTIONS}\n\n# This campaign\n`)).toBe(true);
+    const sheets = text.slice(text.indexOf('## The heroes (sheets at the start of this session)\n'));
+    expect(sheets).toMatch(/^## The heroes \(sheets at the start of this session\)\n# Mira Voss\n[\s\S]*\n\n# Linnet Corbie\n/);
+    expect(sheets).toContain('The sheets change during play; the <game_state> block and tool results are current.');
+    expect(text).not.toContain('## The hero (');
+  });
+
+  it("summarizes a fight with each hero row reading its own sheet", () => {
+    const text = buildSystemPrompt(party({ combat: samplePartyCombat() }));
+    expect(text).toContain('Mira Voss · AC 12');
+    expect(text).toContain('Linnet Corbie · AC 16');
+  });
+
+  it('holds the two-hero play section and its whose-move example, not the solo one', () => {
+    expect(PARTY_INSTRUCTIONS).toContain('\n## Two heroes\n');
+    expect(PARTY_INSTRUCTIONS).toContain('```choices Ash\nClimb after the rope');
+    expect(PARTY_INSTRUCTIONS).not.toContain('## Solo play');
+    expect(DM_INSTRUCTIONS).toContain('\n## Solo play\n');
+    expect(DM_INSTRUCTIONS).not.toContain('## Two heroes');
   });
 });

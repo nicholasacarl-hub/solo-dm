@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { Dices } from 'lucide-react';
 import { rollDice } from '@/engine';
 import { useGame } from '@/state/gameStore';
-import type { RollResult } from '@/types';
+import type { Character, RollResult } from '@/types';
 import { toast } from '@/ui/components/toast';
 import { Button, Dialog, Field, Input } from '@/ui/components/ui';
 import { errorMessage } from '../format';
@@ -10,9 +10,18 @@ import { errorMessage } from '../format';
 const QUICK_DICE = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'];
 
 /**
- * "Roll a die yourself": rolls with the app's dice, logs the roll, and tells the DM next turn.
+ * "Roll a die yourself": rolls with the app's dice, logs the roll, and tells the DM next turn. Two heroes: `hero`
+ * is the hero who rolls (the speaker), named in the title, the log and the notice.
  */
-export function RollDiceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function RollDiceDialog({
+  open,
+  onClose,
+  hero = null,
+}: {
+  open: boolean;
+  onClose: () => void;
+  hero?: Character | null;
+}) {
   const [expression, setExpression] = useState('1d20');
   const [purpose, setPurpose] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -42,12 +51,14 @@ export function RollDiceDialog({ open, onClose }: { open: boolean; onClose: () =
       await appendLog({
         kind: 'roll',
         actor: 'player',
+        ...(hero ? { characterId: hero.id } : {}),
         purpose: what || `Rolled ${result.expression}`,
         roll: result,
         secret: false,
       });
       queueDmNotice(
         `The player rolled ${result.expression}${what ? ` for "${what}"` : ''} on their own: ${result.breakdown}.`,
+        ...(hero ? [hero.id] : []),
       );
       setError(null);
       setPurpose('');
@@ -64,7 +75,7 @@ export function RollDiceDialog({ open, onClose }: { open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       size="sm"
-      title="Roll dice"
+      title={hero ? `Roll dice for ${hero.name}` : 'Roll dice'}
       description="Rolled with the app's dice and shown to the DM on your next turn."
       footer={
         <>
