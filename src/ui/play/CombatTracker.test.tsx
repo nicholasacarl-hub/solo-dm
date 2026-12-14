@@ -3,12 +3,22 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useGame } from '@/state/gameStore';
-import { sampleCharacter, sampleCombat, sampleMappedCombat, samplePartyCampaign, samplePartyCombat, sampleSecondHero } from '@/test/fixtures';
+import { closeSharedTable, useShare } from '@/state/shareStore';
+import {
+  sampleCharacter,
+  sampleCombat,
+  sampleMappedCombat,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleSecondHero,
+  shareRecord,
+} from '@/test/fixtures';
 import type { CombatState } from '@/types';
 import { CombatTracker } from './CombatTracker';
 import { BattleBar } from './map';
 import { usePlayView } from './playView';
-import { seedGame } from './testing/seed';
+import { seedGame, seedShared } from './testing/seed';
 import { useIsTouch } from './useMediaQuery';
 
 /** Top-level initiative rows (condition chips are a nested list). */
@@ -461,5 +471,36 @@ describe('CombatTracker with two heroes', () => {
     render(<CombatTracker />);
     expect(screen.queryByText(/Battle maps aren't available/)).not.toBeInTheDocument();
     expect(initiativeRows()[0]).toHaveTextContent('Mira Voss(you)');
+  });
+});
+
+describe('CombatTracker at a shared table (C8)', () => {
+  /** This device ('device-a') plays Mira Voss; 'device-b' plays Linnet Corbie. */
+  function seedTable(turnIndex: number) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: { ...samplePartyCombat(), turnIndex } });
+    seedShared(shareRecord());
+    render(<CombatTracker />);
+  }
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it('says "Your turn" on the turn of the hero played here', () => {
+    seedTable(0);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Your turn$/);
+  });
+
+  it("names the other device's hero on that hero's turn", () => {
+    seedTable(1);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Linnet Corbie's turn$/);
+  });
+
+  it('names the hero while both heroes are played here', () => {
+    seedTable(0);
+    act(() => useShare.setState({ bothHere: true }));
+    expect(screen.getByRole('status')).toHaveTextContent(/^Mira Voss's turn$/);
   });
 });

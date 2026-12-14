@@ -1,12 +1,22 @@
 import './testing/setup';
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as engine from '@/engine/whoseMove';
 import { useGame } from '@/state/gameStore';
-import { sampleCharacter, sampleCombat, sampleParty, samplePartyCampaign, samplePartyCombat, sampleSecondHero } from '@/test/fixtures';
+import { closeSharedTable, useShare } from '@/state/shareStore';
+import {
+  sampleCharacter,
+  sampleCombat,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleSecondHero,
+  shareRecord,
+} from '@/test/fixtures';
 import type { Campaign, DmLogEntry, LogEntry, PlayerLogEntry, SessionLogEntry } from '@/types';
 import { usePlayView } from './playView';
-import { loggedMoveId, speakerFor, turnHeroId, useSpeaker, whoseMove, type Move } from './speaker';
-import { seedGame } from './testing/seed';
+import { currentSpeaker, loggedMoveId, speakerFor, turnHeroId, useSpeaker, whoseMove, type Move } from './speaker';
+import { seedGame, seedShared } from './testing/seed';
 
 vi.mock('@/dm', () => import('./testing/dmMock'));
 
@@ -174,5 +184,49 @@ describe('useSpeaker', () => {
 
     act(() => void seedGame({ combat: null, log }));
     expect(result.current).toEqual({ move: null, speaker: null });
+  });
+});
+
+describe('a shared campaign (C1)', () => {
+  const linnetsMove: Move = { hero: linnet, kind: 'move' };
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it("re-exports the engine's whose-move", () => {
+    expect(whoseMove).toBe(engine.whoseMove);
+    expect(turnHeroId).toBe(engine.turnHeroId);
+    expect(loggedMoveId([session('start'), dmSaid('The door groans open.', { next: 'Linnet' })], party)).toBe(
+      engine.loggedMoveId([session('start'), dmSaid('The door groans open.', { next: 'Linnet' })], party, () => false),
+    );
+  });
+
+  it("speaks only as a hero played here: never the other device's hero, by its move, a pick or the sheet on screen", () => {
+    expect(speakerFor(party, seats, null, linnetsMove, 'char-2', ['char-1'])).toBe(mira);
+    expect(speakerFor(party, seats, 'char-2', linnetsMove, 'char-2', ['char-1'])).toBe(mira);
+    // Both here: the move's hero speaks.
+    expect(speakerFor(party, seats, null, linnetsMove, 'char-1', ['char-1', 'char-2'])).toBe(linnet);
+    // No hero played here: nobody.
+    expect(speakerFor(party, seats, null, linnetsMove, 'char-1', [])).toBeNull();
+    // Other campaigns (no table): as before.
+    expect(speakerFor(party, seats, null, linnetsMove, 'char-1', null)).toBe(linnet);
+    expect(speakerFor(party, seats, null, linnetsMove, 'char-1')).toBe(linnet);
+  });
+
+  it("reads the table: on Linnet's move, with Linnet's sheet on screen, Mira Voss speaks here until Both here", () => {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const log: LogEntry[] = [session('start'), dmSaid('The door groans open.', { next: 'Linnet' })];
+    seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), character: linnet, combat: null, log });
+    seedShared(shareRecord());
+    const { result } = renderHook(() => useSpeaker());
+    expect(result.current.move).toMatchObject({ hero: { id: 'char-2' }, kind: 'move' });
+    expect(result.current.speaker?.id).toBe('char-1');
+    expect(currentSpeaker()?.id).toBe('char-1');
+
+    act(() => useShare.setState({ bothHere: true }));
+    expect(result.current.speaker?.id).toBe('char-2');
+    expect(currentSpeaker()?.id).toBe('char-2');
   });
 });

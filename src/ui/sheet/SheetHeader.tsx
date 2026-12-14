@@ -116,9 +116,12 @@ export function SheetHeader({
   note?: ReactNode;
 }) {
   const milestone = useGame((s) => s.campaign?.settings.milestoneLeveling ?? true);
+  // A shared campaign: the DM found a level-up ready while the hero's player was away from its device (C8).
+  const levelUpAt = useGame((s) => s.campaign?.party?.find((seat) => seat.characterId === c.id)?.levelUpAt);
   const level = characterLevel(c);
   const next = level < 20 ? XP_THRESHOLDS[level] : undefined;
-  const ready = !milestone && next !== undefined && c.xp >= next;
+  const marked = levelUpAt !== undefined && levelUpAt === level;
+  const ready = marked || (!milestone && next !== undefined && c.xp >= next);
   const subtitle = [c.species, c.background, classSummary(c)].filter(Boolean).join(' · ');
   return (
     <header className="flex items-start gap-3">
@@ -139,7 +142,7 @@ export function SheetHeader({
           variant={ready ? 'primary' : 'ghost'}
           icon={<ArrowBigUpDash className="size-4" aria-hidden />}
           onClick={onLevelUp}
-          title={ready ? 'You have enough XP to level up' : 'Level up'}
+          title={marked ? 'Level up ready' : ready ? 'You have enough XP to level up' : 'Level up'}
           className="@max-sm:px-2"
         >
           <span className="@max-sm:sr-only">Level up</span>

@@ -1,10 +1,14 @@
+import { useId } from 'react';
 import { Scissors } from 'lucide-react';
+import { findHero, heroName } from '@/engine/party';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import type { DmLogEntry } from '@/types';
 import { Markdown } from '@/ui/components/Markdown';
 import { isBusyPhase, sendToDm } from '../dmStatus';
+import { useHereIds } from '../share/table';
+import { sendOff, useTableStatus } from '../share/useTableStatus';
 
 /**
  * DM narration in the story style, with suggested actions and (optionally) the DM's notes.
@@ -59,7 +63,7 @@ export function DmEntry({
           </div>
         </details>
       )}
-      {choices.length > 0 && <Choices choices={choices} />}
+      {choices.length > 0 && <Choices choices={choices} next={entry.next} />}
     </article>
   );
 }
@@ -73,16 +77,34 @@ function StreamingCaret() {
   );
 }
 
-/** Suggested actions from a ```choices block: one tap sends it as the player's turn. */
-function Choices({ choices }: { choices: string[] }) {
+/**
+ * Suggested actions from a ```choices block: one tap sends it as the player's turn. A shared campaign (C5): they
+ * follow Send, and choices the DM gave a hero played on the other device are that device's player's.
+ */
+function Choices({ choices, next }: { choices: string[]; next: string | undefined }) {
   const busy = useGame((s) => isBusyPhase(s.dm.phase));
+  // The hero the choices are for (DmLogEntry.next), by name; undefined when unset or naming no hero.
+  const hero = useGame((s) => (next ? (findHero(s.party, next) ?? undefined) : undefined));
+  const here = useHereIds();
+  const off = sendOff(useTableStatus());
+  const offId = useId();
+  if (here && hero && !here.includes(hero.id)) {
+    return <p className="mt-4 text-sm text-muted">{`${heroName(hero)}'s player chooses on the other device.`}</p>;
+  }
   return (
     <div role="group" aria-label="Suggested actions" className="mt-4 flex flex-wrap gap-2">
+      {off && (
+        <span id={offId} className="sr-only">
+          {off}
+        </span>
+      )}
       {choices.map((choice) => (
         <button
           key={choice}
           type="button"
-          disabled={busy}
+          disabled={busy || off !== null}
+          title={off ?? undefined}
+          aria-describedby={off ? offId : undefined}
           onClick={() => void sendToDm(choice)}
           className={cn(
             'rounded-full border border-accent/35 bg-accent-soft/50 px-3.5 py-1.5 text-left text-sm text-text transition-colors',

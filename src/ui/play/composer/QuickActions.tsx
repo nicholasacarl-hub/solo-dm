@@ -8,6 +8,8 @@ import { OOC_PREFIX } from '../format';
 import { useImagesAvailability } from '../images/availability';
 import { IllustrationsOffDialog } from '../images/IllustrationsOffDialog';
 import { usePlayView } from '../playView';
+import { useIsSharedTable } from '../share/table';
+import { sendOff, useTableStatus } from '../share/useTableStatus';
 import { useSpeaker } from '../speaker';
 import { RollDiceDialog } from './RollDiceDialog';
 
@@ -25,6 +27,9 @@ export function QuickActions({ busy }: { busy: boolean }) {
   const images = useImagesAvailability();
   // Two heroes: the dice and the level-up are the speaking hero's (one hero: null, as before).
   const { speaker } = useSpeaker();
+  // A shared campaign (C5): the rests follow Send, and pictures are off (no "Show me the scene").
+  const shared = useIsSharedTable();
+  const off = sendOff(useTableStatus());
 
   const items: MenuItem[] = [
     {
@@ -40,30 +45,34 @@ export function QuickActions({ busy }: { busy: boolean }) {
       icon: <CircleHelp className="size-4" aria-hidden />,
       onSelect: () => prefillComposer(OOC_PREFIX),
     },
-    {
-      id: 'show-scene',
-      label: 'Show me the scene',
-      // Without illustrations it explains how to turn them on, so it stays available.
-      hint: images.ok ? 'OOC' : 'Set up',
-      icon: <ImageIcon className="size-4" aria-hidden />,
-      disabled: images.ok && busy,
-      onSelect: () => {
-        if (images.ok) void sendToDm(SHOW_SCENE_MESSAGE);
-        else setImagesOffReason(images.reason);
-      },
-    },
+    ...(shared
+      ? []
+      : [
+          {
+            id: 'show-scene',
+            label: 'Show me the scene',
+            // Without illustrations it explains how to turn them on, so it stays available.
+            hint: images.ok ? 'OOC' : 'Set up',
+            icon: <ImageIcon className="size-4" aria-hidden />,
+            disabled: images.ok && busy,
+            onSelect: () => {
+              if (images.ok) void sendToDm(SHOW_SCENE_MESSAGE);
+              else setImagesOffReason(images.reason);
+            },
+          },
+        ]),
     {
       id: 'short-rest',
       label: 'Short rest',
       icon: <Coffee className="size-4" aria-hidden />,
-      disabled: busy,
+      disabled: busy || off !== null,
       onSelect: () => void sendToDm(SHORT_REST_MESSAGE),
     },
     {
       id: 'long-rest',
       label: 'Long rest',
       icon: <Moon className="size-4" aria-hidden />,
-      disabled: busy,
+      disabled: busy || off !== null,
       onSelect: () => void sendToDm(LONG_REST_MESSAGE),
     },
     {

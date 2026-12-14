@@ -2,14 +2,15 @@ import './testing/setup';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGame } from '@/state/gameStore';
-import { sampleClocks, sampleJournal, sampleQuests } from '@/test/fixtures';
+import { closeSharedTable } from '@/state/shareStore';
+import { sampleClocks, sampleJournal, sampleQuests, shareRecord } from '@/test/fixtures';
 import type { Clock, Quest } from '@/types';
 import { JournalPanel } from './JournalPanel';
 import { resetImagesMock, withImages } from './testing/imagesMock';
 import { fakePicture, resetPictures, seedPictures } from './testing/imageStorageMock';
-import { seedGame } from './testing/seed';
+import { seedGame, seedShared } from './testing/seed';
 
 vi.mock('@/dm', () => import('./testing/dmMock'));
 vi.mock('@/images', () => import('./testing/imagesMock'));
@@ -300,5 +301,32 @@ describe('JournalPanel — gallery', () => {
     const { open } = renderGallery();
     await open();
     expect(screen.getByRole('status', { name: 'Loading the gallery' })).toBeInTheDocument();
+  });
+});
+
+describe('JournalPanel — a shared campaign while changes are off (C6)', () => {
+  const WORDS = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it('says why at the top, and the objectives wait, saying why', async () => {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const spies = seedGame();
+    seedShared(shareRecord(), { editsOff: WORDS });
+    render(
+      <MemoryRouter>
+        <JournalPanel />
+      </MemoryRouter>,
+    );
+    const journal = screen.getByRole('region', { name: 'Journal' });
+    expect(journal.firstElementChild).toHaveTextContent(WORDS);
+    const objective = screen.getByRole('checkbox', { name: 'Reach the lighthouse at low tide' });
+    expect(objective).toBeDisabled();
+    expect(objective).toHaveAccessibleDescription(WORDS);
+    await userEvent.setup().click(objective);
+    expect(spies.upsertQuest).not.toHaveBeenCalled();
   });
 });

@@ -45,6 +45,11 @@ export interface CharacterSheetProps {
   /** 'full' = tabs for everything (Play right rail / Sheet tab); 'compact' = vitals summary card. */
   variant?: 'full' | 'compact';
   editable?: boolean;
+  /**
+   * A shared campaign (C6, C8): why this sheet can't change here now (the other device answers, or the hero is played
+   * there). The sheet then reads as a sheet that isn't editable; a dialog already open stays open.
+   */
+  lock?: string | null;
 }
 
 type SheetTab = 'overview' | 'combat' | 'spells' | 'inventory' | 'features' | 'notes';
@@ -158,7 +163,9 @@ function focusSheet(sheet: HTMLElement | null): void {
   (sheet?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? sheet?.querySelector<HTMLElement>('button'))?.focus();
 }
 
-export function CharacterSheet({ character, variant = 'full', editable = false }: CharacterSheetProps) {
+export function CharacterSheet({ character, variant = 'full', editable: canEdit = false, lock = null }: CharacterSheetProps) {
+  // Locked, the controls that change the sheet go; the dialogs (canEdit) stay mounted, so an open one isn't lost.
+  const editable = canEdit && !lock;
   const edit = useSheetEdit(character.id);
   const logRoll = useLogRoll(character.id);
   const autoFail = useAutoFail(character.id);
@@ -169,7 +176,7 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
   const [choosing, setChoosing] = useState<SpellPicksTarget | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // The note and the badge read the class data: mounted only while a level's spell choices are marked open.
-  const picksOpen = editable && hasSpellPicks(character);
+  const picksOpen = canEdit && hasSpellPicks(character);
   const closeChoices = () => {
     // Closed now, so the dialog's own close has put focus back on the note that opened it, if that is still there; the
     // note is gone once its choices are made.
@@ -254,11 +261,11 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
       editable={editable}
       onLevelUp={editable ? () => setLevelingUp(true) : undefined}
       onShowTransformations={variant === 'full' ? () => setTab('features') : undefined}
-      note={picksOpen ? <SpellPicksNote character={character} onOpen={setChoosing} /> : undefined}
+      note={picksOpen && editable ? <SpellPicksNote character={character} onOpen={setChoosing} /> : undefined}
     />
   );
   const vitals = <VitalsPanel character={character} editable={editable} onEdit={onEdit} onRoll={onRoll ?? (() => undefined)} />;
-  const dialogs = editable && (
+  const dialogs = canEdit && (
     <>
       <ManualRollDialog manual={manualRoll} onSubmit={submitManual} onClose={() => setManualRoll(null)} />
       <LevelUpDialog open={levelingUp} onClose={() => setLevelingUp(false)} />
@@ -280,7 +287,7 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
   const tabs: { value: SheetTab; label: string; icon: ReactNode; badge?: ReactNode }[] = [
     { value: 'overview', label: 'Overview', icon: <UserRound className="size-4" aria-hidden /> },
     { value: 'combat', label: 'Combat', icon: <Swords className="size-4" aria-hidden /> },
-    { value: 'spells', label: 'Spells', icon: <Sparkles className="size-4" aria-hidden />, ...(picksOpen ? { badge: <SpellPicksBadge character={character} /> } : {}) },
+    { value: 'spells', label: 'Spells', icon: <Sparkles className="size-4" aria-hidden />, ...(picksOpen && editable ? { badge: <SpellPicksBadge character={character} /> } : {}) },
     { value: 'inventory', label: 'Inventory', icon: <Backpack className="size-4" aria-hidden /> },
     { value: 'features', label: 'Features', icon: <BookOpen className="size-4" aria-hidden /> },
     { value: 'notes', label: 'Notes', icon: <NotebookPen className="size-4" aria-hidden /> },

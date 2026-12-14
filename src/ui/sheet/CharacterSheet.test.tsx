@@ -5,8 +5,9 @@ import { useBuilderData } from '@/data';
 import { addAcSpell, endAcSpell, setConcentration } from '@/engine/character';
 import { generatePortrait } from '@/images';
 import { useGame } from '@/state/gameStore';
+import { closeSharedTable, useShare } from '@/state/shareStore';
 import { importedPlaceholder } from '@/lib/importedContent';
-import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero, shareRecord } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
 import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
 import { Toaster } from '@/ui/components/toast';
@@ -42,9 +43,17 @@ vi.mock('@/data', async () => {
   };
 });
 
-function Harness({ editable = true, variant = 'full' as const }: { editable?: boolean; variant?: 'full' | 'compact' }) {
+function Harness({
+  editable = true,
+  variant = 'full' as const,
+  lock = null,
+}: {
+  editable?: boolean;
+  variant?: 'full' | 'compact';
+  lock?: string | null;
+}) {
   const character = useGame((s) => s.character);
-  return character ? <CharacterSheet character={character} editable={editable} variant={variant} /> : null;
+  return character ? <CharacterSheet character={character} editable={editable} variant={variant} lock={lock} /> : null;
 }
 
 const notices = () => vi.mocked(useGame.getState().queueDmNotice).mock.calls.map(([text]) => text);
@@ -1814,5 +1823,62 @@ describe('CharacterSheet — two heroes', () => {
       ['The player rolled arcana check on their own: 20 (d20 (15) + 5 = 20).'],
     ]);
     expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).not.toHaveProperty('characterId');
+  });
+});
+
+describe('CharacterSheet — a shared campaign (C6, C8)', () => {
+  const OTHER = "Linnet Corbie's player changes this sheet on the other device.";
+
+  /** This device ('device-a') plays Mira Voss; 'device-b' plays Linnet Corbie. */
+  function seedTable(character = sampleCharacter(), campaign = samplePartyCampaign(), editsOff: string | null = null) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    resetFakeGame({ campaign, character, party: [sampleCharacter(), sampleSecondHero()] });
+    useShare.setState({ campaignId: 'camp-1', ready: true, record: shareRecord(), editsOff });
+  }
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it('reads as a sheet that is not editable while locked, and a dialog already open stays open', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Level up' }));
+    expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
+
+    rerender(<Harness lock={OTHER} />);
+    expect(screen.queryByRole('button', { name: 'Damage' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Roll / })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Inspiration' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
+  });
+
+  it("turns Level up off with the words while the other device answers, and for the other device's hero", () => {
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    seedTable(sampleCharacter(), samplePartyCampaign(), words);
+    const { unmount } = render(<LevelUpDialog open onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAccessibleDescription(words);
+    unmount();
+
+    seedTable(sampleSecondHero());
+    render(<LevelUpDialog open onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAccessibleDescription(OTHER);
+  });
+
+  it("makes Level up the primary button once the DM marks this level ready (levelUpAt)", () => {
+    seedTable(sampleCharacter(), samplePartyCampaign({ party: [{ characterId: 'char-1', levelUpAt: 3 }, { characterId: 'char-2' }] }));
+    const { unmount } = render(<Harness />);
+    const button = screen.getByRole('button', { name: 'Level up' });
+    expect(button).toHaveAttribute('title', 'Level up ready');
+    expect(button.className).toMatch(/bg-accent/);
+    unmount();
+
+    // A mark from an earlier level counts for nothing (milestone levelling: no XP cue either).
+    seedTable(sampleCharacter(), samplePartyCampaign({ party: [{ characterId: 'char-1', levelUpAt: 2 }, { characterId: 'char-2' }] }));
+    render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAttribute('title', 'Level up');
   });
 });

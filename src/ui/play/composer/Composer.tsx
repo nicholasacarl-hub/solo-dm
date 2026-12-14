@@ -6,6 +6,7 @@ import { Button } from '@/ui/components/ui';
 import { cancelDm, isBusyPhase, sendToDm } from '../dmStatus';
 import { withOocPrefix } from '../format';
 import { usePlayView } from '../playView';
+import { sendOff, useTableStatus } from '../share/useTableStatus';
 import { useSpeaker } from '../speaker';
 import { useIsTouch } from '../useMediaQuery';
 import { QuickActions } from './QuickActions';
@@ -40,6 +41,9 @@ export function Composer() {
   const seenFocusRequest = useRef(focusRequest);
   const inputId = useId();
   const hintId = useId();
+  // A shared campaign (C5): Send waits for the status line's "ready" row, whose lead says why; the box stays editable.
+  const off = sendOff(useTableStatus());
+  const offId = useId();
 
   // Grow with the text.
   useLayoutEffect(() => {
@@ -75,7 +79,7 @@ export function Composer() {
     const typed = text.trim();
     // An empty Send on the hero's map turn: the hero's moves speak for themselves (in character).
     const words = typed || moveWords;
-    if (!words || busy) return;
+    if (!words || busy || off !== null) return;
     setText('');
     const ok = await sendToDm(typed && ooc ? withOocPrefix(typed) : words);
     // The DM refused the message (e.g. no session yet): give the typed words back.
@@ -155,13 +159,19 @@ export function Composer() {
             <Button
               variant="primary"
               size="sm"
-              disabled={!canSend}
+              disabled={!canSend || off !== null}
               onClick={() => void send()}
-              title={!text.trim() && moveWords ? `Send “${moveWords}”` : undefined}
+              title={off ?? (!text.trim() && moveWords ? `Send “${moveWords}”` : undefined)}
+              aria-describedby={off ? offId : undefined}
               icon={<SendHorizontal className="size-4" aria-hidden />}
             >
               Send
             </Button>
+          )}
+          {off && !busy && (
+            <span id={offId} className="sr-only">
+              {off}
+            </span>
           )}
         </div>
       </div>
