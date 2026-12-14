@@ -5,8 +5,9 @@ import { useBuilderData } from '@/data';
 import { addAcSpell, endAcSpell, setConcentration } from '@/engine/character';
 import { generatePortrait } from '@/images';
 import { useGame } from '@/state/gameStore';
+import { closeSharedTable, useShare } from '@/state/shareStore';
 import { importedPlaceholder } from '@/lib/importedContent';
-import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero, shareRecord } from '@/test/fixtures';
 import { GLOAMWOOD_TITLE, SRD_BUILDER_DATA, importedRef } from '@/test/structuredFixtures';
 import type { BuilderData, Character, Feature, InventoryItem, KnownSpell, Transformation } from '@/types';
 import { Toaster } from '@/ui/components/toast';
@@ -42,9 +43,17 @@ vi.mock('@/data', async () => {
   };
 });
 
-function Harness({ editable = true, variant = 'full' as const }: { editable?: boolean; variant?: 'full' | 'compact' }) {
+function Harness({
+  editable = true,
+  variant = 'full' as const,
+  lock = null,
+}: {
+  editable?: boolean;
+  variant?: 'full' | 'compact';
+  lock?: string | null;
+}) {
   const character = useGame((s) => s.character);
-  return character ? <CharacterSheet character={character} editable={editable} variant={variant} /> : null;
+  return character ? <CharacterSheet character={character} editable={editable} variant={variant} lock={lock} /> : null;
 }
 
 const notices = () => vi.mocked(useGame.getState().queueDmNotice).mock.calls.map(([text]) => text);
@@ -1814,5 +1823,114 @@ describe('CharacterSheet — two heroes', () => {
       ['The player rolled arcana check on their own: 20 (d20 (15) + 5 = 20).'],
     ]);
     expect(vi.mocked(useGame.getState().appendLog).mock.calls[0][0]).not.toHaveProperty('characterId');
+  });
+});
+
+describe('CharacterSheet — a shared campaign (C6, C8)', () => {
+  const OTHER = "Linnet Corbie's player changes this sheet on the other device.";
+
+  /** This device ('device-a') plays Mira Voss; 'device-b' plays Linnet Corbie. */
+  function seedTable(character = sampleCharacter(), campaign = samplePartyCampaign(), editsOff: string | null = null) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    resetFakeGame({ campaign, character, party: [sampleCharacter(), sampleSecondHero()] });
+    useShare.setState({ campaignId: 'camp-1', ready: true, record: shareRecord(), editsOff });
+  }
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it('keeps its controls while locked, disabled, and a dialog already open stays open', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Level up' }));
+    expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
+
+    rerender(<Harness lock={OTHER} />);
+    expect(screen.getByRole('button', { name: 'Damage' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: /^Roll / })[0]).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Inspiration' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Wizard 3 → 4/ })).toBeInTheDocument();
+  });
+
+  it('shows the same controls locked as ready, on every tab, each disabled with the words as its description', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    const buttons = () => screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    const ready = buttons();
+    rerender(<Harness lock={OTHER} />);
+    // Nothing comes or goes when the other device takes or releases a turn: the layout stays.
+    expect(buttons()).toEqual(ready);
+    const off = (control: HTMLElement) => {
+      expect(control).toBeDisabled();
+      expect(control).toHaveAccessibleDescription(OTHER);
+    };
+    for (const name of ['Level up', 'Adjust hit point maximum', 'Damage', 'Heal', 'Temp', 'Inspiration']) off(screen.getByRole('button', { name }));
+    off(screen.getByRole('spinbutton', { name: 'Amount of damage or healing' }));
+    screen.getAllByRole('button', { name: /^(Roll|Set exhaustion) / }).forEach(off);
+
+    await user.click(screen.getByRole('tab', { name: /Combat/ }));
+    screen.getAllByRole('button', { name: /^Roll Dagger / }).forEach(off);
+    off(screen.getByRole('combobox', { name: 'Add a condition' }));
+    await user.click(screen.getByRole('tab', { name: /Spells/ }));
+    off(screen.getByRole('button', { name: '1st level slots 1 of 4: available — mark as used' }));
+    off(screen.getByRole('checkbox', { name: 'Prepared: Magic Missile' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Prepared: Magic Missile' }));
+    await user.click(screen.getByRole('tab', { name: /Inventory/ }));
+    off(screen.getByRole('button', { name: 'One more Dagger' }));
+    off(screen.getByRole('spinbutton', { name: 'Gold pieces' }));
+    off(screen.getByRole('textbox', { name: 'Item name' }));
+    await user.click(screen.getByRole('tab', { name: /Features/ }));
+    screen.getAllByRole('button', { name: /^Arcane Recovery uses / }).forEach(off);
+    // The Notes tab's fields: NotesPanel.test.tsx (it needs the real engine).
+    expect(useGame.getState().updateCharacter).not.toHaveBeenCalled();
+    expect(notices()).toEqual([]);
+  });
+
+  it("keeps an open dialog's values while locked: Apply waits, saying why", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Adjust hit point maximum' }));
+    const dialog = screen.getByRole('dialog', { name: 'Hit point maximum' });
+    await user.type(within(dialog).getByLabelText('By'), '5');
+    await user.type(within(dialog).getByLabelText('Name'), 'Aid');
+    await user.click(within(dialog).getByRole('radio', { name: /At the end of a Long Rest/ }));
+
+    rerender(<Harness lock={OTHER} />);
+    const apply = within(dialog).getByRole('button', { name: 'Apply' });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription(OTHER);
+    await user.click(apply);
+    expect(useGame.getState().updateCharacter).not.toHaveBeenCalled();
+    expect(within(dialog).getByLabelText('By')).toHaveValue(5);
+  });
+
+  it("turns Level up off with the words while the other device answers, and for the other device's hero", () => {
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    seedTable(sampleCharacter(), samplePartyCampaign(), words);
+    const { unmount } = render(<LevelUpDialog open onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAccessibleDescription(words);
+    unmount();
+
+    seedTable(sampleSecondHero());
+    render(<LevelUpDialog open onClose={() => undefined} />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAccessibleDescription(OTHER);
+  });
+
+  it("makes Level up the primary button once the DM marks this level ready (levelUpAt)", () => {
+    seedTable(sampleCharacter(), samplePartyCampaign({ party: [{ characterId: 'char-1', levelUpAt: 3 }, { characterId: 'char-2' }] }));
+    const { unmount } = render(<Harness />);
+    const button = screen.getByRole('button', { name: 'Level up' });
+    expect(button).toHaveAttribute('title', 'Level up ready');
+    expect(button.className).toMatch(/bg-accent/);
+    unmount();
+
+    // A mark from an earlier level counts for nothing (milestone levelling: no XP cue either).
+    seedTable(sampleCharacter(), samplePartyCampaign({ party: [{ characterId: 'char-1', levelUpAt: 2 }, { characterId: 'char-2' }] }));
+    render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Level up' })).toHaveAttribute('title', 'Level up');
   });
 });

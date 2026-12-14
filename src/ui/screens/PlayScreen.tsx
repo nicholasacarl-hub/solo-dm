@@ -1,7 +1,8 @@
 /**
  * Route #/play/:id — the table. Claims the campaign for this tab (one tab at a time may play a
  * campaign), loads it (and unloads it on the way out), sends players without a character to the
- * builder, and asks the DM to begin or resume the session once.
+ * builder, and asks the DM to begin or resume the session once. A shared campaign (C11) also opens its shared table,
+ * and its arrival only finishes this device's own unfinished turn, once the table's first look at GitHub is done.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
@@ -10,11 +11,15 @@ import { useShallow } from 'zustand/react/shallow';
 import { dm } from '@/dm';
 import { awaitingSecondHero } from '@/engine/party';
 import { useGame, whenPersisted } from '@/state/gameStore';
+import { closeSharedTable, onShareNotice, onTurnLost, openSharedTable, takeWordsBack, useShare } from '@/state/shareStore';
 import { acquireCampaignLock, type CampaignLock } from '@/storage';
+import { isSharedCampaign } from '@/storage/party/shareState';
+import { toast } from '@/ui/components/toast';
 import { Button, EmptyState, Spinner } from '@/ui/components/ui';
 import { runDm, waitForDmIdle } from '@/ui/play/dmStatus';
 import { errorMessage } from '@/ui/play/format';
 import { PlayTable } from '@/ui/play/PlayTable';
+import { usePlayView } from '@/ui/play/playView';
 import { useDocumentTitle } from '@/ui/shell/Page';
 
 /** dm.isBusy() as a safe boolean for effects (an effect has nowhere useful to throw to). */
@@ -52,9 +57,10 @@ async function whenDmIdle(timeoutMs: number, isCancelled: () => boolean): Promis
 /**
  * Call dm.beginOrResume() once per arrival at the table (StrictMode-safe), after any in-flight DM
  * work. `arrival` names one: the campaign id, plus a counter that moves when this tab takes the
- * campaign back from another tab (which may have ended or started a session meanwhile).
+ * campaign back from another tab (which may have ended or started a session meanwhile). A shared campaign's arrival
+ * (`shared`) is `beginOrResume({ arrival: true })`: it never starts a session or a reply (B3).
  */
-function useBeginOrResume(arrival: string | null): void {
+function useBeginOrResume(arrival: string | null, shared: boolean): void {
   const begunFor = useRef<string | null>(null);
   useEffect(() => {
     if (!arrival || begunFor.current === arrival) return;
@@ -64,7 +70,7 @@ function useBeginOrResume(arrival: string | null): void {
       // Marked only when the call is made, so a cancelled wait (unmount, reload) can try again.
       begunFor.current = arrival;
       try {
-        await dm.beginOrResume();
+        await (shared ? dm.beginOrResume({ arrival: true }) : dm.beginOrResume());
       } catch (err) {
         // Let a later render try again (e.g. the campaign was mid-reload), unless we've left.
         if (begunFor.current === arrival) begunFor.current = null;
@@ -74,7 +80,43 @@ function useBeginOrResume(arrival: string | null): void {
     return () => {
       cancelled = true;
     };
-  }, [arrival]);
+  }, [arrival, shared]);
+}
+
+/**
+ * The shared table's listeners (C11): another device took the turn this one was running (stop the run and wait for
+ * it), and the notices of a lost move, whose words go back in the message box. Returns the unsubscribe.
+ */
+function listenToTable(): () => void {
+  const stopLost = onTurnLost(async () => {
+    dm.abandonTurn();
+    await whenDmIdle(30_000, () => false);
+  });
+  const stopNotices = onShareNotice((notice) => {
+    toast.error(notice.text);
+    if (!notice.wordsBack) return;
+    const words = takeWordsBack();
+    if (words) usePlayView.getState().appendToDraft(words);
+  });
+  return () => {
+    stopLost();
+    stopNotices();
+  };
+}
+
+/** While a move of this device is still on its way to GitHub, the browser asks before the page closes. */
+function useLeaveGuard(campaignId: string | undefined): void {
+  const sending = useShare((v) => v.campaignId !== null && v.campaignId === campaignId && (v.publishing || v.unsent));
+  useEffect(() => {
+    if (!sending) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Older browsers ask only when the event's returnValue is set.
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [sending]);
 }
 
 /** Used when locking itself fails: playing on beats locking the player out of their campaign. */
@@ -120,6 +162,14 @@ export function PlayScreen() {
       console.error('[PlayScreen] Could not claim the campaign for this tab:', err);
       return UNLOCKED;
     });
+    // A shared campaign's table, open here from its load until the way out (its listeners with it).
+    let table: (() => void) | null = null;
+    const closeTable = () => {
+      if (!table) return;
+      table();
+      table = null;
+      closeSharedTable();
+    };
     claim
       .then((lock) => {
         if (!active) return;
@@ -133,6 +183,7 @@ export function PlayScreen() {
         // Another tab took over: stop the DM and step back before this tab writes anything else.
         void lock.lost.then(() => {
           if (!active) return;
+          closeTable();
           stopDm();
           useGame.getState().unloadCampaign();
           setReadyId(null);
@@ -142,13 +193,20 @@ export function PlayScreen() {
           .getState()
           .loadCampaign(id)
           .then(() => {
-            if (active) setReadyId(id);
+            if (!active) return;
+            // Opened before the table shows, so the table never shows a shared campaign as one of this device's own.
+            if (isSharedCampaign(id)) {
+              table = listenToTable();
+              openSharedTable(id);
+            }
+            setReadyId(id);
           });
       })
       .catch((err: unknown) => setFailure({ id, message: errorMessage(err) }));
     return () => {
       active = false;
       setReadyId(null);
+      closeTable();
       stopDm();
       useGame.getState().unloadCampaign();
       // Let go once this tab's last writes are saved, so a tab that takes over reads all of them.
@@ -160,7 +218,11 @@ export function PlayScreen() {
   const loaded = Boolean(id) && state === 'held' && readyId === id && loadedId === id && !loading;
   // A campaign waiting for its second hero starts no session ("Start without them" ends the wait).
   const waiting = useGame((s) => awaitingSecondHero(s.campaign) && s.activeSession === null);
-  useBeginOrResume(loaded && hasCharacter && !waiting && id ? `${id}#${attempt}` : null);
+  // A shared campaign arrives once its table's first look at GitHub is done (C11).
+  const shared = useShare((v) => v.campaignId !== null && v.campaignId === id);
+  const tableReady = useShare((v) => v.campaignId !== null && v.campaignId === id && v.ready);
+  useBeginOrResume(loaded && hasCharacter && !waiting && id && (!shared || tableReady) ? `${id}#${attempt}` : null, shared);
+  useLeaveGuard(id);
 
   const error =
     failure && failure.id === id ? failure.message : id && storeCampaignId === id && !loading ? loadError : null;

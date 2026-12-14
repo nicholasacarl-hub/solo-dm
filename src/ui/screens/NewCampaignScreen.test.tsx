@@ -181,6 +181,16 @@ describe('NewCampaignScreen', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/campaign/camp-new/character');
   });
 
+  it('points two devices to Share: the two-hero hint says how (C11)', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.type(screen.getByLabelText('Campaign name'), 'Two Lanterns');
+    expect(screen.getByRole('group', { name: 'One hero or two?' })).toHaveTextContent(
+      'Two players take turns at this device, each playing a hero of their own. Playing on two devices instead? Pick One ' +
+        'hero, then Share the campaign from its card: the second player builds a hero on their own device.',
+    );
+  });
+
   it('creates a campaign for one hero by default: no twoHeroes key, and the summary says one', async () => {
     vi.mocked(createCampaign).mockResolvedValue(sampleCampaign({ id: 'camp-new', status: 'setup', characterId: null }));
     const user = userEvent.setup();

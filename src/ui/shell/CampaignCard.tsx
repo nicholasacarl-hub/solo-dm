@@ -1,8 +1,12 @@
-/** A save-slot card on the Home screen. */
-import { useId, useState } from 'react';
+/**
+ * A save-slot card on the Home screen. A shared campaign's card names its repository, and its Delete removes the
+ * campaign from this device only.
+ */
+import { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Clock, Copy, Download, Loader2, Play, ScrollText, Trash2, UserPlus } from 'lucide-react';
+import { Clock, Copy, Download, Loader2, Play, ScrollText, Share2, Trash2, UserPlus, Users } from 'lucide-react';
 import { awaitingSecondHero } from '@/engine/party';
+import { useGame } from '@/state/gameStore';
 import { downloadCampaign, duplicateCampaign, type CampaignSummary, type ExportReport } from '@/storage';
 import { Badge, IconButton } from '@/ui/components/ui';
 import { ButtonLink } from '@/ui/components/ButtonLink';
@@ -11,6 +15,8 @@ import { toast } from '@/ui/components/toast';
 import { DEFAULT_COVER_COLOR, DEFAULT_COVER_EMOJI, coverTint } from './campaignOptions';
 import { characterLine, errorMessage, formatRelativeTime, plural } from './format';
 import { askToKeepSaves } from './persistentStorage';
+import { RemoveSharedDialog } from './share/RemoveSharedDialog';
+import { campaignShare } from './share/shareInfo';
 
 /**
  * The toast after an export (spec §7.3): "Saved “The Drowned Lantern”. Text from “The Gloamwood Almanac”
@@ -42,15 +48,30 @@ function Portrait({ portrait }: { portrait?: string }) {
   );
 }
 
+/** Drop a removed campaign from memory so the Play screen can't show stale data. */
+function unloadIfLoaded(campaignId: string): void {
+  try {
+    const game = useGame.getState();
+    if (game.campaignId === campaignId) game.unloadCampaign();
+  } catch {
+    // The game store is optional here; nothing to unload.
+  }
+}
+
 export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; onDelete: () => void }) {
   const titleId = useId();
   const navigate = useNavigate();
   const { campaign, character } = summary;
   const [working, setWorking] = useState<'duplicate' | 'export' | null>(null);
+  const [removing, setRemoving] = useState(false);
   const color = campaign.coverColor || DEFAULT_COVER_COLOR;
   const others = summary.otherHeroes ?? [];
   // A campaign made for two heroes whose second hero isn't built yet.
   const waiting = awaitingSecondHero(campaign);
+  // This device's own record (no request): shared campaigns name their repository; a damaged record says "Shared".
+  const share = campaignShare(campaign.id);
+  const shared = share.kind !== 'none';
+  const removeTarget = useMemo(() => (removing ? { id: campaign.id, name: campaign.name } : null), [removing, campaign.id, campaign.name]);
 
   const run = async (kind: 'duplicate' | 'export') => {
     setWorking(kind);
@@ -109,6 +130,14 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
               <span className="line-clamp-2 min-w-0">Second hero not built yet</span>
             </p>
           )}
+          {shared && (
+            <p className="mt-1 flex min-w-0 items-start gap-1.5 text-sm text-muted">
+              <Users className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {share.kind === 'shared' ? `Shared · ${share.record.owner}/${share.record.repo}` : 'Shared'}
+              </span>
+            </p>
+          )}
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
               <Clock className="size-3.5" aria-hidden />
@@ -121,7 +150,8 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
           </p>
         </div>
       </div>
-      <div className="flex items-center gap-1 border-t border-border px-3 py-2.5">
+      {/* Wraps at the narrowest phone widths rather than clip the last action. */}
+      <div className="flex flex-wrap items-center gap-1 border-t border-border px-3 py-2.5">
         <ButtonLink
           to={continuePath(campaign)}
           variant="primary"
@@ -133,8 +163,9 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
           Continue
         </ButtonLink>
         <div className="ml-auto flex items-center gap-0.5">
-          {/* Shown for every one-hero campaign: with a session in progress, the builder says to end it first. */}
-          {character && others.length === 0 && !waiting && (
+          {/* Shown for every one-hero campaign: with a session in progress, the builder says to end it first. A shared
+              campaign's second player builds a hero through Join instead. */}
+          {character && others.length === 0 && !waiting && !shared && (
             <IconButton
               label={`Add a second hero to ${campaign.name}`}
               size="sm"
@@ -160,11 +191,37 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
           >
             {working === 'export' ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
           </IconButton>
-          <IconButton label={`Delete ${campaign.name}`} size="sm" disabled={working !== null} onClick={onDelete}>
-            <Trash2 className="size-4" aria-hidden />
+          <IconButton
+            label={shared ? `Share details for ${campaign.name}` : `Share ${campaign.name} with a second device`}
+            size="sm"
+            disabled={working !== null}
+            onClick={() => navigate(`/campaign/${campaign.id}/share`)}
+          >
+            <Share2 className="size-4" aria-hidden />
           </IconButton>
+          {shared ? (
+            <IconButton
+              label={`Remove ${campaign.name} from this device`}
+              size="sm"
+              disabled={working !== null}
+              onClick={() => setRemoving(true)}
+            >
+              <Trash2 className="size-4" aria-hidden />
+            </IconButton>
+          ) : (
+            <IconButton label={`Delete ${campaign.name}`} size="sm" disabled={working !== null} onClick={onDelete}>
+              <Trash2 className="size-4" aria-hidden />
+            </IconButton>
+          )}
         </div>
       </div>
+      {shared && (
+        <RemoveSharedDialog
+          target={removeTarget}
+          onClose={() => setRemoving(false)}
+          onRemoved={() => unloadIfLoaded(campaign.id)}
+        />
+      )}
     </article>
   );
 }

@@ -31,6 +31,10 @@ export function WaitingForSecondHero() {
           Start without them
         </Button>
       </div>
+      {/* The way in to two devices (C11): the share page. */}
+      <Link to={`/campaign/${campaignId}/share`} className="text-sm text-muted underline hover:text-text">
+        Playing on two devices? Share this campaign
+      </Link>
     </div>
   );
 }

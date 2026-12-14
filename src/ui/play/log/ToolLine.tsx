@@ -33,6 +33,7 @@ import { Markdown } from '@/ui/components/Markdown';
 import { HomebrewViewer } from '../HomebrewViewer';
 import { findHomebrewInText, homebrewNameFromSummary, isHomebrewLine, vetoHomebrew } from '../homebrew';
 import { usePlayView } from '../playView';
+import { useEditsOff } from '../share/useEditsOff';
 import { useIsTouch } from '../useMediaQuery';
 
 const ICONS: Record<ToolActivityIcon, { Icon: LucideIcon; tone: string }> = {
@@ -196,6 +197,9 @@ function HomebrewActions({ entry }: { entry: ToolLogEntry }) {
   const homebrew = useGame((s) => s.homebrew);
   const [viewing, setViewing] = useState(false);
   const [vetoed, setVetoed] = useState(false);
+  // A shared campaign: why a veto (a note for the DM, saved with the campaign) can't be made here now (C6), or null.
+  const off = useEditsOff();
+  const offId = useId();
   const match = (entry.refId ? homebrew.find((h) => h.id === entry.refId) : undefined) ?? findHomebrewInText(entry.summary, homebrew);
   const name = match?.name ?? homebrewNameFromSummary(entry.summary);
 
@@ -218,12 +222,19 @@ function HomebrewActions({ entry }: { entry: ToolLogEntry }) {
         <button
           type="button"
           onClick={veto}
-          disabled={vetoed}
+          disabled={vetoed || off !== null}
+          title={vetoed ? undefined : (off ?? undefined)}
+          aria-describedby={!vetoed && off ? offId : undefined}
           className="rounded-md px-1.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
           aria-label={vetoed ? `Vetoed homebrew ${name}` : `Veto homebrew ${name}`}
         >
           {vetoed ? 'Vetoed' : 'Veto'}
         </button>
+        {!vetoed && off && (
+          <span id={offId} className="sr-only">
+            {off}
+          </span>
+        )}
       </span>
       <HomebrewViewer
         open={viewing}

@@ -15,6 +15,8 @@ export interface OptionCardOption<T extends string> {
   icon?: ReactNode;
   /** Right-aligned extra, e.g. a "Recommended" badge or a price. */
   aside?: ReactNode;
+  /** Shown but can't be picked now (its description says why). */
+  disabled?: boolean;
 }
 
 const columnClasses = {
@@ -58,6 +60,7 @@ export function OptionCards<T extends string>({
               'group relative flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 transition-colors',
               'hover:border-faint has-[:checked]:border-accent has-[:checked]:bg-accent-soft/40',
               'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
+              'has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 has-[:disabled]:hover:border-border',
             )}
           >
             <input
@@ -65,6 +68,7 @@ export function OptionCards<T extends string>({
               name={group}
               value={option.value}
               checked={value === option.value}
+              disabled={option.disabled}
               onChange={() => onChange(option.value)}
               className="sr-only"
             />

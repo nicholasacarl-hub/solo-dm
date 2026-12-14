@@ -1,7 +1,7 @@
 /** Route: #/ — save slots (one card per campaign), first-run welcome, import/export. */
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { HardDrive, Plus, Upload } from 'lucide-react';
+import { HardDrive, Plus, Upload, Users } from 'lucide-react';
 import { deleteCampaign, useCampaignList, type CampaignSummary } from '@/storage';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
@@ -26,6 +26,9 @@ export function HomeScreen() {
         description="Each campaign is a save slot with its own hero, history and table rules."
         actions={
           <>
+            <ButtonLink to="/join" variant="ghost" icon={<Users className="size-4" aria-hidden />}>
+              Join a shared campaign
+            </ButtonLink>
             <Button icon={<Upload className="size-4" aria-hidden />} loading={importer.busy} onClick={importer.openPicker}>
               Import save
             </Button>

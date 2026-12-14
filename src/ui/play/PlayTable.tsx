@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { Swords } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { dm } from '@/dm';
@@ -23,6 +23,12 @@ import { usePlayView } from './playView';
 import { RulesPanel } from './RulesPanel';
 import { SceneCard } from './SceneCard';
 import { AddSecondHeroLink, WaitingForSecondHero } from './SecondHero';
+import { SharedWaiting } from './share/SharedWaiting';
+import { useIsSharedTable } from './share/table';
+import { TableStatus } from './share/TableStatus';
+import { useHeroEditsOff, usePlayedElsewhere } from './share/useEditsOff';
+import { useTableDraft } from './share/useTableDraft';
+import { sendOff, useTableStatus } from './share/useTableStatus';
 import { useIsDesktop } from './useMediaQuery';
 
 /**
@@ -31,6 +37,9 @@ import { useIsDesktop } from './useMediaQuery';
  */
 export function PlayTable() {
   const isDesktop = useIsDesktop();
+  // A shared campaign keeps the message box in this browser (C7), so a reload keeps the message.
+  const campaignId = useGame((s) => s.campaignId);
+  useTableDraft(useIsSharedTable() ? campaignId : null);
   useEffect(() => () => usePlayView.getState().reset(), []);
   useMapPlanExpiry();
   return (
@@ -155,11 +164,19 @@ function MobileTable() {
 
 function SheetPanel() {
   const character = useGame((s) => s.character);
+  // A shared campaign: why this sheet can't change here now (C6), the other hero's sheet included (C8).
+  const lock = useHeroEditsOff(character?.id);
+  const elsewhere = usePlayedElsewhere(character?.id);
   if (!character) return null;
   return (
     <PanelBoundary name="character sheet">
       <HeroSwitcher />
-      <CharacterSheet character={character} variant="full" editable />
+      {elsewhere ? (
+        <p className="mb-3 text-sm text-muted">{`${elsewhere} is played on the other device: you can read ${elsewhere}'s sheet here.`}</p>
+      ) : (
+        lock && <p className="mb-3 text-sm text-muted">{lock}</p>
+      )}
+      <CharacterSheet character={character} variant="full" editable lock={lock} />
     </PanelBoundary>
   );
 }
@@ -186,11 +203,22 @@ function StoryFooter() {
       waiting: awaitingSecondHero(s.campaign),
     })),
   );
+  // A shared campaign (C4, C11): the status line above, and the second player builds their hero on their own device.
+  const shared = useIsSharedTable();
   return (
     <>
       <DmActivityBar />
+      {shared && <TableStatus />}
       {!hasSession && !busy ? (
-        waiting ? <WaitingForSecondHero /> : <NextSessionCard ended={sessionCount} />
+        waiting ? (
+          shared ? (
+            <SharedWaiting />
+          ) : (
+            <WaitingForSecondHero />
+          )
+        ) : (
+          <NextSessionCard ended={sessionCount} shared={shared} />
+        )
       ) : (
         <Composer />
       )}
@@ -198,7 +226,10 @@ function StoryFooter() {
   );
 }
 
-function NextSessionCard({ ended }: { ended: number }) {
+function NextSessionCard({ ended, shared }: { ended: number; shared: boolean }) {
+  // A shared campaign: the start button waits for the "No session in progress." row (C5).
+  const off = sendOff(useTableStatus());
+  const offId = useId();
   return (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-5 text-center shadow-card">
       <p className="text-sm text-muted">
@@ -206,10 +237,21 @@ function NextSessionCard({ ended }: { ended: number }) {
           ? `Session ${ended} is over. Take a break, or pick up where you left off.`
           : 'Your first session is ready to begin.'}
       </p>
-      <Button variant="primary" onClick={() => void runDm(() => dm.beginOrResume())}>
+      <Button
+        variant="primary"
+        disabled={off !== null}
+        title={off ?? undefined}
+        aria-describedby={off ? offId : undefined}
+        onClick={() => void runDm(() => dm.beginOrResume())}
+      >
         {ended > 0 ? `Start session ${ended + 1}` : 'Begin the adventure'}
       </Button>
-      <AddSecondHeroLink />
+      {off && (
+        <span id={offId} className="sr-only">
+          {off}
+        </span>
+      )}
+      {!shared && <AddSecondHeroLink />}
     </div>
   );
 }

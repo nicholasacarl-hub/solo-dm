@@ -417,7 +417,10 @@ function PremiseStep({
 
       <SegmentedField
         legend="One hero or two?"
-        hint="Two players take turns at this device, each playing a hero of their own."
+        hint={
+          'Two players take turns at this device, each playing a hero of their own. Playing on two devices instead? ' +
+          'Pick One hero, then Share the campaign from its card: the second player builds a hero on their own device.'
+        }
         value={draft.twoHeroes ? 'two' : 'one'}
         onChange={(v) => onDraft({ twoHeroes: v === 'two' })}
         options={[

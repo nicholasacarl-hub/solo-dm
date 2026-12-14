@@ -1,18 +1,35 @@
 import './testing/setup';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGame, type GameStoreState } from '@/state/gameStore';
-import { sampleCampaign, sampleCombat, sampleCompanions, sampleParty, samplePartyCampaign, samplePartyCombat } from '@/test/fixtures';
+import { closeSharedTable, useShare } from '@/state/shareStore';
+import {
+  sampleCampaign,
+  sampleCharacter,
+  sampleCombat,
+  sampleCompanions,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleSecondHero,
+  sampleSettings,
+  sharedHead,
+  shareRecord,
+} from '@/test/fixtures';
 import type { Combatant, CombatState, Companion, CompendiumEntry } from '@/types';
 import { PartyPanel } from './PartyPanel';
-import { seedGame } from './testing/seed';
+import { seedGame, seedShared } from './testing/seed';
 
 /** The rules index the panel reads stat blocks from: null while it builds. */
-const mocks = vi.hoisted(() => ({ index: null as { get: (id: string) => CompendiumEntry | undefined } | null }));
+const mocks = vi.hoisted(() => ({ index: null as { get: (id: string) => CompendiumEntry | undefined } | null, setBothHere: vi.fn() }));
 
 vi.mock('@/engine', () => import('./testing/engineMock'));
 vi.mock('@/data', () => ({ useRulesIndex: () => mocks.index }));
+vi.mock('@/state/shareStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/state/shareStore')>()),
+  setBothHere: mocks.setBothHere,
+}));
 
 /** The Mastiff as the rules index holds it: an excerpt of its entry in public/srd/compendium.json (SRD 5.2.1). */
 const mastiff: CompendiumEntry = {
@@ -266,5 +283,128 @@ describe('PartyPanel — two heroes', () => {
     const heroes = screen.getByRole('list', { name: 'Heroes' });
     const companions = screen.getByRole('list', { name: 'Companions' });
     expect(heroes.compareDocumentPosition(companions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('PartyPanel — a shared campaign (C8)', () => {
+  /** This device ('device-a') plays Mira Voss (level 3); 'device-b' plays Linnet Corbie. */
+  function seedTable(opts: { campaign?: Partial<Parameters<typeof samplePartyCampaign>[0]>; party?: GameStoreState['party']; seats?: Record<string, string> } = {}) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2, ...opts.campaign }), party: opts.party ?? sampleParty(), combat: null });
+    seedShared(shareRecord({ file: sharedHead(opts.seats ? { seats: opts.seats } : {}) }));
+    const view = render(<PartyPanel />);
+    return { spies, view, user: userEvent.setup() };
+  }
+  const row = (name: string) => screen.getByRole('switch', { name: `${name} is away` }).closest('li')!;
+
+  beforeEach(() => mocks.setBothHere.mockReset());
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+  });
+
+  it('says where each hero is played', () => {
+    const { view } = seedTable();
+    expect(within(row('Mira Voss')).getByText('Played here')).toBeInTheDocument();
+    expect(within(row('Linnet Corbie')).getByText('Played on the other device')).toBeInTheDocument();
+    view.unmount();
+
+    seedTable({ seats: { 'device-a': 'char-1' } });
+    expect(within(row('Linnet Corbie')).getByText('Not played on any device yet')).toBeInTheDocument();
+    // No hero on another device: nothing to play here instead.
+    expect(screen.queryByRole('switch', { name: 'Both heroes played here' })).not.toBeInTheDocument();
+  });
+
+  it('Both here: a switch while the other hero is played on another device', async () => {
+    const { user } = seedTable();
+    const both = screen.getByRole('switch', { name: 'Both heroes played here' });
+    expect(both).not.toBeChecked();
+    expect(both).toHaveAccessibleDescription(
+      "Turn this on while the second player sits at this device: Linnet Corbie's rolls, death saving throws and level-ups " +
+        'then happen here. It turns off when you leave the table.',
+    );
+    await user.click(both);
+    expect(mocks.setBothHere).toHaveBeenCalledExactlyOnceWith(true);
+
+    act(() => useShare.setState({ bothHere: true }));
+    expect(screen.getByRole('switch', { name: 'Both heroes played here' })).toBeChecked();
+    expect(within(row('Linnet Corbie')).getByText('Played here')).toBeInTheDocument();
+  });
+
+  it('Level up ready on a hero played here: from the DM\'s mark (levelUpAt), or from the XP cue', () => {
+    const marked = [
+      { characterId: 'char-1', levelUpAt: 3 },
+      { characterId: 'char-2', levelUpAt: 3 },
+    ];
+    const { view } = seedTable({ campaign: { party: marked } });
+    expect(within(row('Mira Voss')).getByText('Level up ready')).toBeInTheDocument();
+    expect(within(row('Mira Voss')).getByText("Tell the DM you're ready to level up.")).toBeInTheDocument();
+    // The other device's hero levels up there.
+    expect(within(row('Linnet Corbie')).queryByText('Level up ready')).not.toBeInTheDocument();
+    view.unmount();
+
+    // A mark from an earlier level counts for nothing; milestone levelling has no XP cue.
+    const old = seedTable({ campaign: { party: [{ characterId: 'char-1', levelUpAt: 2 }, { characterId: 'char-2' }] } });
+    expect(screen.queryByText('Level up ready')).not.toBeInTheDocument();
+    old.view.unmount();
+
+    seedTable({ campaign: { settings: { ...sampleSettings(), milestoneLeveling: false } }, party: [sampleCharacter({ xp: 2_700 }), sampleSecondHero()] });
+    expect(within(row('Mira Voss')).getByText('Level up ready')).toBeInTheDocument();
+  });
+
+  it('"Linnet Corbie is dying" on any hero at 0 Hit Points who is neither stable nor dead', () => {
+    const down = sampleSecondHero({ hp: { max: 24, current: 0, temp: 0 } });
+    const { view } = seedTable({ party: [sampleCharacter(), down] });
+    expect(within(row('Linnet Corbie')).getByText('Linnet Corbie is dying')).toBeInTheDocument();
+    expect(screen.queryByText('Mira Voss is dying')).not.toBeInTheDocument();
+    view.unmount();
+
+    const stable = { ...down, deathSaves: { ...down.deathSaves, stable: true } };
+    seedTable({ party: [sampleCharacter(), stable] });
+    expect(screen.queryByText('Linnet Corbie is dying')).not.toBeInTheDocument();
+  });
+
+  it("asks before marking the other device's hero away; this device's hero, and coming back, ask nothing", async () => {
+    const { user, spies } = seedTable();
+    await user.click(screen.getByRole('switch', { name: 'Linnet Corbie is away' }));
+    const dialog = screen.getByRole('dialog', { name: 'Mark Linnet Corbie away?' });
+    expect(within(dialog).getByText("Linnet Corbie's player can bring Linnet Corbie back.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(spies.setAway).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('switch', { name: 'Linnet Corbie is away' }));
+    await user.click(screen.getByRole('button', { name: 'Mark away' }));
+    expect(spies.setAway).toHaveBeenCalledExactlyOnceWith('char-2', true);
+    expect(screen.queryByRole('dialog', { name: 'Mark Linnet Corbie away?' })).not.toBeInTheDocument();
+
+    // Back at the table: no question.
+    await user.click(screen.getByRole('switch', { name: 'Linnet Corbie is away' }));
+    expect(spies.setAway).toHaveBeenLastCalledWith('char-2', false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it("marks this device's own hero away without asking", async () => {
+    const { user, spies } = seedTable();
+    await user.click(screen.getByRole('switch', { name: 'Mira Voss is away' }));
+    expect(spies.setAway).toHaveBeenCalledExactlyOnceWith('char-1', true);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('turns the Away switches off while changes are off, saying why', () => {
+    seedTable();
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    act(() => useShare.setState({ editsOff: words }));
+    for (const name of ['Mira Voss is away', 'Linnet Corbie is away']) {
+      const control = screen.getByRole('switch', { name });
+      expect(control).toBeDisabled();
+      expect(control).toHaveAccessibleDescription(words);
+    }
+  });
+
+  it('a campaign that is not shared shows none of it', () => {
+    seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null });
+    render(<PartyPanel />);
+    expect(screen.queryByText(/^Played /)).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Both heroes played here' })).not.toBeInTheDocument();
   });
 });

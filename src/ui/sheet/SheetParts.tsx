@@ -8,6 +8,7 @@ import { Dices } from 'lucide-react';
 import { AC_SPELLS, acSpellNamed, acSpells, formatModifier } from '@/engine';
 import { cn } from '@/lib/cn';
 import type { AcSpellName, Character, ProficiencyLevel } from '@/types';
+import { lockedProps, useSheetLock } from './sheetLock';
 
 export type PipTone = 'arcane' | 'success' | 'danger' | 'gold' | 'accent' | 'info';
 
@@ -44,6 +45,7 @@ export function Pips({
   className?: string;
 }) {
   const pips = Array.from({ length: total }, (_, i) => i < filled);
+  const lock = useSheetLock();
   return (
     <div role="group" aria-label={`${label}: ${filled} of ${total}`} className={cn('flex flex-wrap items-center gap-1', className)}>
       {pips.map((isFilled, i) => {
@@ -66,6 +68,7 @@ export function Pips({
             title={text}
             onClick={() => onToggle(!isFilled)}
             className="-m-1 rounded-full p-1 hover:bg-surface-2"
+            {...lockedProps(lock)}
           >
             {dot}
           </button>
@@ -169,6 +172,7 @@ export function ProfMarker({ level, className }: { level: ProficiencyLevel | und
 
 /** Small, optional "roll it yourself" button (unprompted rolls go to the log). */
 export function RollButton({ label, onRoll, className }: { label: string; onRoll: () => void; className?: string }) {
+  const lock = useSheetLock();
   return (
     <button
       type="button"
@@ -176,6 +180,7 @@ export function RollButton({ label, onRoll, className }: { label: string; onRoll
       title={`Roll ${label}`}
       onClick={onRoll}
       className={cn('inline-grid size-7 shrink-0 place-items-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-accent', className)}
+      {...lockedProps(lock)}
     >
       <Dices className="size-3.5" aria-hidden />
     </button>
