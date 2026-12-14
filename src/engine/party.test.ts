@@ -167,6 +167,26 @@ describe('normalizeParty (a save read leniently)', () => {
     expect(normalizeParty(lead([{ characterId: 'char-1' }, { characterId: 'char-2', away: 'yes' }]), both).party).toEqual([{ characterId: 'char-1' }, { characterId: 'char-2' }]);
   });
 
+  it("keeps a seat's levelUpAt only as a level from 1 to 19, also on a lone seat that loses its away mark", () => {
+    for (const levelUpAt of [1, 7, 19]) {
+      expect(normalizeParty(lead([{ characterId: 'char-1' }, { characterId: 'char-2', levelUpAt }]), both).party).toEqual([
+        { characterId: 'char-1' },
+        { characterId: 'char-2', levelUpAt },
+      ]);
+    }
+    for (const levelUpAt of [0, 20, 2.5, '3', null, -1]) {
+      expect(normalizeParty(lead([{ characterId: 'char-1', levelUpAt }, { characterId: 'char-2' }]), both).party).toEqual([
+        { characterId: 'char-1' },
+        { characterId: 'char-2' },
+      ]);
+    }
+    expect(normalizeParty(lead([{ characterId: 'char-1', away: true, levelUpAt: 4 }]), ['char-1']).party).toEqual([{ characterId: 'char-1', levelUpAt: 4 }]);
+    expect(normalizeParty(lead([{ characterId: 'char-2', away: true, levelUpAt: 3 }, { characterId: 'char-1', away: true }]), both).party).toEqual([
+      { characterId: 'char-1' },
+      { characterId: 'char-2', away: true, levelUpAt: 3 },
+    ]);
+  });
+
   it('reads a party that is not a list as the lead alone, and a waiting campaign keeps its empty seats', () => {
     expect(normalizeParty(lead('char-2'), both).party).toEqual([{ characterId: 'char-1' }]);
     expect(normalizeParty(lead({ characterId: 'char-2' }), both).party).toEqual([{ characterId: 'char-1' }]);

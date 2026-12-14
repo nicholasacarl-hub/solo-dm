@@ -8,7 +8,7 @@
  * events), so a tab opened earlier never wipes a key or token saved since.
  */
 import { create } from 'zustand';
-import { DEFAULT_SETTINGS, type AppSettings, type ImageSettings } from '@/types';
+import { DEFAULT_SETTINGS, type AppSettings, type ImageSettings, type SharedRepoSettings } from '@/types';
 
 const STORAGE_KEY = 'solo-dm:settings';
 const SESSION_KEY_STORAGE = 'solo-dm:api-key';
@@ -46,6 +46,13 @@ function readStored(): Partial<PersistedSettings> | null {
   }
 }
 
+/** The shared repository as stored: kept only when it has its three strings. */
+function readSharedRepo(value: unknown): SharedRepoSettings | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { owner, repo, token } = value as Record<string, unknown>;
+  return typeof owner === 'string' && typeof repo === 'string' && typeof token === 'string' ? { owner, repo, token } : null;
+}
+
 /**
  * Settings from what is stored. Remembered keys are shared by every tab (localStorage); otherwise
  * the keys are this tab's own (`own`, from sessionStorage).
@@ -55,6 +62,7 @@ function fromStored(stored: Partial<PersistedSettings>, own: OwnKeys): AppSettin
     ...DEFAULT_SETTINGS,
     ...stored,
     githubSync: { ...DEFAULT_SETTINGS.githubSync, ...(stored.githubSync ?? {}) },
+    sharedRepo: readSharedRepo(stored.sharedRepo),
     images: { ...DEFAULT_SETTINGS.images, ...(stored.images ?? {}), openaiApiKey: '' },
     apiKey: '',
   };
@@ -106,6 +114,8 @@ export interface SettingsStore extends AppSettings {
   clearApiKey(): void;
   /** The OpenAI key for illustrations (trimmed; '' removes it). Kept like the Anthropic key. */
   setOpenAiKey(apiKey: string): void;
+  /** Share, Join and the token dialog (trimmed; an empty token clears the whole setting). */
+  setSharedRepo(value: SharedRepoSettings | null): void;
   reset(): void;
 }
 
@@ -118,6 +128,7 @@ function settingsOnly(state: SettingsStore): AppSettings {
     setApiKey: _s,
     clearApiKey: _c,
     setOpenAiKey: _o,
+    setSharedRepo: _p,
     reset: _r,
     ...settings
   } = state;
@@ -153,6 +164,10 @@ export const useSettings = create<SettingsStore>()((set, get) => {
     },
     setOpenAiKey(apiKey) {
       commit((base) => ({ images: { ...base.images, openaiApiKey: apiKey.trim() } }));
+    },
+    setSharedRepo(value) {
+      const token = value?.token.trim() ?? '';
+      commit(() => ({ sharedRepo: value && token ? { owner: value.owner.trim(), repo: value.repo.trim(), token } : null }));
     },
     reset() {
       commit(() => ({ ...DEFAULT_SETTINGS }));

@@ -10,6 +10,7 @@ import type {
   Skill,
 } from './character';
 import type { BattleMap, BattleMapsMode, CreatureSpeeds, GridPoint } from './map';
+import type { Effort, ModelId, ThinkingDisplay } from './settings';
 
 // ---------------------------------------------------------------------------
 // Dice
@@ -224,6 +225,11 @@ export interface HeroSeat {
   characterId: string;
   /** The player has left the table: the hero stays off-screen, out of rolls, rests and fights (the same XP share). */
   away?: true;
+  /**
+   * Shared campaigns: the hero's level when the DM found a level-up ready while the hero's player wasn't at the
+   * device running it. "Level up ready" shows while the hero is still at this level.
+   */
+  levelUpAt?: number;
 }
 
 export interface Campaign {
@@ -265,6 +271,18 @@ export interface Campaign {
   lastPlayedAt: number | null;
 }
 
+/**
+ * The request settings of a shared campaign's session, frozen when it starts so both devices send the same bytes
+ * (the prompt cache and preserved thinking need them). maxTokens stays each device's own.
+ */
+export interface SessionRequest {
+  model: ModelId;
+  effort: Effort;
+  thinkingDisplay: ThinkingDisplay;
+  cacheTtl: '5m' | '1h';
+  useFallbacks: boolean;
+}
+
 export interface Session {
   id: string;
   campaignId: string;
@@ -293,6 +311,8 @@ export interface Session {
    * returned as the real results instead of "interrupted", so finished effects aren't applied twice.
    */
   pendingToolResults?: PendingToolResult[] | null;
+  /** Shared campaigns only: the request settings every device uses in this session. Absent otherwise. */
+  request?: SessionRequest;
 }
 
 export interface PendingToolResult {

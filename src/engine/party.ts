@@ -121,13 +121,18 @@ export function normalizeParty<C extends Seats>(campaign: C, sheetIds: readonly 
   const ordered = lead ? [known.find((s) => s.characterId === lead) ?? { characterId: lead }, ...known.filter((s) => s.characterId !== lead)] : [];
   const party = ordered.slice(0, MAX_HEROES);
   // One seat is never away (nobody else is at the table), and neither are both.
-  if (party[0] && (party.length < MAX_HEROES || party.every((s) => s.away))) party[0] = { characterId: party[0].characterId };
+  if (party[0] && (party.length < MAX_HEROES || party.every((s) => s.away))) {
+    const { away: _away, ...seat } = party[0];
+    party[0] = seat;
+  }
   return { ...campaign, party };
 }
 
+/** A seat as read from a save: its hero, `away` only when true, `levelUpAt` only as a level from 1 to 19. */
 function readSeat(value: unknown): HeroSeat[] {
   if (typeof value !== 'object' || value === null) return [];
-  const { characterId, away } = value as Record<string, unknown>;
+  const { characterId, away, levelUpAt } = value as Record<string, unknown>;
   if (typeof characterId !== 'string' || !characterId) return [];
-  return [away === true ? { characterId, away: true } : { characterId }];
+  const ready = typeof levelUpAt === 'number' && Number.isInteger(levelUpAt) && levelUpAt >= 1 && levelUpAt <= 19;
+  return [{ characterId, ...(away === true && { away: true as const }), ...(ready && { levelUpAt }) }];
 }

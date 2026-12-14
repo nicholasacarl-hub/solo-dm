@@ -115,6 +115,12 @@ describe('layering', () => {
     ).toEqual([]);
   });
 
+  it('the shared-campaign storage (src/storage/party) never imports the stores, the DM or the UI', () => {
+    const above = ['/src/state', '/src/dm', '/src/ui'];
+    expect(APP_FILES.filter(under('/src/storage/party'))).toContain('/src/storage/party/githubLog.ts');
+    expect(violations(under('/src/storage/party'), (e) => above.some((dir) => under(dir)(e.target)))).toEqual([]);
+  });
+
   it('the engine stays pure: no storage, state, data, DM, images or UI imports', () => {
     const io = ['/src/storage', '/src/state', '/src/data', '/src/dm', '/src/images', '/src/ui'];
     expect(violations(under('/src/engine'), (e) => io.some((dir) => under(dir)(e.target)))).toEqual([]);

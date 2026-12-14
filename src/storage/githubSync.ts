@@ -4,7 +4,7 @@
  * every operation, because save files contain the player's story and notes.
  */
 import { heroIds } from '@/engine/party';
-import type { Campaign, GithubSyncSettings } from '@/types';
+import type { Campaign, GithubSyncSettings, SharedRepoSettings } from '@/types';
 import {
   BUNDLE_EXTENSION,
   BUNDLE_FORMAT,
@@ -14,6 +14,7 @@ import {
   serializeBundle,
 } from './backup';
 import { db } from './db';
+import { SHARED_CAMPAIGN_ERROR, isSharedCampaign, sharedCampaignIds } from './party/shareState';
 import {
   loadTargetState,
   saveTargetState,
@@ -37,6 +38,12 @@ export const PUBLIC_REPO_ERROR =
 /** Internal repositories are readable by everyone in the enterprise, so they are refused too. */
 export const INTERNAL_REPO_ERROR =
   'This is an internal repository: everyone in your enterprise can read it. Saves can only sync to a PRIVATE repository, so choose a private one.';
+
+export const READ_ONLY_TOKEN_ERROR =
+  'This token can read the repository but not write to it. Give it "Contents: Read and write" permission.';
+
+/** request()'s failure when GitHub gave no answer at all (the network, or its time ran out). */
+export const UNREACHABLE_ERROR = 'Could not reach GitHub. Check your internet connection and try again.';
 
 export class GithubSyncError extends Error {
   readonly status: number;
@@ -83,7 +90,7 @@ export function base64ToUtf8(base64: string): string {
 // HTTP
 // ---------------------------------------------------------------------------
 
-interface Credentials {
+export interface Credentials {
   token: string;
   owner: string;
   repo: string;
@@ -109,7 +116,7 @@ function readSettings(settings: GithubSyncSettings): Credentials {
 
 const enc = encodeURIComponent;
 
-function repoPath(c: Credentials): string {
+export function repoPath(c: Pick<Credentials, 'owner' | 'repo'>): string {
   return `/repos/${enc(c.owner)}/${enc(c.repo)}`;
 }
 
@@ -118,17 +125,33 @@ function contentsPath(c: RepoContext, filePath: string, withRef = true): string 
   return `${repoPath(c)}/contents${encoded ? `/${encoded}` : ''}${withRef ? `?ref=${enc(c.branch)}` : ''}`;
 }
 
-async function request(
-  c: Credentials,
-  path: string,
-  init: { method?: 'GET' | 'PUT'; body?: unknown; accept?: string } = {},
-): Promise<Response> {
+export interface GithubRequestInit {
+  method?: 'GET' | 'PUT' | 'POST' | 'PATCH';
+  body?: unknown;
+  accept?: string;
+  /** Added after the standard headers. */
+  headers?: Record<string, string>;
+  /** Aborting it rejects the request with the abort itself (never "Could not reach GitHub"). */
+  signal?: AbortSignal;
+  /** Abort the fetch after this long: GitHub couldn't be reached. */
+  timeoutMs?: number;
+}
+
+/** One request to the GitHub API with the standard headers. Throws GithubSyncError when GitHub can't be reached. */
+export async function request(c: Pick<Credentials, 'owner' | 'repo' | 'token'>, path: string, init: GithubRequestInit = {}): Promise<Response> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${c.token}`,
     Accept: init.accept ?? JSON_MEDIA,
     'X-GitHub-Api-Version': API_VERSION,
   };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  Object.assign(headers, init.headers);
+  // One signal for the caller's abort and the timeout (only made when either is asked for).
+  const stop = init.signal || init.timeoutMs !== undefined ? new AbortController() : null;
+  const abort = () => stop?.abort(init.signal?.reason);
+  if (init.signal?.aborted) abort();
+  else init.signal?.addEventListener('abort', abort);
+  const timer = stop && init.timeoutMs !== undefined ? setTimeout(() => stop.abort(), init.timeoutMs) : undefined;
   try {
     return await fetch(`${API_ROOT}${path}`, {
       method: init.method ?? 'GET',
@@ -136,9 +159,14 @@ async function request(
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       // GitHub marks API responses cacheable; a cached listing would hide a save pushed seconds ago.
       cache: 'no-store',
+      ...(stop && { signal: stop.signal }),
     });
-  } catch {
-    throw new GithubSyncError('Could not reach GitHub. Check your internet connection and try again.');
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new GithubSyncError(UNREACHABLE_ERROR);
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -175,7 +203,7 @@ async function failure(res: Response, subject: string): Promise<GithubSyncError>
   }
 }
 
-async function readJson(res: Response): Promise<unknown> {
+export async function readJson(res: Response): Promise<unknown> {
   try {
     return (await res.json()) as unknown;
   } catch {
@@ -187,7 +215,7 @@ async function readJson(res: Response): Promise<unknown> {
 // Repository access
 // ---------------------------------------------------------------------------
 
-interface RepoInfo {
+export interface RepoInfo {
   /** 'private', 'internal' (readable across the enterprise) or 'public'; only 'private' may hold saves. */
   visibility: string;
   defaultBranch: string;
@@ -195,8 +223,8 @@ interface RepoInfo {
   canPush: boolean | null;
 }
 
-async function fetchRepo(c: Credentials): Promise<RepoInfo> {
-  const res = await request(c, repoPath(c));
+export async function fetchRepo(c: Pick<Credentials, 'owner' | 'repo' | 'token'>, timeoutMs?: number): Promise<RepoInfo> {
+  const res = await request(c, repoPath(c), { timeoutMs });
   if (!res.ok) throw await failure(res, `The repository ${c.owner}/${c.repo}`);
   const body = await readJson(res);
   if (!isRecord(body)) throw new GithubSyncError('GitHub sent a response Solo DM could not read.');
@@ -217,7 +245,7 @@ async function fetchRepo(c: Credentials): Promise<RepoInfo> {
 }
 
 /** Why saves can't go to this repository (anything but a private one), or null. */
-function visibilityError(info: RepoInfo): string | null {
+export function visibilityError(info: RepoInfo): string | null {
   if (info.visibility === 'private') return null;
   return info.visibility === 'internal' ? INTERNAL_REPO_ERROR : PUBLIC_REPO_ERROR;
 }
@@ -393,13 +421,7 @@ export async function testGithubConnection(
     // An internal repository is neither public nor private: report the specific reason only.
     if (info.visibility === 'internal') return { ok: false, error: INTERNAL_REPO_ERROR };
     if (info.visibility !== 'private') return { ok: false, private: false, error: PUBLIC_REPO_ERROR };
-    if (info.canPush === false) {
-      return {
-        ok: false,
-        private: true,
-        error: 'This token can read the repository but not write to it. Give it "Contents: Read and write" permission.',
-      };
-    }
+    if (info.canPush === false) return { ok: false, private: true, error: READ_ONLY_TOKEN_ERROR };
     if (c.branch && c.branch !== info.defaultBranch) {
       const res = await request(c, `${repoPath(c)}/branches/${enc(c.branch)}`);
       if (res.status === 404) {
@@ -417,18 +439,23 @@ export async function testGithubConnection(
   }
 }
 
-/** Saves in the repository folder, most recently updated first. Unreadable files are skipped (and logged). */
+/**
+ * Saves in the repository folder, most recently updated first. Unreadable files are skipped (and logged), and so are
+ * the saves of campaigns shared on two devices here (their copy lives on their own branch).
+ */
 export async function listRemoteSaves(settings: GithubSyncSettings): Promise<RemoteSave[]> {
   const ctx = await openRepo(settings);
   const state = loadTargetState(ctx.stateKey);
   const { saves, errors } = await listSaves(ctx, state, new Map());
   saveTargetState(ctx.stateKey, state);
   for (const error of errors) console.warn('[storage] Skipped a GitHub save:', error);
-  return saves.sort((a, b) => b.updatedAt - a.updatedAt);
+  const shared = new Set(sharedCampaignIds());
+  return saves.filter((save) => !shared.has(save.campaignId)).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** Upload the campaign, replacing its save on GitHub. */
 export async function pushCampaignToGithub(campaignId: string, settings: GithubSyncSettings): Promise<void> {
+  if (isSharedCampaign(campaignId)) throw new GithubSyncError(SHARED_CAMPAIGN_ERROR);
   const ctx = await openRepo(settings);
   const state = loadTargetState(ctx.stateKey);
   const fileName = `${campaignId}${BUNDLE_EXTENSION}`;
@@ -439,11 +466,52 @@ export async function pushCampaignToGithub(campaignId: string, settings: GithubS
 
 /** Download a save, replacing the local campaign with the same id (if any). */
 export async function pullCampaignFromGithub(save: RemoteSave, settings: GithubSyncSettings): Promise<Campaign> {
+  if (isSharedCampaign(save.campaignId)) throw new GithubSyncError(SHARED_CAMPAIGN_ERROR);
   const ctx = await openRepo(settings);
   const state = loadTargetState(ctx.stateKey);
   const campaign = await pullOne(ctx, state, save);
   saveTargetState(ctx.stateKey, state);
   return campaign;
+}
+
+// ---------------------------------------------------------------------------
+// The shared campaigns' repository (docs/DESIGN.md, Two devices; the requests themselves are party/githubLog.ts)
+// ---------------------------------------------------------------------------
+
+/** Join's words for a repository GitHub doesn't show this token (a 404): what to check. */
+export function cantSeeSharedRepo(repo: Pick<SharedRepoSettings, 'owner' | 'repo'>): string {
+  const owner = repo.owner.trim();
+  const name = repo.repo.trim();
+  return (
+    `GitHub can't see ${owner}/${name} with this token. Check that the token includes ${name} (Repository access → ` +
+    `Only select repositories), that you accepted the invitation to ${owner}, and, if ${owner} asks to approve tokens, ` +
+    'that the owner approved it.'
+  );
+}
+
+/**
+ * Open the shared repository: it must exist, be private, and let this token push. Throws GithubSyncError
+ * (UNREACHABLE_ERROR when GitHub gives no answer within `timeoutMs`, if given).
+ */
+export async function openSharedRepo(repo: SharedRepoSettings, timeoutMs?: number): Promise<{ defaultBranch: string }> {
+  const c = { owner: repo.owner.trim(), repo: repo.repo.trim(), token: repo.token.trim() };
+  if (!c.owner || !c.repo || !c.token) throw new GithubSyncError('Enter the organization, the repository and your token first.');
+  const info = await fetchRepo(c, timeoutMs);
+  const refusal = visibilityError(info);
+  if (refusal) throw new GithubSyncError(refusal);
+  if (info.canPush === false) throw new GithubSyncError(READ_ONLY_TOKEN_ERROR);
+  return { defaultBranch: info.defaultBranch };
+}
+
+/** Share's "Check" and the token dialog (C4): the same checks, as words (Join's words for a 404, A8). */
+export async function testSharedRepo(repo: SharedRepoSettings): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await openSharedRepo(repo);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof GithubSyncError && error.status === 404) return { ok: false, error: cantSeeSharedRepo(repo) };
+    return { ok: false, error: errorMessage(error) };
+  }
 }
 
 export type SyncDecision = 'push' | 'pull' | 'conflict' | 'in-sync' | 'skip';
@@ -479,7 +547,8 @@ export function decideSync(
  * Two-way sync. Pushes local-only and locally changed campaigns, pulls remote-only and remotely
  * changed ones, and reports campaigns changed on both sides since the last sync as conflicts
  * (neither side is overwritten). Per-campaign failures are collected in `errors`; problems with
- * the repository itself (bad token, public repo...) throw.
+ * the repository itself (bad token, public repo...) throw. Campaigns shared on two devices are left out on both
+ * sides: never pushed, pulled or reported, and their entries in the sync state are kept as they are.
  */
 export async function syncWithGithub(settings: GithubSyncSettings): Promise<SyncReport> {
   const ctx = await openRepo(settings);
@@ -489,11 +558,12 @@ export async function syncWithGithub(settings: GithubSyncSettings): Promise<Sync
   try {
     const listing = await listSaves(ctx, state, downloaded);
     report.errors.push(...listing.errors);
-    const remoteById = savesByCampaign(listing.saves);
-    const localById = new Map((await db.campaigns.toArray()).map((c) => [c.id, c]));
+    const shared = new Set(sharedCampaignIds());
+    const remoteById = savesByCampaign(listing.saves.filter((save) => !shared.has(save.campaignId)));
+    const localById = new Map((await db.campaigns.toArray()).filter((c) => !shared.has(c.id)).map((c) => [c.id, c]));
     // Forget campaigns that are gone from both sides (old tombstones included).
     for (const id of Object.keys(state.campaigns)) {
-      if (!localById.has(id) && !remoteById.has(id)) delete state.campaigns[id];
+      if (!shared.has(id) && !localById.has(id) && !remoteById.has(id)) delete state.campaigns[id];
     }
     for (const id of new Set([...localById.keys(), ...remoteById.keys()])) {
       const local = localById.get(id);
