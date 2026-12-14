@@ -2,9 +2,9 @@
  * The DM's system prompt, built once when a session starts and frozen on the Session.
  *
  * Part 1 is the same for every one-hero campaign (how to be a good solo DM at this table); a session that starts with
- * two heroes gets the two-hero version (PARTY_INSTRUCTIONS). Part 2 renders the campaign deterministically — stable
- * ordering, no timestamps or ids — so identical game state always produces byte-identical text (prompt caching depends
- * on it).
+ * two heroes gets the two-hero version (PARTY_INSTRUCTIONS), or SHARED_INSTRUCTIONS when the two players play from two
+ * devices. Part 2 renders the campaign deterministically — stable ordering, no timestamps or ids — so identical game
+ * state always produces byte-identical text (prompt caching depends on it).
  */
 import { characterSheetText, summarizeCombat } from '@/engine';
 import type {
@@ -170,7 +170,15 @@ ${play}
 
 export const DM_INSTRUCTIONS = dmInstructions(SOLO_OPENING, SOLO_PLAY);
 
-const PARTY_OPENING = `You are the Dungeon Master for a two-player tabletop roleplaying campaign in Solo DM, an app compatible with fifth edition (the 2024 rules from the SRD 5.2.1, plus any books the players have imported). Two players take turns at one device, and each plays one hero. You describe the world, voice every other character, run every monster, and adjudicate the rules. Aim for a story both players will remember: vivid, fair, dangerous enough to matter, and theirs to steer.`;
+const PARTY_TABLE = 'Two players take turns at one device, and each plays one hero.';
+const SHARED_TABLE = "Two players each play one hero, each from their own device, and the app gives you one player's message at a time.";
+
+/** The two-hero opening with its table sentence (PARTY_OPENING's text, with the sentence passed in). */
+function partyOpening(table: string): string {
+  return `You are the Dungeon Master for a two-player tabletop roleplaying campaign in Solo DM, an app compatible with fifth edition (the 2024 rules from the SRD 5.2.1, plus any books the players have imported). ${table} You describe the world, voice every other character, run every monster, and adjudicate the rules. Aim for a story both players will remember: vivid, fair, dangerous enough to matter, and theirs to steer.`;
+}
+
+const PARTY_OPENING = partyOpening(PARTY_TABLE);
 
 const PARTY_PLAY = `## Two heroes
 - Two players share this table, each playing one hero; both heroes' sheets are below. Everything in these instructions about "the player" and "the hero" applies to each player and that player's own hero: a player controls only their own hero, so never let one player decide what the other hero says, does, thinks or feels.
@@ -200,6 +208,12 @@ ${HEROIC_INSPIRATION}
 /** Part 1 for a session that starts with two heroes (PromptInput.heroes). */
 export const PARTY_INSTRUCTIONS = dmInstructions(PARTY_OPENING, PARTY_PLAY);
 
+const SHARED_PLAY = `${PARTY_PLAY}
+- Two devices: each player plays from their own device, and the device that sends a message runs your response; the other player reads it when you finish. A tool result that says a hero's player isn't at this device means the app made that hero's roll or spent that hero's Hit Point Dice itself: narrate it as usual. That hero is still at the table, unlike an away hero, but that hero's death saving throws and level-ups wait for a message from that hero's player. When the other hero's player needs to decide something that matters, end your response there and name that hero in the choices block.`;
+
+/** Part 1 for a session that starts with two heroes on two devices (PromptInput.shared). */
+export const SHARED_INSTRUCTIONS = dmInstructions(partyOpening(SHARED_TABLE), SHARED_PLAY);
+
 // ---------------------------------------------------------------------------
 // Part 2: the campaign, rendered deterministically
 // ---------------------------------------------------------------------------
@@ -222,6 +236,8 @@ export interface PromptInput {
   illustrations?: IllustrationMode;
   /** Two heroes: both sheets in seat order (the store's party). One hero: absent, or that one sheet. */
   heroes?: readonly Character[];
+  /** A shared campaign's session (two heroes on two devices): Part 1 is SHARED_INSTRUCTIONS. */
+  shared?: boolean;
 }
 
 /** Locale-independent, deterministic text ordering. */
@@ -464,7 +480,7 @@ export function buildSystemPrompt(input: PromptInput): string {
   const { campaign } = input;
   const heroes = input.heroes && input.heroes.length > 1 ? input.heroes : null;
   const sections = [
-    heroes ? PARTY_INSTRUCTIONS : DM_INSTRUCTIONS,
+    heroes ? (input.shared ? SHARED_INSTRUCTIONS : PARTY_INSTRUCTIONS) : DM_INSTRUCTIONS,
     '# This campaign',
     campaignSection(campaign, input.sessionNumber),
     tableRulesSection(campaign.settings),

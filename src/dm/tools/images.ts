@@ -17,6 +17,9 @@ export const IMAGE_START_TIMEOUT_MS = 10_000;
 const QUIET_ABOUT_PICTURES =
   "Don't mention pictures unless the player asked for one; if they did, tell them in one short out-of-character line, and describe it in words instead.";
 
+/** T6: a shared campaign (two devices) makes no pictures, which aren't synced between the devices (B6). */
+export const SHARED_NO_PICTURE = `No picture was made: pictures are off while the players play on two devices. ${QUIET_ABOUT_PICTURES}`;
+
 /** Why no picture can be made right now, or null when it can. */
 function unavailableReason(ctx: ToolContext): string | null {
   const settings = ctx.deps.settings();
@@ -64,6 +67,7 @@ async function startPainting(ctx: ToolContext, req: IllustrationRequest): Promis
 }
 
 export async function showImageTool(input: ToolInput<'show_image'>, ctx: ToolContext): Promise<ToolOutcome> {
+  if (ctx.deps.shared?.()) return fail(SHARED_NO_PICTURE);
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
   const reason = unavailableReason(ctx);

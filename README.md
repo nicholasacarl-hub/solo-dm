@@ -20,6 +20,11 @@ Solo DM runs entirely in your browser. Claude narrates, plays every NPC, and mak
 - **Two heroes, one device**: two players can share a campaign, each with a hero of their own, taking turns at the
   same device. The composer shows whose move it is, and each hero has its own rolls, rests, level-ups and turns in
   fights. A hero whose player has to leave can be marked away. Battle maps are for one hero for now.
+- **Two devices**: the second player can play their hero from their own device, side by side or hours apart. A
+  private GitHub repository (in a free organization you both belong to) holds the shared copy. Whoever sends a message
+  runs the DM with the API key on their own device, one answer at a time; the other device sees it when it's done.
+  Your imported books stay on your devices: copy a book to the other device with Download book data; the shared copy
+  holds pointers instead of the book's passages. Pictures are off in a shared campaign.
 - **Rules lookups**: the DM searches the bundled SRD 5.2.1 and anything you've imported.
 - **Import your own books**: paste text (a copy from a web page or a document keeps its headings, tables and lists), upload a PDF that has selectable text, or photograph pages (Claude transcribes them). The app finds spells, monsters, items and character options in them for you to review, and the builder, combat and spell lists use what you accept. Imports stay on your device: their text goes to Anthropic, with your own key, only when you ask Claude to read entries or transcribe photos and when the DM looks rules up, and save files and GitHub backups leave it out. JSON packs can carry text and reviewed data together ([docs/PACKS.md](docs/PACKS.md)).
 - **Homebrew with guardrails**: Claude improvises spells, items, monster variants, bargains and boons whenever the story calls for them, within the homebrew freedom you set for the campaign. It balances them against named SRD comparisons and saves them to your compendium, where you can view, edit or veto them.
@@ -37,6 +42,8 @@ An **Anthropic API key** from [console.anthropic.com](https://console.anthropic.
 - **Cost**: the app shows an estimated cost per session. Structuring an imported book with Claude is optional and also billed to your key; the app shows the estimate before it sends anything (see [Your books](#your-books)).
 - **Caching**: prompt caching keeps long sessions affordable. Each session re-reads your campaign context at a steep discount.
 - **Tip**: give the key a monthly spend limit in the Console.
+- **For two devices**: a free GitHub organization with a private repository, a fine-grained token for each player,
+  and an Anthropic API key on each device (Share shows the steps).
 
 **Optional, for illustrations:** an **OpenAI API key** from [platform.openai.com](https://platform.openai.com/api-keys), entered in **Settings → Illustrations**. OpenAI bills it separately, usually a few cents a picture at medium quality. Like your Anthropic key, it's stored only in your browser and sent only to OpenAI's API.
 

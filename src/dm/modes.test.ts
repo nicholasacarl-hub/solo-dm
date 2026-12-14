@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { battleMapsMode, battleMapsNotice, battleMapsSection, illustrationsSection, modeNotices, modesTold, transformationsSection, type TableModes } from './modes';
+import {
+  battleMapsMode,
+  battleMapsNotice,
+  battleMapsSection,
+  illustrationsNotice,
+  illustrationsSection,
+  modeNotices,
+  modesTold,
+  transformationsSection,
+  type IllustrationMode,
+  type TableModes,
+} from './modes';
 
 const prompt = (battleMaps: 'off' | 'auto' | 'always' | null) =>
   ['# You are the Dungeon Master', transformationsSection('offered'), illustrationsSection('unavailable'), battleMaps ? battleMapsSection(battleMaps) : ''].join('\n\n');
@@ -69,5 +80,32 @@ describe('the battle-maps table rule (spec §5.2)', () => {
     expect(modeNotices(modesTold(prompt('auto'), []), now('auto'))).toEqual([]);
     // A session whose prompt predates the section gets no note.
     expect(modeNotices(modesTold(prompt(null), []), now('off'))).toEqual([]);
+  });
+});
+
+describe("pictures off on two devices: the 'shared' illustrations mode (party batch 2, B6)", () => {
+  const P3 =
+    'Pictures are off while the players play on two devices. Never call show_image or bring up pictures. If a player asks for one, say in one short out-of-character line that pictures are off when playing on two devices, and describe it in words instead.';
+  const withPictures = (mode: IllustrationMode) =>
+    ['# You are the Dungeon Master', transformationsSection('offered'), illustrationsSection(mode), battleMapsSection('auto')].join('\n\n');
+  const modes = (illustrations: IllustrationMode): TableModes => ({ transformations: 'offered', illustrations, battleMaps: 'auto' });
+
+  it('renders its section and its note with P3', () => {
+    expect(illustrationsSection('shared')).toBe(`## Illustrations: Off (two devices)\n${P3}`);
+    expect(illustrationsNotice('shared')).toBe(`Setting update — Illustrations: Off (two devices). ${P3}`);
+    // Off is as before.
+    expect(illustrationsSection('off')).toMatch(/^## Illustrations: Off\nThe player has switched illustrations off\./);
+  });
+
+  it("tells 'off' from 'shared', in the frozen prompt and in a later note", () => {
+    expect(modesTold(withPictures('shared'), []).illustrations).toBe('shared');
+    expect(modesTold(withPictures('off'), []).illustrations).toBe('off');
+    expect(modesTold(withPictures('off'), [illustrationsNotice('shared')]).illustrations).toBe('shared');
+    expect(modesTold(withPictures('shared'), [illustrationsNotice('off')]).illustrations).toBe('off');
+  });
+
+  it('sends no note while a shared session stays shared', () => {
+    expect(modeNotices(modesTold(withPictures('shared'), []), modes('shared'))).toEqual([]);
+    expect(modeNotices(modesTold(withPictures('off'), []), modes('off'))).toEqual([]);
   });
 });

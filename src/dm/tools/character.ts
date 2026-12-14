@@ -169,6 +169,8 @@ import {
   mutateCharacter,
   mutateCombat,
   ok,
+  PLAYED_ELSEWHERE,
+  playedElsewhere,
   plural,
   requireCampaign,
   requireCharacter,
@@ -1438,7 +1440,7 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   if (weapons) lines.push(`${weapons}.`);
   const campaign = ctx.deps.store().campaign;
   if (input.xp_gain !== undefined && campaign && !campaign.settings.milestoneLeveling && xpToNextLevel(change.character) === 0) {
-    lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
+    lines.push(levelUpReadyLine(ctx.deps.store(), change.character, ctx.deps.shared?.()));
   }
   // For the DM only: what may end with a Concentration this call ended, and what the AC spells mean now.
   lines.push(...heroCascadeLines(ctx, input, startSheet, change.character));
@@ -1508,7 +1510,9 @@ async function shortRest(ctx: ToolContext, reason?: string): Promise<ToolOutcome
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
   const before = requireCharacter(store);
-  const auto = campaign.settings.playerRollMode === 'auto';
+  // Shared campaigns: the hero's player isn't at this device, so the app spends the Hit Point Dice, as in 'auto' (T2).
+  const byApp = playedElsewhere(ctx, before) && campaign.settings.playerRollMode !== 'auto';
+  const auto = campaign.settings.playerRollMode === 'auto' || byApp;
   const chosen = auto ? [] : await askShortRest(ctx, before, reason);
 
   const change = await mutateCharacter(ctx, (c) => {
@@ -1535,7 +1539,8 @@ async function shortRest(ctx: ToolContext, reason?: string): Promise<ToolOutcome
 
   const summary = `Short rest: ${plural(change.spent, 'Hit Die', 'Hit Dice')} spent, +${change.healed} HP (HP ${before.hp.current} → ${change.character.hp.current})`;
   await logTool(ctx, 'take_rest', 'rest', summary, { detail: [reason, ...eventLines(change.events)].filter(Boolean).join('\n') });
-  return ok([summary, ...eventLines(change.events), `Status: ${characterStatusLine(change.character)}`].join('\n'));
+  const byAppLine = byApp ? [PLAYED_ELSEWHERE.hitDice(heroName(before))] : [];
+  return ok([summary, ...byAppLine, ...eventLines(change.events), `Status: ${characterStatusLine(change.character)}`].join('\n'));
 }
 
 /**
@@ -1998,6 +2003,12 @@ export async function levelUpTool(input: ToolInput<'level_up'>, ctx: ToolContext
     if (needed !== null && needed > 0) {
       return fail(`This is an XP campaign and the hero needs ${needed} more XP to reach level ${level + 1}. Award XP first, or keep playing.`);
     }
+  }
+  // Shared campaigns: a level-up is the choice of the hero's player, so it waits for a message from that player (T4),
+  // with "Level up ready" on that player's device.
+  if (playedElsewhere(ctx, before)) {
+    await store.markLevelUpReady(before.id);
+    return fail(PLAYED_ELSEWHERE.levelUp(heroName(before)));
   }
   // Merged builder data (a failure → today's behavior exactly), and the index whenever the data has the class: the
   // always-prepared spells of its features and its subclass (SRD and books alike) are looked up there, and so are the

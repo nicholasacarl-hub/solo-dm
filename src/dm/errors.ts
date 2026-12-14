@@ -37,6 +37,9 @@ export class DmCancelledError extends Error {
   }
 }
 
+/** The abort reason when another device took the turn: nothing of the run is kept or published. */
+export const TURN_TAKEN = new DOMException('Another device took the turn.', 'AbortError');
+
 export interface FriendlyError {
   text: string;
   retryable: boolean;

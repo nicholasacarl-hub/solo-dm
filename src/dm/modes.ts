@@ -16,8 +16,11 @@ import {
 } from '@/types';
 import type { DmImages } from './deps';
 
-/** off = the player switched illustrations off; unavailable = no OpenAI key (or images can't run). */
-export type IllustrationMode = 'off' | 'unavailable' | 'request' | 'moments';
+/**
+ * off = the player switched illustrations off; unavailable = no OpenAI key (or images can't run); shared = a campaign
+ * played on two devices, where pictures are off for its whole session (they aren't synced between the devices).
+ */
+export type IllustrationMode = 'off' | 'unavailable' | 'request' | 'moments' | 'shared';
 
 export interface TableModes {
   transformations: TransformationsMode;
@@ -26,7 +29,7 @@ export interface TableModes {
 }
 
 const TRANSFORMATION_MODES: readonly TransformationsMode[] = ['off', 'offered', 'consequences'];
-const ILLUSTRATION_MODES: readonly IllustrationMode[] = ['off', 'unavailable', 'request', 'moments'];
+const ILLUSTRATION_MODES: readonly IllustrationMode[] = ['off', 'unavailable', 'request', 'moments', 'shared'];
 
 /** A campaign's transformations rule (missing in older campaigns = 'offered'). */
 export function transformationsMode(settings: Pick<CampaignSettings, 'transformations'>): TransformationsMode {
@@ -88,6 +91,7 @@ const ILLUSTRATION_LABEL: Record<IllustrationMode, string> = {
   unavailable: 'Not set up',
   request: 'On request',
   moments: 'Key moments',
+  shared: 'Off (two devices)',
 };
 
 const PAINTED_IN_BACKGROUND =
@@ -99,6 +103,8 @@ const ILLUSTRATION_RULE: Record<IllustrationMode, string> = {
     "Illustrations need the player's own OpenAI API key, and none is set up. Never call show_image or bring up pictures. If the player asks for one, say in one short out-of-character line that they can add an OpenAI API key in Settings → Illustrations, and describe it in words instead.",
   request: `Call show_image only when the player asks to see something ("show me…", "what does she look like?", in or out of character) — never on your own initiative. ${PAINTED_IN_BACKGROUND}`,
   moments: `Call show_image when the player asks to see something, and on your own for a key moment — arriving somewhere new, a big reveal, a fight about to start — at most about once per scene. Never for routine beats. ${PAINTED_IN_BACKGROUND}`,
+  shared:
+    'Pictures are off while the players play on two devices. Never call show_image or bring up pictures. If a player asks for one, say in one short out-of-character line that pictures are off when playing on two devices, and describe it in words instead.',
 };
 
 /** The campaign-part section for the illustrations setting. */

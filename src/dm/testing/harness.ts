@@ -8,6 +8,7 @@
  */
 import { vi } from 'vitest';
 import type { GameStore, GameStoreState } from '@/state/gameStore';
+import type { SharedTable } from '@/state/shareStore';
 import {
   sampleCampaign,
   sampleCharacter,
@@ -55,6 +56,8 @@ export interface HarnessOptions {
   builderData?: BuilderData | null;
   /** Entries of the fake rules index (default: SAMPLE_RULES). */
   rules?: CompendiumEntry[];
+  /** A shared campaign's table (deps().shared: fakeSharedTable); default none, as for every campaign not shared. */
+  shared?: SharedTable | null;
 }
 
 /** What the images module says when no OpenAI key is set (the harness default). */
@@ -119,6 +122,7 @@ export function setupHarness(opts: HarnessOptions = {}): Harness {
     newId: () => `id-${++ids}`,
     sleep: async () => undefined,
     streamThrottleMs: 0,
+    shared: () => opts.shared ?? null,
   });
   return { store, s: () => store.getState(), client, settings, controller: new DmSessionController(), invalidateRulesIndex: invalidate };
 }

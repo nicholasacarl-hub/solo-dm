@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/engine', () => import('./testing/fakeEngine'));
@@ -19,8 +20,10 @@ import {
 } from '@/test/fixtures';
 import type { BattleMapsMode, MapEffect } from '@/types';
 import type { HomebrewEntry, Quest, TransformationsMode } from '@/types';
-import type { IllustrationMode } from './modes';
-import { buildSystemPrompt, DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS, type PromptInput } from './prompts';
+import { illustrationsSection, type IllustrationMode } from './modes';
+import { buildSystemPrompt, DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS, SHARED_INSTRUCTIONS, type PromptInput } from './prompts';
+import { PLAYED_ELSEWHERE } from './tools/context';
+import { SHARED_NO_PICTURE } from './tools/images';
 
 function homebrew(name: string, status: 'active' | 'retired', campaignId: string | null = 'camp-1'): HomebrewEntry {
   return {
@@ -630,5 +633,58 @@ describe('two heroes (party batch 1)', () => {
     expect(PARTY_INSTRUCTIONS).not.toContain('## Solo play');
     expect(DM_INSTRUCTIONS).toContain('\n## Solo play\n');
     expect(DM_INSTRUCTIONS).not.toContain('## Two heroes');
+  });
+});
+
+describe('two devices (party batch 2, B7)', () => {
+  /** sha256 of PARTY_INSTRUCTIONS on e98ed76, before the two-device refactor: the one-device prompt stays as it was. */
+  const PARTY_SHA = '77cdd1f63d71f7375ab8b1d01cd81e320b001ba06215710ef9fc11894307bce8';
+  const PARTY_TABLE = 'Two players take turns at one device, and each plays one hero.';
+  const P1 = "Two players each play one hero, each from their own device, and the app gives you one player's message at a time.";
+  const P2 =
+    "- Two devices: each player plays from their own device, and the device that sends a message runs your response; the other player reads it when you finish. A tool result that says a hero's player isn't at this device means the app made that hero's roll or spent that hero's Hit Point Dice itself: narrate it as usual. That hero is still at the table, unlike an away hero, but that hero's death saving throws and level-ups wait for a message from that hero's player. When the other hero's player needs to decide something that matters, end your response there and name that hero in the choices block.";
+  const LAST_PARTY_BULLET = '- Mix exploration, social scenes and combat. Keep travel and downtime brief unless the players want detail.';
+  const party = (overrides: Partial<PromptInput> = {}) => input({ campaign: samplePartyCampaign({ settings: input().campaign.settings }), heroes: sampleParty(), ...overrides });
+
+  it('keeps the one-device two-hero instructions byte for byte', () => {
+    expect(createHash('sha256').update(PARTY_INSTRUCTIONS).digest('hex')).toBe(PARTY_SHA);
+  });
+
+  it("holds P1 where the one-device sentence stands, and its two-hero section ends with P2; nothing else differs", () => {
+    expect(SHARED_INSTRUCTIONS).toContain(P1);
+    expect(SHARED_INSTRUCTIONS).not.toContain(PARTY_TABLE);
+    expect(section(SHARED_INSTRUCTIONS, '## Two heroes').trimEnd().endsWith(`${LAST_PARTY_BULLET}\n${P2}`)).toBe(true);
+    expect(PARTY_INSTRUCTIONS.split(PARTY_TABLE)).toHaveLength(2);
+    expect(PARTY_INSTRUCTIONS.split(LAST_PARTY_BULLET)).toHaveLength(2);
+    expect(SHARED_INSTRUCTIONS).toBe(PARTY_INSTRUCTIONS.replace(PARTY_TABLE, P1).replace(LAST_PARTY_BULLET, `${LAST_PARTY_BULLET}\n${P2}`));
+  });
+
+  it('starts a shared two-hero prompt with SHARED_INSTRUCTIONS; the rest is the one-device prompt', () => {
+    const shared = buildSystemPrompt(party({ shared: true, illustrations: 'shared' }));
+    expect(shared.startsWith(`${SHARED_INSTRUCTIONS}\n\n# This campaign\n`)).toBe(true);
+    expect(shared).toContain(`\n${illustrationsSection('shared')}\n`);
+    const alone = buildSystemPrompt(party({ illustrations: 'shared' }));
+    expect(alone.startsWith(`${PARTY_INSTRUCTIONS}\n\n# This campaign\n`)).toBe(true);
+    expect(shared.slice(SHARED_INSTRUCTIONS.length)).toBe(alone.slice(PARTY_INSTRUCTIONS.length));
+    // Not shared: as before, whatever else is set.
+    expect(buildSystemPrompt(party({ shared: false }))).toBe(buildSystemPrompt(party()));
+    // One hero never meets the two-device part.
+    expect(buildSystemPrompt(input({ shared: true })).startsWith(`${DM_INSTRUCTIONS}\n\n# This campaign\n`)).toBe(true);
+  });
+
+  it('calls no hero he, she, him, her, his, hers, himself or herself in P1, P2, P3 or T1 to T6', () => {
+    const pronoun = /\b(he|she|him|her|his|hers|himself|herself)\b/i;
+    const words = [
+      P1,
+      P2,
+      illustrationsSection('shared'),
+      PLAYED_ELSEWHERE.rolled('Rook'),
+      PLAYED_ELSEWHERE.hitDice('Rook'),
+      PLAYED_ELSEWHERE.deathSave('Rook'),
+      PLAYED_ELSEWHERE.levelUp('Rook'),
+      PLAYED_ELSEWHERE.levelUpReady('Rook'),
+      SHARED_NO_PICTURE,
+    ];
+    for (const text of words) expect(text, text).not.toMatch(pronoun);
   });
 });
