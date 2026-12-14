@@ -14,7 +14,7 @@ import { emitCampaignChange } from '../events';
 import { GithubSyncError, cantSeeSharedRepo, openSharedRepo, sharedRepoWords, JOIN_TOKEN_ERROR } from '../githubSync';
 import { redactCopiedImports } from '../redact';
 import { cutBeforeRuns, MissingBooks, UnreadableShare, type BookIndex } from './bookRuns';
-import { bookIndexes, BooksNeeded, checkBooks, decodeFile, encodeFile, localBooks, type BookCheck } from './books';
+import { bookIndexes, BooksNeeded, checkBooks, decodeFile, encodeFile, firstCodePoints, localBooks, type BookCheck } from './books';
 import {
   branchFor,
   HEAD_PATH,
@@ -129,13 +129,6 @@ export class TurnHeld extends Error {
 // ---------------------------------------------------------------------------
 // Pieces of a commit
 // ---------------------------------------------------------------------------
-
-/** The first `max` code points of `text`. */
-function firstCodePoints(text: string, max: number): string {
-  let end = 0;
-  for (let points = 0; end < text.length && points < max; points += 1) end += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1;
-  return text.slice(0, end);
-}
 
 /** head.json's free text: cut before its first book run, then its first `max` code points. */
 const freeText = (text: string, indexes: readonly BookIndex[], max: number) => firstCodePoints(cutBeforeRuns(text, indexes), max);

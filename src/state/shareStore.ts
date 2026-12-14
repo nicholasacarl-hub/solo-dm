@@ -898,6 +898,8 @@ async function take(campaignId: string, turn: TurnRequest, signal: AbortSignal):
           if (found) p.problem = found;
           throw new TurnRefusal(found ? shareProblemLead(found, record) : error instanceof Error ? error.message : String(error));
         }
+        // Right before sending: a Stop pressed while the commit was prepared sends nothing (prepare wrote nothing).
+        if (!xcard && signal.aborted) throw stopped();
         const sent = await send(p, { ...ctx, record }, prepared);
         if (sent.kind === 'landed') {
           updateShare(campaignId, { words });

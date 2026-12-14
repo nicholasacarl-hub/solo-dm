@@ -37,6 +37,19 @@ export class BooksNeeded extends Error {
 export const SELF_CHECK_ERROR = 'A shared file failed its self-check, so it was not sent.';
 export const FILE_TOO_LONG_ERROR = 'A shared file would be over 25,000,000 characters, longer than a device reads, so it was not sent.';
 
+/** The first `max` code points of `text`: a surrogate pair (an emoji) is never split. */
+export function firstCodePoints(text: string, max: number): string {
+  let end = 0;
+  for (let points = 0; end < text.length && points < max; points += 1) end += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1;
+  return text.slice(0, end);
+}
+
+/**
+ * A book's title as head.json carries it: its first 200 code points, the most parseHead reads (format.ts). A longer
+ * title (an import named after its file) would make the head unreadable on the other device.
+ */
+const headTitle = (title: string) => firstCodePoints(title, 200);
+
 // ---------------------------------------------------------------------------
 // What this page has read (an import's entries never change under its id; a copy id names its exact texts)
 // ---------------------------------------------------------------------------
@@ -119,13 +132,18 @@ export async function bookIndexes(first: readonly string[]): Promise<BookIndex[]
   return indexes;
 }
 
-/** here: an exact copy (same copy id). different: same fingerprint or same title (nameKey), other copy. */
+/**
+ * here: an exact copy (same copy id). different: same fingerprint or same title (nameKey), other copy. A local title
+ * is compared as head.json carries it (headTitle).
+ */
 export async function checkBooks(books: readonly SharedBook[]): Promise<BookCheck[]> {
   const local = await localBooks();
   return books.map((book): BookCheck => {
     if (local.some((l) => l.copyId === book.id)) return { book, state: 'here' };
     const title = nameKey(book.title);
-    const other = local.some((l) => (book.fingerprint !== '' && l.fingerprint === book.fingerprint) || (title !== '' && nameKey(l.title) === title));
+    const other = local.some(
+      (l) => (book.fingerprint !== '' && l.fingerprint === book.fingerprint) || (title !== '' && nameKey(headTitle(l.title)) === title),
+    );
     return { book, state: other ? 'different' : 'missing' };
   });
 }
@@ -149,7 +167,8 @@ export async function encodeFile(data: unknown, from: string, first: readonly st
   const local = await localBooks();
   const books = encoded.books.map((id): SharedBook => {
     const book = local.find((l) => l.copyId === id);
-    return { id, fingerprint: book?.fingerprint ?? '', title: book?.title ?? '', from };
+    // A fingerprint is 16 hex characters (bookFingerprint, or a pack's, checked on import): only the title is cut.
+    return { id, fingerprint: book?.fingerprint ?? '', title: headTitle(book?.title ?? ''), from };
   });
   return { text, books };
 }

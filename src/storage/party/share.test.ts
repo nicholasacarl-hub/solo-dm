@@ -12,7 +12,18 @@ import { campaignGraph, resetDatabase, type GraphOptions } from '../testData';
 import type { CampaignData } from '../types';
 import { bookCopyId } from './bookRuns';
 import { BooksNeeded, decodeFile, forgetBookCaches } from './books';
-import { HEAD_PATH, sessionPath, STATE_PATH, turnsPath, type HeadFile, type Intent, type LiveScope, type SessionFile, type TurnsFile } from './format';
+import {
+  HEAD_PATH,
+  parseHead,
+  sessionPath,
+  STATE_PATH,
+  turnsPath,
+  type HeadFile,
+  type Intent,
+  type LiveScope,
+  type SessionFile,
+  type TurnsFile,
+} from './format';
 import { resetGithubLog } from './githubLog';
 import {
   assertPublishable,
@@ -71,19 +82,19 @@ async function seedShareable(opts: GraphOptions & { solo?: boolean } = {}): Prom
   return graph;
 }
 
-async function addBook(): Promise<void> {
-  const { source, entries } = testBookSource();
+async function addBook(opts: Parameters<typeof testBookSource>[0] = {}): Promise<void> {
+  const { source, entries } = testBookSource(opts);
   await saveLibrarySource(source, entries);
   forgetBookCaches();
 }
 
 /** Mira's feature quoting the test book, marked as copied from it. */
-const bookFeature = (description: string): Feature => ({
+const bookFeature = (description: string, title = TITLE): Feature => ({
   id: 'a-feat-book',
   name: 'Warden Oath',
   source: 'feat',
   description,
-  ref: { sourceId: 'book-tides', sourceTitle: TITLE, entryId: 'lib:book-tides:1', kind: 'feat', entryName: 'Warden Oath', textHash: '', textCopied: true },
+  ref: { sourceId: 'book-tides', sourceTitle: title, entryId: 'lib:book-tides:1', kind: 'feat', entryName: 'Warden Oath', textHash: '', textCopied: true },
 });
 
 function context(): ShareContext {
@@ -294,6 +305,22 @@ describe('book text', () => {
     const state = (await decodeFile(files[STATE_PATH])) as LiveScope;
     expect(state.heroes[0].features.at(-1)?.description).toBe(`Mira swore: ${QUOTE}`);
     expect(state.heroes[0].features.length).toBe(graph.character?.features.length);
+  });
+
+  it('shares a book with a 250-code-point title: the head carries its first 200, and the other device reads it', async () => {
+    // A file name used as the title, the 200th code point an emoji (two UTF-16 units).
+    const long = `${'Tides of the Drowned Coast, notes '.repeat(6).slice(0, 199)}🌊${' kept by the harbor wardens'.padEnd(50, '.')}`;
+    expect([...long]).toHaveLength(250);
+    await addBook({ title: long });
+    await seedShareable({ character: { features: [bookFeature(`Mira swore: ${QUOTE}`, long)] } });
+    await shareCampaign(ID, REPO, 'a-char', SETTINGS);
+
+    const head = parseHead(fake.files(BRANCH)[HEAD_PATH]) as HeadFile;
+    expect(head.books.map((book) => book.title)).toEqual([`${long.slice(0, 199)}🌊`]);
+
+    await becomeDeviceB();
+    await addBook({ title: long });
+    expect((await joinPreview(REPO, BRANCH)).books).toEqual([{ book: head.books[0], state: 'here' }]);
   });
 
   it("refuses a lookup naming a book that isn't here: BooksNeeded, nothing sent", async () => {

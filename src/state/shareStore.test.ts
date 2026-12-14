@@ -11,6 +11,7 @@ import { resetGithubLog, treeOf } from '@/storage/party/githubLog';
 import { completeJoin, joinPreview, shareCampaign } from '@/storage/party/share';
 import { DEVICE_ID_KEY, readShare, SHARE_KEY_PREFIX, sharedWriteBlock, updateShare } from '@/storage/party/shareState';
 import { campaignGraph, resetDatabase, type GraphOptions } from '@/storage/testData';
+import * as gameStore from './gameStore';
 import { initialDmStatus, useGame, whenPersisted } from './gameStore';
 import { getSettings, useSettings } from './settingsStore';
 import {
@@ -400,6 +401,33 @@ describe('the turn', () => {
     expect(headAt().turn).toBeNull();
     expect(table().holds()).toBe(false);
     expect(useShare.getState().runningHere).toBe(false);
+  });
+
+  it('Stop while the take commit is prepared gives the stopped refusal and sends nothing', async () => {
+    await setUp();
+    const controller = new AbortController();
+    const tasks = vi.spyOn(gameStore, 'runCampaignTask');
+    // A write of this page holds the campaign's write queue from the take's poll on.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    before(POLL, () => {
+      void gameStore.runCampaignTask(ID, () => held);
+    });
+    const writes = fake.requests.filter((r) => r.method !== 'GET').length;
+    const patches = requests(PATCH);
+    const taking = say('Mira Voss lights the lamp.', controller.signal).catch((error: unknown) => error);
+    // The take waits in prepare, its commit queued behind that write: Stop, then the queue goes on.
+    for (let i = 0; i < 50 && tasks.mock.calls.length < 2; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(tasks).toHaveBeenCalledTimes(2);
+    controller.abort();
+    release();
+    expect(await taking).toEqual(new TurnRefusal('Stopped before the DM started. Your message is back in the box.'));
+    expect(requests(PATCH)).toBe(patches);
+    expect(fake.requests.filter((r) => r.method !== 'GET').length).toBe(writes);
+    expect(headAt().turn).toBeNull();
+    expect(record()).toMatchObject({ pending: null, words: null });
+    expect(table().holds()).toBe(false);
+    expect(useShare.getState()).toMatchObject({ runningHere: false, publishing: false });
   });
 
   it('releases a take whose outcome was unknown and that landed after all', async () => {

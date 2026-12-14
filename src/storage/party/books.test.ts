@@ -18,6 +18,10 @@ import { MAX_FILE_CHARS, type SharedBook } from './format';
 
 const COPY = bookCopyId(TEST_BOOK_TEXTS);
 const FINGERPRINT = bookFingerprint(TEST_BOOK_TEXTS);
+/** A file name used as a book's title: 250 code points, the 200th an emoji (two UTF-16 units). */
+const LONG_TITLE = `${'Tides of the Drowned Coast, notes '.repeat(6).slice(0, 199)}🌊${' kept by the harbor wardens'.padEnd(50, '.')}`;
+/** Its first 200 code points, the emoji whole: the title head.json carries. */
+const HEAD_TITLE = `${LONG_TITLE.slice(0, 199)}🌊`;
 
 async function addBook(opts: Parameters<typeof testBookSource>[0] = {}): Promise<string> {
   const { source, entries } = testBookSource(opts);
@@ -101,6 +105,21 @@ describe('encodeFile and decodeFile', () => {
     expect(JSON.parse(text)).toMatchObject({ books: [COPY], runs: [[0, 3, 30, 90]] });
     expect(books).toEqual([{ id: COPY, fingerprint: FINGERPRINT, title: 'Tides of the Drowned Coast', from: 'device-a' }]);
     expect(JSON.stringify(await decodeFile(text))).toBe(JSON.stringify(data));
+  });
+
+  it("cuts a book's title to the 200 code points head.json takes, never splitting an emoji; checkBooks still matches it", async () => {
+    expect([...LONG_TITLE]).toHaveLength(250);
+    await addBook({ title: LONG_TITLE });
+
+    const { books } = await encodeFile({ text: `Ash reads: ${TEST_BOOK_TEXTS[2].slice(30, 90)}` }, 'device-a', []);
+
+    expect(books).toEqual([{ id: COPY, fingerprint: FINGERPRINT, title: HEAD_TITLE, from: 'device-a' }]);
+    // Another copy under the same long title is a different copy, not a missing book.
+    const other = shared({ id: 'f'.repeat(16), fingerprint: 'e'.repeat(16), title: HEAD_TITLE });
+    expect(await checkBooks([books[0], other])).toEqual([
+      { book: books[0], state: 'here' },
+      { book: other, state: 'different' },
+    ]);
   });
 
   it("refuses to send a file whose decode wouldn't give the same bytes (the self-check)", async () => {
