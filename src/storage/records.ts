@@ -13,6 +13,7 @@ import type {
   Session,
   TranscriptMessage,
 } from '@/types';
+import { heroIds } from '@/engine/party';
 import { noticesAddedSince, repeatsNewest } from '@/lib/dmNotices';
 import { campaignTables, db, ownerRange } from './db';
 import { byCreatedAt } from './campaignData';
@@ -23,8 +24,9 @@ export function loadCampaignRecords(campaignId: string): Promise<CampaignRecords
   return db.transaction('r', campaignTables(), async () => {
     const campaign = await db.campaigns.get(campaignId);
     if (!campaign) return null;
-    const [character, sessions, transcript, log, combat, journal, quests, clocks, homebrew] = await Promise.all([
+    const [character, others, sessions, transcript, log, combat, journal, quests, clocks, homebrew] = await Promise.all([
       campaign.characterId ? db.characters.get(campaign.characterId) : undefined,
+      db.characters.bulkGet(heroIds(campaign).filter((id) => id !== campaign.characterId)),
       db.sessions.where('[campaignId+number]').between(...ownerRange(campaignId)).toArray(),
       campaign.activeSessionId ? getTranscript(campaign.activeSessionId) : [],
       db.log.where('[campaignId+seq]').between(...ownerRange(campaignId)).toArray(),
@@ -34,9 +36,11 @@ export function loadCampaignRecords(campaignId: string): Promise<CampaignRecords
       db.clocks.where('campaignId').equals(campaignId).toArray(),
       listHomebrew(campaignId),
     ]);
+    const otherHeroes = others.filter((c): c is Character => c !== undefined);
     return {
       campaign,
       character: character ?? null,
+      ...(otherHeroes.length ? { otherHeroes } : {}),
       sessions,
       transcript,
       log,

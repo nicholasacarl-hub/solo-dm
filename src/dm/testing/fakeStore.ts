@@ -3,6 +3,8 @@
  * Transcript params are deep-copied on append, as persistence would.
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { heroName, isAway } from '@/engine/party';
+import { characterLevel } from '@/engine/rules';
 import { repeatsNewest } from '@/lib/dmNotices';
 import {
   initialDmStatus,
@@ -10,6 +12,7 @@ import {
   type GameStoreState,
 } from '@/state/gameStore';
 // By path, not through '@/state/gameStore': DM tests replace that module with a stand-in.
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withSheet } from '@/state/heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from '@/state/heroMove';
 import type {
   InteractionRequest,
@@ -76,6 +79,7 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
       heroMoveUndo: [],
       loading: false,
       loadError: null,
+      party: initial.character ? [initial.character] : [],
       ...initial,
 
       async loadCampaign() {},
@@ -88,15 +92,44 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         set({ campaign: next });
         return next;
       },
+      // Two heroes as the store (src/state/gameStore.ts), in memory; its name checks are the store's only.
       async setCharacter(character) {
-        set({ character });
+        if (get().party.some((h, i) => i > 0 && h.id === character.id)) set({ ...withSheet(get(), character), character });
+        else set({ character, party: [character, ...get().party.slice(1)] });
       },
-      async updateCharacter(fn) {
-        const c = get().character;
+      async updateCharacter(fn, characterId) {
+        const c = heroById(get(), characterId);
         if (!c) throw new Error('No character loaded');
         const next = { ...fn(c), updatedAt: now() };
-        set({ character: next });
+        set(withSheet(get(), next));
         return next;
+      },
+      async addHero(character) {
+        const refusal = addHeroRefusal(get(), character.name);
+        if (refusal) throw new Error(refusal);
+        const campaign = requireCampaign();
+        const s = get();
+        const next = { ...character, campaignId: campaign.id, updatedAt: now() };
+        const party = [...(campaign.party?.length ? campaign.party : [{ characterId: s.party[0].id }]), { characterId: next.id }];
+        set({ party: [...s.party, next], character: next, campaign: { ...campaign, party } });
+        if (campaign.sessionCount > 0) get().queueDmNotice(joinNotice(heroName(next), characterLevel(next)));
+      },
+      focusHero(characterId) {
+        const hero = get().party.find((h) => h.id === characterId);
+        if (hero) set({ character: hero });
+      },
+      async setAway(characterId, away) {
+        const s = get();
+        const hero = s.party.find((h) => h.id === characterId);
+        if (!hero) throw new Error("That hero isn't part of this campaign.");
+        const campaign = requireCampaign();
+        if (s.party.length < 2 || !campaign.party) throw new Error('Only a campaign with two heroes can leave one behind.');
+        if (s.combat?.active) throw new Error('Finish the fight first.');
+        if (isAway(campaign, characterId) === away) return;
+        if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
+        const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+        set({ campaign: { ...campaign, party } });
+        get().queueDmNotice(away ? awayNotice(heroName(hero)) : backNotice(hero, campaign, get().party.find((h) => h.id !== characterId)));
       },
 
       async startSession(session) {
@@ -187,7 +220,7 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         if (!plan.changed) return { ok: true, outcome: plan.outcome };
         set({
           combat: plan.outcome.state,
-          ...(plan.character && { character: { ...plan.character, updatedAt: now() } }),
+          ...(plan.character && withSheet(get(), { ...plan.character, updatedAt: now() })),
           heroMoveUndo: plan.heroMoveUndo,
         });
         return { ok: true, outcome: plan.outcome };
@@ -197,7 +230,7 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         if (!undo) return false;
         set({
           combat: undo.combat,
-          ...(undo.character && { character: { ...undo.character, updatedAt: now() } }),
+          ...(undo.character && withSheet(get(), { ...undo.character, updatedAt: now() })),
           heroMoveUndo: undo.heroMoveUndo,
         });
         return true;
@@ -301,8 +334,8 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         p.reject(new Error('cancelled', { cause: reason }));
       },
 
-      queueDmNotice(text) {
-        const notice = text.trim();
+      queueDmNotice(text, characterId) {
+        const notice = noticeFor(get().party, text, characterId).trim();
         // As the store: only a repeat of the newest note waiting is a retry.
         if (notice && !repeatsNewest(get().pendingDmNotices, notice)) set({ pendingDmNotices: [...get().pendingDmNotices, notice] });
       },

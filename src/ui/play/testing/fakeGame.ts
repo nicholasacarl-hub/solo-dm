@@ -3,7 +3,10 @@
  * dev preview (no IndexedDB, no DM) and by tests (wrapped in spies). Not shipped: nothing in the
  * app imports it.
  */
+import { heroName, isAway } from '@/engine/party';
+import { characterLevel } from '@/engine/rules';
 import { initialDmStatus, useGame, type GameStoreActions, type GameStoreState } from '@/state/gameStore';
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withSheet } from '@/state/heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from '@/state/heroMove';
 import {
   sampleCampaign,
@@ -50,10 +53,12 @@ export function fixtureState(): Partial<GameStoreState> {
       'You arrived in **Saltmarsh** as the old lantern relit itself, and Old Tam swore he saw a figure on the gallery.',
     dmNotes: 'Halvard is alive, bound beneath the breakwater.',
   });
+  const character = sampleCharacter();
   return {
     campaignId: 'camp-1',
     campaign: sampleCampaign({ sessionCount: 2 }),
-    character: sampleCharacter(),
+    character: character,
+    party: [character],
     sessions: [ended, { ...session, number: 2 }],
     activeSession: { ...session, number: 2 },
     transcript: [],
@@ -92,7 +97,7 @@ export function createFakeActions(): GameStoreActions {
       set({ ...fixtureState(), campaignId: id });
     },
     unloadCampaign() {
-      set({ campaignId: null, campaign: null, character: null, log: [], activeSession: null, sessions: [] });
+      set({ campaignId: null, campaign: null, character: null, party: [], log: [], activeSession: null, sessions: [] });
     },
     async reload() {},
     async updateCampaign(patch) {
@@ -101,15 +106,44 @@ export function createFakeActions(): GameStoreActions {
       set({ campaign: next });
       return next;
     },
+    // Two heroes as the store (src/state/gameStore.ts), in memory; its name checks are the store's only.
     async setCharacter(character) {
-      set({ character });
+      if (get().party.some((h, i) => i > 0 && h.id === character.id)) set({ ...withSheet(get(), character), character });
+      else set({ character, party: [character, ...get().party.slice(1)] });
     },
-    async updateCharacter(fn) {
-      const current = get().character;
+    async updateCharacter(fn, characterId) {
+      const current = heroById(get(), characterId);
       if (!current) throw new Error('No character is loaded.');
       const next = fn(current);
-      set({ character: next });
+      set(withSheet(get(), next));
       return next;
+    },
+    async addHero(character) {
+      const refusal = addHeroRefusal(get(), character.name);
+      if (refusal) throw new Error(refusal);
+      const campaign = requireCampaign();
+      const s = get();
+      const next = { ...character, campaignId: campaign.id, updatedAt: Date.now() };
+      const party = [...(campaign.party?.length ? campaign.party : [{ characterId: s.party[0].id }]), { characterId: next.id }];
+      set({ party: [...s.party, next], character: next, campaign: { ...campaign, party } });
+      if (campaign.sessionCount > 0) get().queueDmNotice(joinNotice(heroName(next), characterLevel(next)));
+    },
+    focusHero(characterId) {
+      const hero = get().party.find((h) => h.id === characterId);
+      if (hero) set({ character: hero });
+    },
+    async setAway(characterId, away) {
+      const s = get();
+      const hero = s.party.find((h) => h.id === characterId);
+      if (!hero) throw new Error("That hero isn't part of this campaign.");
+      const campaign = requireCampaign();
+      if (s.party.length < 2 || !campaign.party) throw new Error('Only a campaign with two heroes can leave one behind.');
+      if (s.combat?.active) throw new Error('Finish the fight first.');
+      if (isAway(campaign, characterId) === away) return;
+      if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
+      const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+      set({ campaign: { ...campaign, party } });
+      get().queueDmNotice(away ? awayNotice(heroName(hero)) : backNotice(hero, campaign, get().party.find((h) => h.id !== characterId)));
     },
     async startSession(session) {
       set({ activeSession: session, sessions: [...get().sessions, session] });
@@ -168,13 +202,13 @@ export function createFakeActions(): GameStoreActions {
       const plan = planHeroMoveCommit(get(), req);
       if (!plan.ok) return plan;
       if (!plan.changed) return { ok: true, outcome: plan.outcome };
-      set({ combat: plan.outcome.state, ...(plan.character && { character: plan.character }), heroMoveUndo: plan.heroMoveUndo });
+      set({ combat: plan.outcome.state, ...(plan.character && withSheet(get(), plan.character)), heroMoveUndo: plan.heroMoveUndo });
       return { ok: true, outcome: plan.outcome };
     },
     async undoHeroMove() {
       const undo = planHeroMoveUndo(get());
       if (!undo) return false;
-      set({ combat: undo.combat, ...(undo.character && { character: undo.character }), heroMoveUndo: undo.heroMoveUndo });
+      set({ combat: undo.combat, ...(undo.character && withSheet(get(), undo.character)), heroMoveUndo: undo.heroMoveUndo });
       return true;
     },
     async upsertJournal(entries) {
@@ -288,8 +322,8 @@ export function createFakeActions(): GameStoreActions {
       pending.delete(id);
       if (get().interaction?.id === id) set({ interaction: null });
     },
-    queueDmNotice(text) {
-      set({ pendingDmNotices: [...get().pendingDmNotices, text] });
+    queueDmNotice(text, characterId) {
+      set({ pendingDmNotices: [...get().pendingDmNotices, noticeFor(get().party, text, characterId)] });
     },
     takeDmNotices() {
       const notices = get().pendingDmNotices;

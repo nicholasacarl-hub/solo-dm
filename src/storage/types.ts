@@ -15,9 +15,14 @@ import type {
   TranscriptMessage,
 } from '@/types';
 
+/** A hero on a save-slot card. */
+export type HeroSummary = Pick<Character, 'id' | 'name' | 'species' | 'classes' | 'portrait' | 'hp' | 'xp'>;
+
 export interface CampaignSummary {
   campaign: Campaign;
-  character: Pick<Character, 'id' | 'name' | 'species' | 'classes' | 'portrait' | 'hp' | 'xp'> | null;
+  character: HeroSummary | null;
+  /** Two heroes: the other hero (seat order). Absent with one. */
+  otherHeroes?: HeroSummary[];
   /** Total character level (0 when there is no character yet). */
   level: number;
 }
@@ -28,6 +33,8 @@ export interface NewCampaignInput {
   settings: CampaignSettings;
   coverEmoji?: string;
   coverColor?: string;
+  /** Made for two heroes: it waits for the second (Campaign.party is []). */
+  twoHeroes?: true;
 }
 
 /** A change to a session's DM transcript, saved with its campaign record: messages trimmed from the end, then added. */
@@ -41,6 +48,8 @@ export interface TranscriptChange {
 export interface CampaignRecords {
   campaign: Campaign;
   character: Character | null;
+  /** Two heroes: the other seats' sheets, in seat order. Absent with one hero. */
+  otherHeroes?: Character[];
   sessions: Session[];
   /** Transcript of the active session only. */
   transcript: TranscriptMessage[];
@@ -57,6 +66,8 @@ export interface CampaignRecords {
 export interface CampaignData {
   campaign: Campaign;
   character: Character | null;
+  /** Two heroes: the other seats' sheets, in seat order. Absent with one hero. */
+  otherHeroes?: Character[];
   sessions: Session[];
   /** Transcripts of all sessions. */
   transcript: TranscriptMessage[];
@@ -71,7 +82,7 @@ export interface CampaignData {
 
 export interface CampaignBundle extends CampaignData {
   format: 'solo-dm-campaign';
-  version: 1;
+  version: 1 | 2;
   exportedAt: number;
 }
 

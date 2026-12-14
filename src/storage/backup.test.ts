@@ -43,6 +43,9 @@ function mappedGraph(tag = 'a', combat: CombatState = sampleStopCombat()): Campa
   };
 }
 
+/** A one-hero save's top-level keys, in order. */
+const ONE_HERO_KEYS = ['format', 'version', 'exportedAt', 'campaign', 'character', 'sessions', 'transcript', 'log', 'combat', 'journal', 'quests', 'clocks', 'homebrew'];
+
 function mappedBundle(tag = 'a', combat?: CombatState): Record<string, unknown> {
   return roundTrip({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...mappedGraph(tag, combat) }) as Record<string, unknown>;
 }
@@ -135,6 +138,33 @@ describe('exportCampaignBundle', () => {
     expect(bundle.transcript.find((m) => m.id === 'a-t3')).toEqual(campaignGraph('a').transcript[2]);
     expect(JSON.stringify(await db.transcript.get('a-t7'))).toContain('COPYRIGHTED TEXT');
     expect((await db.log.get('a-log-book'))).toEqual(toolLine);
+  });
+
+  it('a one-hero export has exactly the keys it always had: save format 1 and no party key', async () => {
+    await seedCampaign('a');
+
+    const bundle = await exportCampaignBundle('a-camp');
+
+    expect(Object.keys(bundle)).toEqual(ONE_HERO_KEYS);
+    expect(bundle.version).toBe(1);
+    expect(bundle.campaign).not.toHaveProperty('party');
+  });
+
+  it('a two-hero export is save format 2 with the other hero right after the lead; a waiting campaign stays format 1', async () => {
+    await seedCampaign('a', { secondHero: {} });
+    await seedCampaign('b', { campaign: { party: [] } });
+
+    const two = await exportCampaignBundle('a-camp');
+    const waiting = await exportCampaignBundle('b-camp');
+
+    expect(Object.keys(two)).toEqual([...ONE_HERO_KEYS.slice(0, 5), 'otherHeroes', ...ONE_HERO_KEYS.slice(5)]);
+    expect(two.version).toBe(2);
+    expect(two.otherHeroes?.map((c) => [c.id, c.name])).toEqual([['a-char-2', 'Linnet Corbie']]);
+    expect(two.campaign.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2' }]);
+    // Still waiting for the second hero: format 1 with its party key (an older app ignores it).
+    expect(Object.keys(waiting)).toEqual(ONE_HERO_KEYS);
+    expect(waiting.version).toBe(1);
+    expect(waiting.campaign.party).toEqual([]);
   });
 });
 
@@ -345,6 +375,112 @@ describe('importCampaignBundle', () => {
     const { exportedAt: _e, format: _f, version: _v, ...original } = await exportCampaignBundle('a-camp');
     expect(original).toEqual(graph);
   });
+
+  it("round-trips two heroes in 'replace' mode: both sheets and the seats come back", async () => {
+    const graph = await seedCampaign('a', { secondHero: {} });
+    const bundle = parseCampaignBundle(roundTrip(await exportCampaignBundle('a-camp')));
+    // Played on after the backup: Linnet Corbie was hurt, then left the table.
+    await db.characters.update('a-char-2', { hp: { max: 21, current: 3, temp: 0 } });
+    await db.campaigns.update('a-camp', { party: [{ characterId: 'a-char' }, { characterId: 'a-char-2', away: true }] });
+
+    await importCampaignBundle(bundle, 'replace');
+
+    const { exportedAt: _e, format: _f, version: _v, ...data } = await exportCampaignBundle('a-camp');
+    expect(data).toEqual(graph);
+    expect((await loadCampaignRecords('a-camp'))?.otherHeroes).toEqual(graph.otherHeroes);
+    expect(changes).toEqual([{ type: 'replaced', campaignId: 'a-camp' }]);
+  });
+
+  it("imports two heroes in 'copy' mode: both sheets and the seats get the copy's ids", async () => {
+    const graph = await seedCampaign('a', { secondHero: {} });
+    const bundle = parseCampaignBundle(roundTrip(await exportCampaignBundle('a-camp')));
+
+    const copy = await importCampaignBundle(bundle, 'copy');
+
+    const data = await exportCampaignBundle(copy.id);
+    const originalIds = new Set(allIds(graph));
+    for (const id of allIds(data)) expect(originalIds.has(id), id).toBe(false);
+    const [other] = data.otherHeroes ?? [];
+    expect(other).toMatchObject({ name: 'Linnet Corbie', campaignId: copy.id });
+    expect(copy.party).toEqual([{ characterId: data.character?.id }, { characterId: other?.id }]);
+    const { exportedAt: _e, format: _f, version: _v, ...original } = await exportCampaignBundle('a-camp');
+    expect(original).toEqual(graph);
+  });
+
+  it("keeps the log entries' characterId and next through an export and an import", async () => {
+    const graph = campaignGraph('a', { secondHero: {} });
+    const entry = { campaignId: 'a-camp', sessionId: 'a-sess-2' };
+    const log: LogEntry[] = [
+      ...graph.log,
+      {
+        ...entry,
+        id: 'a-log-13-dm',
+        seq: 13,
+        createdAt: 13,
+        kind: 'dm',
+        text: 'The lantern flares green.',
+        choices: ['Shield your eyes', 'Step closer'],
+        next: 'Linnet Corbie',
+      },
+      { ...entry, id: 'a-log-14-player', seq: 14, createdAt: 14, kind: 'player', text: 'I step closer.', characterId: 'a-char-2' },
+      {
+        ...entry,
+        id: 'a-log-15-roll',
+        seq: 15,
+        createdAt: 15,
+        kind: 'roll',
+        actor: 'player',
+        characterId: 'a-char-2',
+        purpose: 'Wisdom saving throw',
+        secret: false,
+        roll: { expression: '1d20+5', total: 16, dice: [{ sides: 20, value: 11 }], modifier: 5, breakdown: 'd20 (11) + 5 = 16', natural: 11 },
+      },
+    ];
+    const saved: CampaignData = { ...graph, log };
+    await writeCampaignData(saved);
+    const bundle = parseCampaignBundle(roundTrip(await exportCampaignBundle('a-camp')));
+    expect(bundle.log).toEqual(log);
+    await db.log.bulkDelete(['a-log-13-dm', 'a-log-14-player', 'a-log-15-roll']);
+
+    await importCampaignBundle(bundle, 'replace');
+
+    const { exportedAt: _e, format: _f, version: _v, ...data } = await exportCampaignBundle('a-camp');
+    expect(data).toEqual(saved);
+  });
+
+  it('makes the seats agree with the sheets in the file: a seat without a sheet goes', async () => {
+    const graph = campaignGraph('a', { secondHero: {} });
+    const ghost = { characterId: 'a-char-9' };
+    const bundle: CampaignBundle = {
+      format: 'solo-dm-campaign',
+      version: 2,
+      exportedAt: 1,
+      ...graph,
+      campaign: { ...graph.campaign, party: [{ characterId: 'a-char' }, ghost, { characterId: 'a-char-2' }] },
+    };
+
+    const imported = await importCampaignBundle(bundle);
+
+    expect(imported.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2' }]);
+    expect((await getCampaign('a-camp'))?.party).toEqual(imported.party);
+    // A file whose second sheet is missing keeps the lead's seat only.
+    const { otherHeroes: _linnet, ...leadOnly } = graph;
+    const alone = await importCampaignBundle({ format: 'solo-dm-campaign', version: 1, exportedAt: 1, ...leadOnly }, 'replace');
+    expect(alone.party).toEqual([{ characterId: 'a-char' }]);
+    expect(await db.characters.get('a-char-2')).toBeUndefined();
+  });
+
+  it("imports as a copy when the other hero's id already belongs to another campaign", async () => {
+    await seedCampaign('b', { secondHero: {} });
+    // A hand-edited file: campaign a's second hero carries campaign b's second hero's id.
+    const graph = campaignGraph('a', { secondHero: { id: 'b-char-2' } });
+
+    const imported = await importCampaignBundle({ format: 'solo-dm-campaign', version: 2, exportedAt: 1, ...graph }, 'replace');
+
+    expect(imported.id).not.toBe('a-camp');
+    expect(imported.party?.[1]?.characterId).not.toBe('b-char-2');
+    expect((await db.characters.get('b-char-2'))?.campaignId).toBe('b-camp');
+  });
 });
 
 describe('parseCampaignBundle', () => {
@@ -367,7 +503,51 @@ describe('parseCampaignBundle', () => {
   });
 
   it('explains saves from a newer version', () => {
-    expect(() => parseCampaignBundle({ ...valid(), version: 2 })).toThrow(/newer version of Solo DM/);
+    expect(() => parseCampaignBundle({ ...valid(), version: 3 })).toThrow(/newer version of Solo DM/);
+  });
+
+  it('reads a format 2 save (two heroes): the other hero and the seats; a one-hero save gains no otherHeroes key', () => {
+    const saved = campaignGraph('a', { secondHero: {} });
+
+    const bundle = parseCampaignBundle(roundTrip({ format: 'solo-dm-campaign', version: 2, exportedAt: 1, ...saved }));
+
+    expect(bundle.version).toBe(2);
+    expect(bundle.otherHeroes).toEqual(saved.otherHeroes);
+    expect(bundle.campaign.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2' }]);
+    expect(parseCampaignBundle(valid())).not.toHaveProperty('otherHeroes');
+  });
+
+  it('refuses a save with more than one other hero', () => {
+    const saved = campaignGraph('a', { secondHero: {} });
+    const linnet = saved.otherHeroes?.[0];
+    const third = { ...linnet, id: 'a-char-3', name: 'Ash' };
+    const file = roundTrip({ format: 'solo-dm-campaign', version: 2, exportedAt: 1, ...saved }) as Record<string, unknown>;
+    expect(() => parseCampaignBundle({ ...file, otherHeroes: [linnet, third] })).toThrow(/otherHeroes/);
+  });
+
+  it("reads a log entry's characterId and next, setting aside one it can't read (the entry stays)", () => {
+    const data = valid();
+    const log = data.log as Record<string, unknown>[];
+    const kind = (k: string) => log.find((e) => e.kind === k) as Record<string, unknown>;
+    const bundle = parseCampaignBundle({
+      ...data,
+      log: [
+        ...log,
+        { ...kind('player'), id: 'p-hero', seq: 70, characterId: 'a-char-2' },
+        { ...kind('player'), id: 'p-odd', seq: 71, characterId: 7 },
+        { ...kind('roll'), id: 'r-hero', seq: 72, characterId: 'a-char-2' },
+        { ...kind('roll'), id: 'r-odd', seq: 73, characterId: ['a-char-2'] },
+        { ...kind('dm'), id: 'd-next', seq: 74, next: 'Linnet Corbie' },
+        { ...kind('dm'), id: 'd-odd', seq: 75, next: { hero: 'Linnet Corbie' } },
+      ],
+    });
+    const entry = (id: string) => bundle.log.find((e) => e.id === id) as LogEntry & { characterId?: unknown; next?: unknown };
+    expect(entry('p-hero')).toMatchObject({ kind: 'player', characterId: 'a-char-2' });
+    expect(entry('r-hero')).toMatchObject({ kind: 'roll', characterId: 'a-char-2' });
+    expect(entry('d-next')).toMatchObject({ kind: 'dm', next: 'Linnet Corbie' });
+    for (const id of ['p-odd', 'r-odd']) expect(entry(id).characterId).toBeUndefined();
+    expect(entry('d-odd')).toMatchObject({ kind: 'dm', text: kind('dm').text });
+    expect(entry('d-odd').next).toBeUndefined();
   });
 
   it('names the broken field', () => {

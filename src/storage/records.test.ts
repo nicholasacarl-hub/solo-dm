@@ -58,6 +58,19 @@ describe('loadCampaignRecords', () => {
     await seedCampaign('a', { campaign: { activeSessionId: null } });
     expect((await loadCampaignRecords('a-camp'))?.transcript).toEqual([]);
   });
+
+  it('loads the other hero of a two-hero campaign after the lead; one hero gets no otherHeroes key', async () => {
+    const graph = await seedCampaign('a', { secondHero: {} });
+    await seedCampaign('b');
+
+    const two = await loadCampaignRecords('a-camp');
+    const one = await loadCampaignRecords('b-camp');
+
+    expect(two?.character?.id).toBe('a-char');
+    expect(two?.otherHeroes).toEqual(graph.otherHeroes);
+    expect(Object.keys(two ?? {}).slice(0, 3)).toEqual(['campaign', 'character', 'otherHeroes']);
+    expect(one).not.toHaveProperty('otherHeroes');
+  });
 });
 
 describe('transcript records', () => {

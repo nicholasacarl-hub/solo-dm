@@ -578,6 +578,46 @@ describe('syncWithGithub', () => {
   });
 });
 
+describe('two heroes on GitHub', () => {
+  it("a sync that would pull a one-hero copy over this device's two-hero campaign reports a conflict and keeps both sheets", async () => {
+    await seedCampaign('a', { secondHero: {} });
+    await syncWithGithub(settings());
+    expect(remoteCampaign('saves/a-camp.solodm.json')).toMatchObject({ id: 'a-camp' });
+    // A device on an older app pushed its one-hero copy of the campaign since.
+    const remoteUpdatedAt = Date.now() + 5000;
+    github.setFile(
+      'saves/a-camp.solodm.json',
+      await bundleText('a-camp', (bundle) => {
+        delete bundle.otherHeroes;
+        bundle.version = 1;
+        const campaign = bundle.campaign as Record<string, unknown>;
+        delete campaign.party;
+        campaign.updatedAt = remoteUpdatedAt;
+      }),
+    );
+    const localUpdatedAt = (await getCampaign('a-camp'))?.updatedAt;
+    github.calls = [];
+
+    const report = await syncWithGithub(settings());
+
+    expect(report).toMatchObject({ pushed: [], pulled: [], errors: [] });
+    expect(report.conflicts).toEqual([{ campaignId: 'a-camp', name: 'Campaign a', localUpdatedAt, remoteUpdatedAt }]);
+    expect((await getCampaign('a-camp'))?.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2' }]);
+    expect(await db.characters.get('a-char-2')).toMatchObject({ name: 'Linnet Corbie' });
+    expect(github.callsTo('PUT')).toHaveLength(0);
+
+    // Keeping GitHub's copy is the player's choice: pullCampaignFromGithub still replaces it.
+    const remote = (await listRemoteSaves(settings())).find((s) => s.campaignId === 'a-camp');
+    if (!remote) throw new Error('missing remote save');
+    const campaign = await pullCampaignFromGithub(remote, settings());
+
+    expect(campaign).not.toHaveProperty('party');
+    expect(await getCampaign('a-camp')).not.toHaveProperty('party');
+    expect(await db.characters.get('a-char-2')).toBeUndefined();
+    expect((await syncWithGithub(settings())).conflicts).toEqual([]);
+  });
+});
+
 describe('decideSync', () => {
   const last = { remoteSha: 's1', localUpdatedAt: 100, syncedAt: 1 };
   it.each([

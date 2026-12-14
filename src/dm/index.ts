@@ -19,8 +19,11 @@ export interface DmController {
    * unless its opening never got a reply (a reload or navigation interrupted it); then it resumes it.
    */
   beginOrResume(): Promise<void>;
-  /** Send the player's words and run the DM until it hands the turn back. */
-  sendPlayerMessage(text: string): Promise<void>;
+  /**
+   * Send the player's words and run the DM until it hands the turn back.
+   * Two heroes: `heroId` is the hero whose player sends the words (default: the hero in focus).
+   */
+  sendPlayerMessage(text: string, heroId?: string): Promise<void>;
   /** Discard the DM's last response (trimming the transcript from the end) and generate it again. */
   regenerate(): Promise<void>;
   /** Retry the last failed request. */
@@ -36,7 +39,7 @@ const controller = new DmSessionController();
 
 export const dm: DmController = {
   beginOrResume: () => controller.beginOrResume(),
-  sendPlayerMessage: (text) => controller.sendPlayerMessage(text),
+  sendPlayerMessage: (text, heroId) => controller.sendPlayerMessage(text, heroId),
   regenerate: () => controller.regenerate(),
   retry: () => controller.retry(),
   cancel: () => controller.cancel(),

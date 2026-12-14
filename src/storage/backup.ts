@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { findSrdClass } from '@/engine/classData';
 import { normalizeCombatState } from '@/engine/mapNormalize';
+import { MAX_HEROES } from '@/engine/party';
 import { slugify } from '@/lib/id';
 import { hasImported, redactImported } from '@/lib/importedContent';
 import { AC_SPELL_NAMES, HP_MAX_ENDS, type Campaign, type CombatState, type HitDiceEntry, type HitDie } from '@/types';
@@ -23,6 +24,8 @@ import type { CampaignBundle, CampaignData } from './types';
 
 export const BUNDLE_FORMAT = 'solo-dm-campaign';
 export const BUNDLE_VERSION = 1;
+/** A save with two heroes (otherHeroes): an older app refuses it rather than lose the second hero. */
+export const PARTY_BUNDLE_VERSION = 2;
 export const BUNDLE_EXTENSION = '.solodm.json';
 
 // ---------------------------------------------------------------------------
@@ -67,7 +70,8 @@ export async function exportCampaignBundleWithReport(campaignId: string): Promis
   const data = await readCampaignData(campaignId);
   if (!data) throw new Error('That campaign no longer exists, so it could not be exported.');
   const { data: copy, report } = redactCopiedImports(data);
-  return { bundle: { format: BUNDLE_FORMAT, version: BUNDLE_VERSION, exportedAt: Date.now(), ...redactImportedDeep(copy) }, report };
+  const version = copy.otherHeroes?.length ? PARTY_BUNDLE_VERSION : BUNDLE_VERSION;
+  return { bundle: { format: BUNDLE_FORMAT, version, exportedAt: Date.now(), ...redactImportedDeep(copy) }, report };
 }
 
 /** The campaign as a save file (downloads and GitHub pushes): exportCampaignBundleWithReport without the report. */
@@ -398,14 +402,20 @@ const UNFINISHED_PICTURE = 'This picture wasn’t finished when the game was sav
 /** What each kind of display-log entry needs to be shown (defaults fill what can be guessed). */
 const logKindSchemas = {
   // mapNote is rendered as text under the bubble: anything else (a damaged or foreign file) is set aside, not shown.
-  player: z.looseObject({ text: z.string(), mapNote: z.string().optional().catch(undefined) }),
+  player: z.looseObject({
+    text: z.string(),
+    mapNote: z.string().optional().catch(undefined),
+    characterId: z.string().optional().catch(undefined),
+  }),
   dm: z.looseObject({
     text: z.string(),
     choices: z.array(z.string()).optional().catch(undefined),
+    next: z.string().optional().catch(undefined),
     streaming: z.boolean().optional().catch(undefined),
   }),
   roll: z.looseObject({
     actor: z.enum(['player', 'dm']).catch('player'),
+    characterId: z.string().optional().catch(undefined),
     purpose: z.string().default(''),
     roll: z.looseObject({
       total: z.number(),
@@ -522,10 +532,11 @@ const combatSchema = z
 
 const bundleSchema = z.looseObject({
   format: z.literal(BUNDLE_FORMAT),
-  version: z.literal(BUNDLE_VERSION),
+  version: z.union([z.literal(BUNDLE_VERSION), z.literal(PARTY_BUNDLE_VERSION)]),
   exportedAt: timestamp.default(0),
   campaign: campaignSchema,
   character: characterSchema.nullable().default(null),
+  otherHeroes: z.array(characterSchema).max(MAX_HEROES - 1).optional(),
   sessions: z.array(sessionSchema).default([]),
   transcript: z.array(transcriptSchema).default([]),
   log: z.array(logSchema).default([]).transform(showableLogEntries),
@@ -563,7 +574,7 @@ export function parseCampaignBundle(data: unknown): CampaignBundle {
   }
   if (!isRecord(value)) throw invalid('expected a JSON object.');
   if (value.format !== BUNDLE_FORMAT) throw invalid('it is missing the "solo-dm-campaign" format marker.');
-  if (typeof value.version === 'number' && value.version > BUNDLE_VERSION) {
+  if (typeof value.version === 'number' && value.version > PARTY_BUNDLE_VERSION) {
     throw new Error(
       `This save was made by a newer version of Solo DM (save format ${value.version}). Update the app, then import it again.`,
     );
@@ -584,8 +595,8 @@ export function parseCampaignBundle(data: unknown): CampaignBundle {
 // ---------------------------------------------------------------------------
 
 function bundleData(bundle: CampaignBundle): CampaignData {
-  const { campaign, character, sessions, transcript, log, combat, journal, quests, clocks, homebrew } = bundle;
-  return { campaign, character, sessions, transcript, log, combat, journal, quests, clocks, homebrew };
+  const { campaign, character, otherHeroes, sessions, transcript, log, combat, journal, quests, clocks, homebrew } = bundle;
+  return { campaign, character, ...(otherHeroes?.length ? { otherHeroes } : {}), sessions, transcript, log, combat, journal, quests, clocks, homebrew };
 }
 
 /** True when a record id in the data already belongs to a different campaign (only hand-edited files do this). */
@@ -596,7 +607,7 @@ async function collidesWithOtherCampaigns(data: CampaignData): Promise<boolean> 
   const ids = <T extends { id: string }>(rows: T[]) => rows.map((r) => r.id);
   const sessionIds = new Set(ids(data.sessions));
   const [characters, sessions, log, journal, quests, clocks, homebrew, transcript] = await Promise.all([
-    db.characters.bulkGet(data.character ? [data.character.id] : []),
+    db.characters.bulkGet([...(data.character ? [data.character.id] : []), ...ids(data.otherHeroes ?? [])]),
     db.sessions.bulkGet(ids(data.sessions)),
     db.log.bulkGet(ids(data.log)),
     db.journal.bulkGet(ids(data.journal)),

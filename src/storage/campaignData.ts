@@ -3,6 +3,8 @@
  * Each helper opens its own transaction; called inside an outer transaction over
  * campaignTables() it joins that one instead.
  */
+import { heroIds, inSeatOrder, normalizeParty } from '@/engine/party';
+import type { Character } from '@/types';
 import { campaignTables, db } from './db';
 import type { CampaignData } from './types';
 
@@ -20,8 +22,9 @@ export function readCampaignData(campaignId: string): Promise<CampaignData | nul
   return db.transaction('r', campaignTables(), async () => {
     const campaign = await db.campaigns.get(campaignId);
     if (!campaign) return null;
-    const [character, sessions, log, combat, journal, quests, clocks, homebrew] = await Promise.all([
+    const [character, others, sessions, log, combat, journal, quests, clocks, homebrew] = await Promise.all([
       campaign.characterId ? db.characters.get(campaign.characterId) : undefined,
+      db.characters.bulkGet(heroIds(campaign).filter((id) => id !== campaign.characterId)),
       db.sessions.where('campaignId').equals(campaignId).toArray(),
       db.log.where('campaignId').equals(campaignId).toArray(),
       db.combat.get(campaignId),
@@ -37,9 +40,11 @@ export function readCampaignData(campaignId: string): Promise<CampaignData | nul
       (a, b) => (sessionOrder.get(a.sessionId) ?? 0) - (sessionOrder.get(b.sessionId) ?? 0) || a.seq - b.seq,
     );
     log.sort((a, b) => a.seq - b.seq);
+    const otherHeroes = others.filter((c): c is Character => c !== undefined);
     return {
       campaign,
       character: character ?? null,
+      ...(otherHeroes.length ? { otherHeroes } : {}),
       sessions,
       transcript,
       log,
@@ -58,6 +63,7 @@ export function writeCampaignData(data: CampaignData): Promise<void> {
     await Promise.all([
       db.campaigns.put(data.campaign),
       data.character ? db.characters.put(data.character) : undefined,
+      data.otherHeroes ? db.characters.bulkPut(data.otherHeroes) : undefined,
       db.sessions.bulkPut(data.sessions),
       db.transcript.bulkPut(data.transcript),
       db.log.bulkPut(data.log),
@@ -102,9 +108,15 @@ export function normalizeCampaignData(data: CampaignData): CampaignData {
   const sessionIds = new Set(sessions.map((s) => s.id));
   const active = sessions.find((s) => s.id === data.campaign.activeSessionId && s.status === 'active');
   const character = data.character ? own(data.character) : null;
+  const sheets = (data.otherHeroes ?? []).map(own);
+  const ids = [...(character ? [character.id] : []), ...sheets.map((c) => c.id)];
+  const campaign = normalizeParty({ ...data.campaign, characterId: character?.id ?? null, activeSessionId: active?.id ?? null }, ids);
+  const seated = heroIds(campaign).slice(1);
+  const otherHeroes = inSeatOrder(campaign, sheets).filter((c) => seated.includes(c.id));
   return {
-    campaign: { ...data.campaign, characterId: character?.id ?? null, activeSessionId: active?.id ?? null },
+    campaign,
     character,
+    ...(otherHeroes.length ? { otherHeroes } : {}),
     sessions,
     transcript: data.transcript.filter((m) => sessionIds.has(m.sessionId)),
     log: data.log.map(own),

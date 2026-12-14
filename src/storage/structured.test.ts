@@ -39,7 +39,7 @@ import {
   structuredRecord,
   zeroUsage,
 } from '@/test/structuredFixtures';
-import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, sampleSecondHero } from '@/test/fixtures';
 import { db } from './db';
 import { compareRecordsByReading, entryOrdinal, throttler } from './structured';
 import { resetDatabase } from './testData';
@@ -413,6 +413,18 @@ describe('charactersUsingSource', () => {
       { campaignId: 'a-camp', campaignName: 'Campaign a', characterName: 'Hero a' },
       { campaignId: 'b-camp', campaignName: 'Campaign b', characterName: 'Hero b' },
     ]);
+  });
+
+  it('finds the second hero of a two-hero campaign, and leaves out a sheet that holds no seat', async () => {
+    await seedBook(gloamwoodSource());
+    const ember = { id: 'f1', name: 'Ember Ward', source: 'subclass' as const, description: 'x', ref: importedRef() };
+    const campaign = sampleCampaign({ id: 'p-camp', name: 'Campaign p', characterId: 'p-char', party: [{ characterId: 'p-char' }, { characterId: 'p-char-2' }] });
+    await db.campaigns.put(campaign);
+    await db.characters.put(sampleCharacter({ id: 'p-char', campaignId: campaign.id }));
+    await db.characters.put(sampleSecondHero({ id: 'p-char-2', campaignId: campaign.id, features: [ember] }));
+    // A sheet left behind in the campaign without a seat isn't a hero of it.
+    await db.characters.put(sampleSecondHero({ id: 'p-stray', campaignId: campaign.id, name: 'Stray', features: [ember] }));
+    expect(await charactersUsingSource('gloam')).toEqual([{ campaignId: 'p-camp', campaignName: 'Campaign p', characterName: 'Linnet Corbie' }]);
   });
 });
 

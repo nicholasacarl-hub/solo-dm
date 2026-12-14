@@ -24,6 +24,8 @@
  *   @/engine/mapNormalize, @/engine/character, @/engine/combat) and @/lib/answered — a deliberate dependency, so
  *   the player's own move (commitHeroMove) keeps every gate in one place: ./heroMove.ts, pure, shared with the
  *   test fakes. Combat rows are normalized on load (mapNormalize). It imports nothing from @/dm or @/ui.
+ * - Two heroes: it also imports @/engine/party and @/engine/rules by path; ./heroes.ts (pure, shared with the test
+ *   fakes) imports @/engine/companions, @/engine/party, @/engine/progression and @/engine/rules.
  */
 import { create } from 'zustand';
 import type { BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
@@ -48,12 +50,15 @@ import type {
 import type { RestoreReport } from '@/data/structured/restore';
 import type { HeroMoveOutcome, HeroMoveRequest, MoveRefusal } from '@/engine/movement';
 import { normalizeCombatState } from '@/engine/mapNormalize';
+import { heroName, inSeatOrder, isAway, withLeadSeat } from '@/engine/party';
+import { characterLevel } from '@/engine/rules';
 import { noticesAddedSince, repeatsNewest, withoutNewestCopy } from '@/lib/dmNotices';
 import { nameKey, newId } from '@/lib/id';
 import { copiedTextMissing, staleRedaction } from '@/lib/importedContent';
 import * as storage from '@/storage';
 import type { CampaignRecords, TranscriptChange } from '@/storage';
 import { onCampaignChange } from '@/storage/events';
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, nameClash, noticeFor, withSheet } from './heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from './heroMove';
 
 export { canUndoHeroMove, heroMoveBlock, pendingPlayerStop } from './heroMove';
@@ -110,7 +115,10 @@ export type HeroMoveResult =
 export interface GameStoreState {
   campaignId: string | null;
   campaign: Campaign | null;
+  /** The hero in focus: the sheet on screen (the lead after a load). With one hero, the hero. */
   character: Character | null;
+  /** Every hero's sheet in seat order: [character] with one hero, [] with none. */
+  party: Character[];
   /** All sessions of the campaign, oldest first. */
   sessions: Session[];
   /** The session with status 'active', if any. */
@@ -148,10 +156,19 @@ export interface GameStoreActions {
 
   updateCampaign(patch: Partial<Campaign> | ((c: Campaign) => Campaign)): Promise<Campaign>;
 
-  /** Replace the character (builder / import) and link it to the campaign. */
+  /**
+   * Replace a hero (builder, rebuild). The id of a hero other than the lead replaces that hero in its seat and brings
+   * it into focus; any other sheet becomes the lead, as before (and the campaign's first seat when it has seats).
+   */
   setCharacter(character: Character): Promise<void>;
-  /** Apply a pure update; bumps updatedAt; persists. Rejects if no character is loaded. */
-  updateCharacter(fn: (c: Character) => Character): Promise<Character>;
+  /** Apply a pure update to one hero (default: the hero in focus); bumps updatedAt; persists. */
+  updateCharacter(fn: (c: Character) => Character, characterId?: string): Promise<Character>;
+  /** Add the second hero (between sessions, outside a fight); it comes into focus. Rejects with addHeroRefusal. */
+  addHero(character: Character): Promise<void>;
+  /** Show this hero's sheet (memory only). */
+  focusHero(characterId: string): void;
+  /** Two heroes: set a hero away or back (not during a fight; one hero stays), with a notice to the DM. */
+  setAway(characterId: string, away: boolean): Promise<void>;
 
   /** Persist a new session, mark it active, set campaign.activeSessionId and bump sessionCount. */
   startSession(session: Session): Promise<void>;
@@ -227,7 +244,7 @@ export interface GameStoreActions {
    * Queue a note for the DM's next turn; saved with the campaign, so it survives a reload. A repeat of the newest note
    * waiting is a retry and isn't queued twice; any other repeat is (a change made, undone and made again).
    */
-  queueDmNotice(text: string): void;
+  queueDmNotice(text: string, characterId?: string): void;
   /**
    * Fill book text back into the loaded character's ref'd features from this device's Library (spec §7.4):
    * loads @/data with a dynamic import (no static gameStore → @/data edge), runs the pure restore, and when
@@ -235,14 +252,14 @@ export interface GameStoreActions {
    * campaign row are untouched, so sync sees no change. Resolves null when there was nothing to restore
    * (no campaign or character loaded, or no ref needing it).
    */
-  restoreImportedText(): Promise<RestoreReport | null>;
+  restoreImportedText(characterId?: string): Promise<RestoreReport | null>;
   /**
    * Bring the loaded character's imported classes' and subclasses' editions in step with their books' records
    * (withClassEditions: the engine's class rules read them), a book's subclass on an SRD class included. Loads @/data
    * with a dynamic import and writes the character AS IS, as restoreImportedText does. Resolves true when anything
    * changed.
    */
-  refreshClassEditions(): Promise<boolean>;
+  refreshClassEditions(characterId?: string): Promise<boolean>;
   /**
    * Return and clear pending DM notices. The stored copy is cleared by the campaign's next save —
    * normally the transcript append that delivers them — so a failed append can't lose them.
@@ -654,6 +671,7 @@ function emptyCampaignSlice(): CampaignSlice {
     campaignId: null,
     campaign: null,
     character: null,
+    party: [],
     sessions: [],
     activeSession: null,
     transcript: [],
@@ -677,6 +695,7 @@ function sliceFromRecords(r: CampaignRecords): CampaignSlice {
     campaignId: r.campaign.id,
     campaign: r.campaign,
     character: r.character,
+    party: inSeatOrder(r.campaign, [r.character, ...(r.otherHeroes ?? [])]),
     sessions: r.sessions,
     activeSession,
     transcript: activeSession ? r.transcript : [],
@@ -735,9 +754,11 @@ export const useGame = create<GameStore>()((set, get) => ({
       }
       // A device that has the book fills its text back into the sheet (spec §7.4). This covers GitHub pulls and
       // bundle imports too, since both reload the campaign. It never touches the campaign row.
-      void get().restoreImportedText().catch(noop);
       // Its book classes' and subclasses' editions too, for the class rules (a hero made before refs recorded them).
-      void get().refreshClassEditions().catch(noop);
+      for (const h of get().party) {
+        void get().restoreImportedText(h.id).catch(noop);
+        void get().refreshClassEditions(h.id).catch(noop);
+      }
     } catch (error) {
       if (token !== loadToken) return;
       console.error('[gameStore] Failed to load the campaign:', error);
@@ -768,12 +789,31 @@ export const useGame = create<GameStore>()((set, get) => ({
   },
 
   async setCharacter(character) {
-    const campaign = requireCampaign(get().campaign);
+    const s = get();
+    const campaign = requireCampaign(s.campaign);
     const now = Date.now();
     const next: Character = { ...character, campaignId: campaign.id, updatedAt: now };
+    if (s.party.some((h, i) => i > 0 && h.id === next.id)) {
+      // A hero other than the lead, rebuilt: it keeps its seat and comes into focus.
+      const clash = nameClash(s.party.filter((h) => h.id !== next.id), next.name);
+      if (clash) throw new Error(clash);
+      const touched = touch(campaign, now);
+      set({ ...withSheet(s, next), character: next, campaign: touched });
+      await persist(campaign.id, 'the character', async () => {
+        await storage.putCharacter(next);
+        await saveCampaign(touched);
+      });
+      return;
+    }
+    const clash = nameClash(s.party.slice(1), next.name);
+    if (clash) throw new Error(clash);
     const replacedId = campaign.characterId && campaign.characterId !== next.id ? campaign.characterId : null;
-    const linked: Campaign = { ...touch(campaign, now), characterId: next.id };
-    set({ character: next, campaign: linked });
+    const linked: Campaign = {
+      ...touch(campaign, now),
+      characterId: next.id,
+      ...(campaign.party && { party: withLeadSeat(campaign.party, next.id) }),
+    };
+    set({ character: next, campaign: linked, party: [next, ...s.party.slice(1)] });
     await persist(campaign.id, 'the character', async () => {
       await storage.putCharacter(next);
       if (replacedId) await storage.deleteCharacterRecord(replacedId);
@@ -781,10 +821,11 @@ export const useGame = create<GameStore>()((set, get) => ({
     });
   },
 
-  async updateCharacter(fn) {
-    const { campaign: loaded, character } = get();
-    const campaign = requireCampaign(loaded);
-    if (!character) throw new Error('This campaign has no character yet.');
+  async updateCharacter(fn, characterId) {
+    const s = get();
+    const campaign = requireCampaign(s.campaign);
+    const character = heroById(s, characterId);
+    if (!character) throw new Error(characterId === undefined ? 'This campaign has no character yet.' : "That hero isn't part of this campaign.");
     const now = Date.now();
     const next: Character = {
       ...withoutStaleRedaction(fn(character)),
@@ -792,13 +833,57 @@ export const useGame = create<GameStore>()((set, get) => ({
       campaignId: campaign.id,
       updatedAt: nextUpdatedAt(character.updatedAt, now),
     };
+    if (next.name !== character.name) {
+      const clash = nameClash(s.party.filter((h) => h.id !== character.id), next.name);
+      if (clash) throw new Error(clash);
+    }
     const touched = touch(campaign, now);
-    set({ character: next, campaign: touched });
+    set({ ...withSheet(get(), next), campaign: touched });
     await persist(campaign.id, 'the character sheet', async () => {
       await storage.putCharacter(next);
       await saveCampaign(touched);
     });
     return next;
+  },
+
+  async addHero(character) {
+    const s = get();
+    const refusal = addHeroRefusal(s, character.name);
+    if (refusal) throw new Error(refusal);
+    const campaign = requireCampaign(s.campaign);
+    const now = Date.now();
+    const next: Character = { ...character, campaignId: campaign.id, updatedAt: now };
+    const party = [...(campaign.party?.length ? campaign.party : [{ characterId: s.party[0].id }]), { characterId: next.id }];
+    const linked: Campaign = { ...touch(campaign, now), party };
+    set({ party: [...s.party, next], character: next, campaign: linked });
+    await persist(campaign.id, 'the new hero', async () => {
+      await storage.putCharacter(next);
+      await saveCampaign(linked);
+    });
+    // Before session 1 there is no notice: the first session meets both heroes.
+    if (campaign.sessionCount > 0) get().queueDmNotice(joinNotice(heroName(next), characterLevel(next)));
+  },
+
+  focusHero(characterId) {
+    const hero = get().party.find((h) => h.id === characterId);
+    if (hero) set({ character: hero });
+  },
+
+  async setAway(characterId, away) {
+    const s = get();
+    const hero = s.party.find((h) => h.id === characterId);
+    if (!hero) throw new Error("That hero isn't part of this campaign.");
+    const campaign = requireCampaign(s.campaign);
+    if (s.party.length < 2 || !campaign.party) throw new Error('Only a campaign with two heroes can leave one behind.');
+    if (s.combat?.active) throw new Error('Finish the fight first.');
+    if (isAway(campaign, characterId) === away) return;
+    if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
+    const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+    const touched: Campaign = { ...touch(campaign, Date.now()), party };
+    set({ campaign: touched });
+    await persist(campaign.id, 'the party', () => saveCampaign(touched));
+    // No characterId: the text names the hero.
+    get().queueDmNotice(away ? awayNotice(heroName(hero)) : backNotice(hero, campaign, get().party.find((h) => h.id !== characterId)));
   },
 
   async startSession(session) {
@@ -1037,7 +1122,7 @@ export const useGame = create<GameStore>()((set, get) => ({
     const now = Date.now();
     const character = plan.character && s.character ? sheetWrite(plan.character, s.character, campaign, now) : null;
     const touched = touch(campaign, now);
-    set({ combat: plan.outcome.state, ...(character && { character }), campaign: touched, heroMoveUndo: plan.heroMoveUndo });
+    set({ combat: plan.outcome.state, ...(character && withSheet(get(), character)), campaign: touched, heroMoveUndo: plan.heroMoveUndo });
     await persistHeroMove(touched, plan.outcome.state, character);
     return { ok: true, outcome: plan.outcome };
   },
@@ -1050,7 +1135,7 @@ export const useGame = create<GameStore>()((set, get) => ({
     const now = Date.now();
     const character = undo.character && s.character ? sheetWrite(undo.character, s.character, campaign, now) : null;
     const touched = touch(campaign, now);
-    set({ combat: undo.combat, ...(character && { character }), campaign: touched, heroMoveUndo: undo.heroMoveUndo });
+    set({ combat: undo.combat, ...(character && withSheet(get(), character)), campaign: touched, heroMoveUndo: undo.heroMoveUndo });
     await persistHeroMove(touched, undo.combat, character);
     return true;
   },
@@ -1266,9 +1351,9 @@ export const useGame = create<GameStore>()((set, get) => ({
     pending.reject(new Error('cancelled', reason === undefined ? undefined : { cause: reason }));
   },
 
-  queueDmNotice(text) {
+  queueDmNotice(text, characterId) {
     // A failed save is logged; the notice stays in memory and is saved with the next write.
-    void queueLoadedNotice(text).catch(noop);
+    void queueLoadedNotice(noticeFor(get().party, text, characterId)).catch(noop);
   },
 
   takeDmNotices() {
@@ -1281,35 +1366,37 @@ export const useGame = create<GameStore>()((set, get) => ({
     return notices;
   },
 
-  async restoreImportedText() {
-    const { campaign, character } = get();
+  async restoreImportedText(characterId) {
+    const { campaign } = get();
+    const character = heroById(get(), characterId);
     if (!campaign || !character || !character.features.some(needsRestore)) return null;
     const replacement = replacementOf(campaign.id);
     // Loaded lazily: the store never imports @/data statically (no gameStore → @/data edge, no cycle).
     const data = await import('@/data');
     const lookup = await data.buildLibraryLookup();
-    const s = get();
-    if (!stillLoaded(campaign.id, character.id, replacement) || !s.character) return null;
-    const { character: restored, report } = data.restoreImportedText(s.character, lookup);
+    const sheet = heroById(get(), character.id);
+    if (!stillLoaded(campaign.id, character.id, replacement) || !sheet) return null;
+    const { character: restored, report } = data.restoreImportedText(sheet, lookup);
     if (report.restored > 0) {
-      set({ character: restored });
+      set(withSheet(get(), restored));
       // As is (spec D39): character.updatedAt and the campaign row are left alone, so sync sees no local change.
       await persist(campaign.id, 'the character', () => storage.putCharacter(restored)).catch(noop);
     }
     return report;
   },
 
-  async refreshClassEditions() {
-    const { campaign, character } = get();
+  async refreshClassEditions(characterId) {
+    const { campaign } = get();
+    const character = heroById(get(), characterId);
     if (!campaign || !character || !character.classes.some((cl) => (cl.ref && cl.classId.startsWith('lib:')) || (cl.subclassRef && cl.subclassId?.startsWith('lib:')))) return false;
     const replacement = replacementOf(campaign.id);
     const data = await import('@/data');
     const builder = await data.loadBuilderData();
-    const s = get();
-    if (!stillLoaded(campaign.id, character.id, replacement) || !s.character) return false;
-    const next = data.withClassEditions(s.character, builder.classes);
-    if (next === s.character) return false;
-    const owed = data.hitPointsOwedForEditions(s.character, next);
+    const sheet = heroById(get(), character.id);
+    if (!stillLoaded(campaign.id, character.id, replacement) || !sheet) return false;
+    const next = data.withClassEditions(sheet, builder.classes);
+    if (next === sheet) return false;
+    const owed = data.hitPointsOwedForEditions(sheet, next);
     if (owed > 0) {
       // Hit Points are game state: a normal save (sync sees it). The DM hears why the maximum rose: the notice goes
       // into memory with the top-up and the same write saves both (the campaign row carries it), so leaving the table
@@ -1317,14 +1404,14 @@ export const useGame = create<GameStore>()((set, get) => ({
       // a pull) or fails before the hero's row is stored, both come back out of memory, so no later write saves one
       // without the other, and the next load tries again. Stored, then failed on the campaign row: memory keeps both,
       // and the notice is saved on its own at once.
-      const before = s.character;
+      const before = sheet;
       const notice = `${before.name}'s Hit Point maximum rose by ${owed} to ${before.hp.max + owed}: Draconic Resilience now adds its Hit Points for a book's Sorcerer, and the Sorcerer levels gained before didn't get them.`;
       const noted = noteInMemory(notice);
       const writing = get().updateCharacter((c) => {
         const edited = data.withClassEditions(c, builder.classes);
         return { ...edited, hp: { ...edited.hp, max: edited.hp.max + owed, current: edited.hp.current > 0 ? edited.hp.current + owed : edited.hp.current } };
-      });
-      const topped = get().character; // updateCharacter sets memory before its first await
+      }, character.id);
+      const topped = heroById(get(), character.id); // updateCharacter sets memory before its first await
       try {
         await writing;
       } catch (cause) {
@@ -1332,10 +1419,10 @@ export const useGame = create<GameStore>()((set, get) => ({
         const now = get();
         // The hero's row holds the raise (the campaign row's write failed after it), or the read failed (unsure).
         const raiseStored = topped !== before && stored?.updatedAt === topped?.updatedAt;
-        if (now.character === topped && !raiseStored) {
+        if (heroById(now, character.id) === topped && !raiseStored) {
           // Neither storage nor a later write carries the raised maximum: take the top-up and its notice back.
           const pendingDmNotices = noted ? now.pendingDmNotices.filter((n) => n !== notice) : now.pendingDmNotices;
-          set({ character: before, pendingDmNotices, ...(now.campaign ? { campaign: { ...now.campaign, pendingDmNotices } } : {}) });
+          set({ ...withSheet(now, before), pendingDmNotices, ...(now.campaign ? { campaign: { ...now.campaign, pendingDmNotices } } : {}) });
         } else if (noted && (raiseStored || (now.campaign?.id === campaign.id && now.pendingDmNotices.includes(notice)))) {
           // The raise is stored, or a later write in memory will store it: save the notice now with the merge write,
           // since a reload or leaving the table makes no later write of the campaign row (once: that write may have).
@@ -1345,7 +1432,7 @@ export const useGame = create<GameStore>()((set, get) => ({
       }
       return true;
     }
-    set({ character: next });
+    set(withSheet(get(), next));
     // As is, like restoreImportedText: character.updatedAt and the campaign row are left alone.
     await persist(campaign.id, 'the character', () => storage.putCharacter(next)).catch(noop);
     return true;
@@ -1359,7 +1446,7 @@ export const useGame = create<GameStore>()((set, get) => ({
  */
 function stillLoaded(campaignId: string, characterId: string, replacement: number): boolean {
   const s = useGame.getState();
-  return replacementOf(campaignId) === replacement && !s.loading && s.campaign?.id === campaignId && s.character?.id === characterId;
+  return replacementOf(campaignId) === replacement && !s.loading && s.campaign?.id === campaignId && s.party.some((h) => h.id === characterId);
 }
 
 // A campaign replaced by an import / GitHub pull, or deleted from the save slots (in this tab or

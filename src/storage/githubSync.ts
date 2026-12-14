@@ -3,6 +3,7 @@
  * Each campaign is one file, {path}/{campaignId}.solodm.json. Public repositories are refused by
  * every operation, because save files contain the player's story and notes.
  */
+import { heroIds } from '@/engine/party';
 import type { Campaign, GithubSyncSettings } from '@/types';
 import {
   BUNDLE_EXTENSION,
@@ -46,6 +47,9 @@ export class GithubSyncError extends Error {
     this.status = status;
   }
 }
+
+/** GitHub's copy has fewer heroes than this device's: the sync reports a conflict instead of pulling it. */
+export class FewerHeroesError extends GithubSyncError {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -357,7 +361,7 @@ async function pushOne(
   state.remoteMeta[sha] = { campaignId, name, updatedAt };
 }
 
-async function pullOne(ctx: RepoContext, state: TargetSyncState, save: RemoteSave, text?: string): Promise<Campaign> {
+async function pullOne(ctx: RepoContext, state: TargetSyncState, save: RemoteSave, text?: string, minHeroes = 0): Promise<Campaign> {
   const content = text ?? (await readFileText(ctx, save)).text;
   let parsed: unknown;
   try {
@@ -365,8 +369,13 @@ async function pullOne(ctx: RepoContext, state: TargetSyncState, save: RemoteSav
   } catch {
     throw new GithubSyncError(`${save.path} is not valid JSON.`);
   }
+  const bundle = parseCampaignBundle(parsed);
+  // A pull never drops a hero silently (an older app can push a one-hero copy of a two-hero campaign).
+  if ((bundle.character ? 1 : 0) + (bundle.otherHeroes?.length ?? 0) < minHeroes) {
+    throw new FewerHeroesError("GitHub's copy has fewer heroes than this device's.");
+  }
   // Pulls keep the save's ids so this device and GitHub keep matching; a clash is an error, not a copy.
-  const campaign = await importBundle(parseCampaignBundle(parsed), 'replace', 'fail');
+  const campaign = await importBundle(bundle, 'replace', 'fail');
   state.campaigns[campaign.id] = { remoteSha: save.sha, localUpdatedAt: campaign.updatedAt, syncedAt: Date.now() };
   return campaign;
 }
@@ -489,6 +498,13 @@ export async function syncWithGithub(settings: GithubSyncSettings): Promise<Sync
     for (const id of new Set([...localById.keys(), ...remoteById.keys()])) {
       const local = localById.get(id);
       const remote = remoteById.get(id);
+      const conflict = () =>
+        report.conflicts.push({
+          campaignId: id,
+          name: local?.name ?? remote?.name ?? id,
+          localUpdatedAt: local?.updatedAt ?? 0,
+          remoteUpdatedAt: remote?.updatedAt ?? 0,
+        });
       try {
         switch (decideSync(local, remote, state.campaigns[id])) {
           case 'push':
@@ -496,16 +512,11 @@ export async function syncWithGithub(settings: GithubSyncSettings): Promise<Sync
             report.pushed.push(id);
             break;
           case 'pull':
-            if (remote) await pullOne(ctx, state, remote, downloaded.get(remote.sha));
+            if (remote) await pullOne(ctx, state, remote, downloaded.get(remote.sha), heroIds(local).length);
             report.pulled.push(id);
             break;
           case 'conflict':
-            report.conflicts.push({
-              campaignId: id,
-              name: local?.name ?? remote?.name ?? id,
-              localUpdatedAt: local?.updatedAt ?? 0,
-              remoteUpdatedAt: remote?.updatedAt ?? 0,
-            });
+            conflict();
             break;
           case 'in-sync':
             if (local && remote) {
@@ -518,7 +529,9 @@ export async function syncWithGithub(settings: GithubSyncSettings): Promise<Sync
             break;
         }
       } catch (error) {
-        report.errors.push(`${local?.name ?? remote?.name ?? id}: ${errorMessage(error)}`);
+        // GitHub's copy would drop a hero: keeping this device's copy or GitHub's is the player's choice.
+        if (error instanceof FewerHeroesError) conflict();
+        else report.errors.push(`${local?.name ?? remote?.name ?? id}: ${errorMessage(error)}`);
       }
     }
   } finally {

@@ -568,7 +568,7 @@ export class DmSessionController {
     await this.run(op, op);
   }
 
-  async sendPlayerMessage(text: string): Promise<void> {
+  async sendPlayerMessage(text: string, _heroId?: string): Promise<void> {
     const words = text.trim();
     if (!words) return;
     if (!this.d.store().campaign) throw new Error('No campaign is loaded.');

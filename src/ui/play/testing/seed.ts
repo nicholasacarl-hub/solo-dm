@@ -12,6 +12,8 @@ export function seedGame(overrides: Partial<GameStoreState> = {}): ActionSpies {
   const fakes = createFakeActions();
   const spies: Record<string, unknown> = {};
   for (const [name, fn] of Object.entries(fakes)) spies[name] = vi.fn(fn);
-  useGame.setState({ ...fixtureState(), ...overrides, ...spies });
+  // A test that swaps the hero gets a matching party unless it sets one.
+  const state = { ...fixtureState(), ...overrides };
+  useGame.setState({ ...state, party: overrides.party ?? (state.character ? [state.character] : []), ...spies });
   return spies as unknown as ActionSpies;
 }

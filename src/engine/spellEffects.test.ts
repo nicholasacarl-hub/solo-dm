@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import compendiumRaw from '../../public/srd/compendium.json?raw';
 import type { BattleMap, Character, Combatant, CombatState, CompendiumEntry, InventoryItem, MapEffect } from '@/types';
-import { sampleCharacter, sampleCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleCombat, sampleSecondHero } from '@/test/fixtures';
 import { createCombat, currentCombatant, nextTurn, removeCombatant } from './combat';
 import {
   concentrationAreas,
@@ -510,6 +510,20 @@ describe('conditionsNaming: conditions the DM is told to end with a spell', () =
     expect(conditionsNaming('Hold Person (scroll)', null, state(), [{ combatantId: 'c-2', condition: 'Paralyzed' }]).map((n) => n.who)).toEqual(['Bandit 2']);
     expect(conditionsNaming('(scroll)', mira, state())).toEqual([]);
     expect(conditionsNaming('Web (scroll)', mira, state())).toEqual([]);
+  });
+
+  it("with two heroes, names the condition on each hero's sheet, in seat order (one sheet reads as before)", () => {
+    const mira = hero({ conditions: [{ id: 'paralyzed', source: 'Hold Person' }] });
+    const linnet = sampleSecondHero({ conditions: [{ id: 'paralyzed', source: 'Hold Person' }, { id: 'poisoned', source: 'Giant spider venom' }] });
+    expect(conditionsNaming('Hold Person', [mira, linnet], state())).toEqual([
+      { who: 'Mira Voss', isHero: true, condition: { id: 'paralyzed', source: 'Hold Person' } },
+      { who: 'Linnet Corbie', isHero: true, condition: { id: 'paralyzed', source: 'Hold Person' } },
+      { who: 'Bandit 1', isHero: false, condition: { id: 'paralyzed', source: 'Hold Person (Cultist Fanatic)' }, combatantId: 'c-2' },
+      { who: 'Bandit 2', isHero: false, condition: { id: 'frightened', duration: 'until Hold Person ends' }, combatantId: 'c-3' },
+    ]);
+    expect(conditionsNaming('Hold Person', [linnet], null)).toEqual(conditionsNaming('Hold Person', linnet, null));
+    // A condition just added to a hero (no combatant id) is skipped on every hero.
+    expect(conditionsNaming('Hold Person', [mira, linnet], null, [{ condition: 'paralyzed' }])).toEqual([]);
   });
 });
 
