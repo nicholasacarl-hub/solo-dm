@@ -7,7 +7,9 @@
  */
 import { vi } from 'vitest';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { withLeadSeat } from '@/engine/party';
 import type { GameStore } from '@/state/gameStore';
+import { heroById, noticeFor, withSheet } from '@/state/heroes';
 import type { Campaign, Character, CombatState, LogEntry } from '@/types';
 
 export type FakeGame = UseBoundStore<StoreApi<GameStore>>;
@@ -27,15 +29,41 @@ function actions(get: () => GameStore, set: (partial: Partial<GameStore>) => voi
       set({ campaign: next });
       return next;
     }),
+    // Two heroes as the store (A4): a hero after the first keeps its seat; any other is the lead.
     setCharacter: vi.fn(async (character: Character) => {
-      set({ character, campaign: get().campaign ? { ...get().campaign!, characterId: character.id } : null });
+      if (get().party.some((h, i) => i > 0 && h.id === character.id)) {
+        set({ ...withSheet(get(), character), character });
+        return;
+      }
+      const campaign = get().campaign;
+      set({
+        character,
+        party: [character, ...get().party.slice(1)],
+        campaign: campaign
+          ? { ...campaign, characterId: character.id, ...(campaign.party && { party: withLeadSeat(campaign.party, character.id) }) }
+          : null,
+      });
     }),
-    updateCharacter: vi.fn(async (fn: (c: Character) => Character) => {
-      const current = get().character;
+    updateCharacter: vi.fn(async (fn: (c: Character) => Character, characterId?: string) => {
+      const current = heroById(get(), characterId);
       if (!current) throw new Error('No character loaded');
       const next = { ...fn(current), updatedAt: current.updatedAt + 1 };
-      set({ character: next });
+      set(withSheet(get(), next));
       return next;
+    }),
+    addHero: vi.fn(async (character: Character) => {
+      const s = get();
+      const campaign = s.campaign;
+      const seats = campaign?.party?.length ? campaign.party : s.party.length ? [{ characterId: s.party[0].id }] : [];
+      set({
+        party: [...s.party, character],
+        character,
+        campaign: campaign ? { ...campaign, party: [...seats, { characterId: character.id }] } : null,
+      });
+    }),
+    focusHero: vi.fn((characterId: string) => {
+      const hero = get().party.find((h) => h.id === characterId);
+      if (hero) set({ character: hero });
     }),
     updateCombat: vi.fn(async (fn: (c: CombatState) => CombatState) => {
       const combat = get().combat;
@@ -44,7 +72,9 @@ function actions(get: () => GameStore, set: (partial: Partial<GameStore>) => voi
       if (next !== combat) set({ combat: next });
       return next;
     }),
-    queueDmNotice: vi.fn((text: string) => set({ pendingDmNotices: [...get().pendingDmNotices, text] })),
+    queueDmNotice: vi.fn((text: string, characterId?: string) =>
+      set({ pendingDmNotices: [...get().pendingDmNotices, noticeFor(get().party, text, characterId)] }),
+    ),
     appendLog: vi.fn(async (entry) => {
       const log = get().log;
       const full = { ...entry, id: `log-${log.length + 1}`, campaignId: 'camp-1', sessionId: null, seq: log.length + 1, createdAt: 1 } as LogEntry;
@@ -82,6 +112,7 @@ function baseState(): GameStore {
     'resolveInteraction',
     'cancelInteraction',
     'takeDmNotices',
+    'setAway',
   ] as const;
   const stubs = Object.fromEntries(missing.map((name) => [name, notUsed(name)])) as unknown as GameStore;
   return {
@@ -89,6 +120,7 @@ function baseState(): GameStore {
     campaignId: null,
     campaign: null,
     character: null,
+    party: [],
     sessions: [],
     activeSession: null,
     transcript: [],
@@ -124,6 +156,7 @@ export function resetFakeGame(state: Partial<GameStore> = {}): FakeGame {
       ...actions(s.getState, (p) => s.setState(p)),
       campaignId: state.campaign?.id ?? null,
       ...state,
+      party: state.party ?? (state.character ? [state.character] : []),
     },
     true,
   );

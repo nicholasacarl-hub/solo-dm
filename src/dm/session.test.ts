@@ -15,18 +15,18 @@ import { APIConnectionError } from '@anthropic-ai/sdk';
 import { isToldAndAnswered } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import { heroMoveBlock, pendingPlayerStop } from '@/state/heroMove';
-import { sampleCharacter, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleMappedCombat, sampleParty, samplePartyCampaign, sampleStopCombat } from '@/test/fixtures';
 import type { BattleMap, CombatState, DmLogEntry, PlayerLogEntry, TranscriptMessage, TurnMove } from '@/types';
 import { MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES } from './agent';
 import { resetDmDeps } from './deps';
-import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE } from './prompts';
+import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS } from './prompts';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { canRegenerate } from './index';
 import { DmSessionController, isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, openingRequest, parseNotices, WRAP_UP_REQUEST } from './session';
 import { systemNotes } from './transcript';
 import { fakeDice } from './testing/fakeEngine';
 import { autoRespond } from './testing/fakeStore';
-import { answerRolls, NO_IMAGE_KEY, setupHarness } from './testing/harness';
+import { answerRolls, NO_IMAGE_KEY, setupHarness, type Harness, type HarnessOptions } from './testing/harness';
 
 beforeEach(() => fakeDice.reset());
 afterEach(() => resetDmDeps());
@@ -1169,5 +1169,68 @@ describe('the status bar never names a hidden creature (amendment 8)', () => {
     expect(activities).toContain('Rolling dice behind the screen…');
     expect(activities.join('\n')).not.toMatch(/cutthroat/i);
     expect(h.s().log.find((e) => e.kind === 'roll')).toMatchObject({ secret: true });
+  });
+});
+
+describe('two heroes: whose words, whose move (party batch 1)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  /** Mira Voss and Linnet Corbie at the table (Linnet's player away with `away`). */
+  const party = (opts: HarnessOptions & { away?: boolean } = {}) => {
+    const { away, ...rest } = opts;
+    return setupHarness({ withSession: true, ...rest, campaign: { party: away ? [SEATS[0], { ...SEATS[1], away: true }] : SEATS, ...rest.campaign }, state: { party: sampleParty(), ...rest.state } });
+  };
+  /** Each player turn's words as sent: the last text block of each user turn message. */
+  const turnTexts = (h: Harness) =>
+    h.s().transcript.flatMap((m) => {
+      const texts = m.param.role === 'user' ? blocksOf(m.param).flatMap((b) => (b.type === 'text' ? [b.text] : [])) : [];
+      return texts.length > 1 ? [texts[texts.length - 1]] : [];
+    });
+  const playerEntries = (h: Harness) => h.s().log.filter((e): e is PlayerLogEntry => e.kind === 'player');
+
+  it("sends each turn as the speaking hero's, OOC inside the tag, and logs the hero with the words", async () => {
+    const h = party({ steps: [end('The lantern steadies.'), end('It is locked.')] });
+    await h.controller.sendPlayerMessage('I steady the lantern.', 'char-2');
+    await h.controller.sendPlayerMessage('OOC: is the door locked?', 'char-1');
+    expect(turnTexts(h)).toEqual(['<player hero="Linnet Corbie">I steady the lantern.</player>', '<player hero="Mira Voss"><ooc>is the door locked?</ooc></player>']);
+    expect(playerEntries(h).map((e) => ({ text: e.text, characterId: e.characterId }))).toEqual([
+      { text: 'I steady the lantern.', characterId: 'char-2' },
+      { text: 'OOC: is the door locked?', characterId: 'char-1' },
+    ]);
+    // Both heroes' status in <game_state>.
+    const state = textOfUser(h.s().transcript[0].param, 0);
+    expect(state).toContain('Hero: Mira Voss (Wizard 3)');
+    expect(state).toContain('Hero: Linnet Corbie (Cleric 3)');
+  });
+
+  it('sends the X-card bare, for the whole table, even with a hero id', async () => {
+    const h = party({ steps: [end('The scene moves on.')] });
+    await h.controller.sendPlayerMessage('[X-card] Skip that scene.', 'char-2');
+    expect(turnTexts(h)).toEqual(['[X-card] Skip that scene.']);
+    expect(playerEntries(h)[0]).not.toHaveProperty('characterId');
+  });
+
+  it("refuses an away hero's words before anything is logged or sent", async () => {
+    const h = party({ away: true });
+    await expect(h.controller.sendPlayerMessage('I wave.', 'char-2')).rejects.toThrow('Linnet Corbie is away: bring Linnet Corbie back in the Party section first.');
+    expect(h.s().log).toHaveLength(0);
+    expect(h.s().transcript).toHaveLength(0);
+    expect(h.client.requests).toHaveLength(0);
+  });
+
+  it('starts a new session with the two-hero instructions, and a closed narration records whose move it is', async () => {
+    const h = party({ withSession: false, steps: [end('Two lanterns flicker on the pier.\n\n```choices Linnet Corbie\nClimb the stair\n```')] });
+    await h.controller.beginOrResume();
+    expect(h.s().activeSession?.systemPrompt.startsWith(PARTY_INSTRUCTIONS)).toBe(true);
+    expect(h.s().log.at(-1)).toMatchObject({ kind: 'dm', text: 'Two lanterns flicker on the pier.', choices: ['Climb the stair'], next: 'Linnet Corbie' });
+  });
+
+  it('with one hero: a hero id is ignored and a closed narration has no whose-move', async () => {
+    const h = setupHarness({ withSession: true, steps: [end('The fog thickens.\n\n```choices Mira Voss\nWait\n```')] });
+    await h.controller.sendPlayerMessage('I wait.', 'char-2');
+    expect(turnTexts(h)).toEqual(['I wait.']);
+    expect(playerEntries(h)[0]).not.toHaveProperty('characterId');
+    const dm = h.s().log.at(-1) as DmLogEntry;
+    expect(dm).toMatchObject({ kind: 'dm', text: 'The fog thickens.', choices: ['Wait'] });
+    expect(dm).not.toHaveProperty('next');
   });
 });

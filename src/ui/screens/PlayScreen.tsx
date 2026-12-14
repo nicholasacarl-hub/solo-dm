@@ -8,6 +8,7 @@ import { Link, Navigate, useParams } from 'react-router';
 import { AppWindow, BookX } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { dm } from '@/dm';
+import { awaitingSecondHero } from '@/engine/party';
 import { useGame, whenPersisted } from '@/state/gameStore';
 import { acquireCampaignLock, type CampaignLock } from '@/storage';
 import { Button, EmptyState, Spinner } from '@/ui/components/ui';
@@ -157,7 +158,9 @@ export function PlayScreen() {
 
   const state = access && access.id === id ? access.state : 'waiting';
   const loaded = Boolean(id) && state === 'held' && readyId === id && loadedId === id && !loading;
-  useBeginOrResume(loaded && hasCharacter && id ? `${id}#${attempt}` : null);
+  // A campaign waiting for its second hero starts no session ("Start without them" ends the wait).
+  const waiting = useGame((s) => awaitingSecondHero(s.campaign) && s.activeSession === null);
+  useBeginOrResume(loaded && hasCharacter && !waiting && id ? `${id}#${attempt}` : null);
 
   const error =
     failure && failure.id === id ? failure.message : id && storeCampaignId === id && !loading ? loadError : null;

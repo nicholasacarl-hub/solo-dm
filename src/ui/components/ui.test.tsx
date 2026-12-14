@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Button, Dialog, Input, Select, Textarea } from './ui';
+import { Button, Dialog, Input, Select, Switch, Textarea } from './ui';
 
 /**
  * What Chromium does on a second Escape (or Android Back) with no user activation in between: the
@@ -240,5 +240,19 @@ describe('form controls', () => {
       expect(screen.getByLabelText(label)).toHaveClass('max-sm:text-base');
     }
     expect(screen.getByLabelText('Name')).toHaveClass('text-sm');
+  });
+});
+
+describe('Switch', () => {
+  it('is named by its label and described by its description (a screen reader hears why it is disabled)', () => {
+    render(<Switch checked={false} onChange={() => {}} label="Mira Voss is away" description="One hero has to stay at the table" disabled />);
+    const control = screen.getByRole('switch', { name: 'Mira Voss is away' });
+    expect(control).toHaveAccessibleDescription('One hero has to stay at the table');
+    expect(control).toBeDisabled();
+  });
+
+  it('has no description without one', () => {
+    render(<Switch checked onChange={() => {}} label="Reveal all DM rolls" />);
+    expect(screen.getByRole('switch', { name: 'Reveal all DM rolls' })).not.toHaveAttribute('aria-describedby');
   });
 });

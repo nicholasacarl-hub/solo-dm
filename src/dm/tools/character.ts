@@ -58,7 +58,11 @@ import {
   formatModifier,
   hpMaxAdjustments,
   hpMaxEndsText,
+  heroName,
+  heroRow,
   isAlertFeat,
+  isAway,
+  isDead,
   isKeptAcWarning,
   isToughFeat,
   saveSourcesChangeText,
@@ -158,7 +162,9 @@ import {
   defined,
   eventLines,
   fail,
+  forHero,
   keptHomebrewLines,
+  levelUpReadyLine,
   logTool,
   mutateCharacter,
   mutateCombat,
@@ -166,7 +172,9 @@ import {
   plural,
   requireCampaign,
   requireCharacter,
+  requireHero,
   ToolInputError,
+  twoHeroes,
   warningsOf,
   type ToolContext,
   type ToolOutcome,
@@ -1271,21 +1279,21 @@ async function syncHeroCountdown(
   given?: number,
 ): Promise<string | null> {
   const combat = ctx.deps.store().combat;
-  const heroC = combat?.active ? combat.combatants.find((c) => c.isPlayer) : undefined;
+  const heroC = combat?.active ? heroRow(combat, after.id) : undefined;
   if (!heroC) return null;
   const spell = after.spellcasting?.concentratingOn?.trim() || null;
   const was = before.spellcasting?.concentratingOn?.trim() || null;
   const changed = spell !== null && (was === null || nameKey(was) !== nameKey(spell));
   if (typeof input.concentration === 'string' && spell !== null && (changed || nameKey(input.concentration) === nameKey(spell))) {
     const rounds = (await spellTiming(ctx, spell, knownSpellId(after, spell))).rounds ?? given;
-    await mutateCombat(ctx, (c) => ({ state: withHeroCountdown(c, rounds !== undefined ? { spell, roundsLeft: rounds } : undefined) }));
+    await mutateCombat(ctx, (c) => ({ state: withHeroCountdown(c, rounds !== undefined ? { spell, roundsLeft: rounds } : undefined, after.id) }));
     return rounds !== undefined
       ? `${spell}: ${roundsLeftText(rounds)}.`
       : `No countdown for ${spell}: give rounds with update_combat concentrate target "${heroC.name}" spell "${spell}".`;
   }
   const countdown = heroC.concentrationCountdown;
   if (countdown && (spell === null || nameKey(countdown.spell) !== nameKey(spell))) {
-    await mutateCombat(ctx, (c) => ({ state: withHeroCountdown(c, undefined) }));
+    await mutateCombat(ctx, (c) => ({ state: withHeroCountdown(c, undefined, after.id) }));
   }
   return null;
 }
@@ -1301,12 +1309,18 @@ function heroCascadeLines(ctx: ToolContext, input: ToolInput<'update_character'>
   if (!was || (now && nameKey(now) === nameKey(was))) return [];
   const combat = ctx.deps.store().combat;
   const active = combat?.active ? combat : null;
-  const heroC = active?.combatants.find((c) => c.isPlayer);
+  const heroC = active ? heroRow(active, after.id) : undefined;
   const skip = (input.conditions_add ?? []).map((c) => ({ condition: c.condition }));
   // Companions outside the fight (one in it is a combatant, which cascadeLines names).
   const companions = readCompanions(ctx.deps.store().campaign).filter((c) => !companionInFight(active, c.id));
   return [
-    ...cascadeLines(was, { id: heroC?.id, name: after.name.trim() || 'The hero', hidden: false, isHero: true }, after, active, skip),
+    ...cascadeLines(
+      was,
+      { id: heroC?.id, name: after.name.trim() || 'The hero', hidden: false, isHero: true, characterId: after.id },
+      twoHeroes(ctx.deps.store()) ? ctx.deps.store().party : after,
+      active,
+      skip,
+    ),
     ...companionSpellLines(companions, was, true),
   ];
 }
@@ -1424,7 +1438,7 @@ export async function updateCharacterTool(input: ToolInput<'update_character'>, 
   if (weapons) lines.push(`${weapons}.`);
   const campaign = ctx.deps.store().campaign;
   if (input.xp_gain !== undefined && campaign && !campaign.settings.milestoneLeveling && xpToNextLevel(change.character) === 0) {
-    lines.push('The hero has enough XP to level up: call level_up at a fitting moment.');
+    lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
   }
   // For the DM only: what may end with a Concentration this call ended, and what the AC spells mean now.
   lines.push(...heroCascadeLines(ctx, input, startSheet, change.character));
@@ -1471,7 +1485,7 @@ function autoSpendHitDice(ctx: ToolContext, start: Character): { character: Char
 
 async function askShortRest(ctx: ToolContext, c: Character, reason?: string): Promise<{ die: HitDie; roll: RollResult }[]> {
   const store = ctx.deps.store();
-  ctx.status('Waiting for you to spend Hit Dice…', 'waiting-player');
+  ctx.status(twoHeroes(store) ? `Waiting for ${heroName(c)} to spend Hit Dice…` : 'Waiting for you to spend Hit Dice…', 'waiting-player');
   try {
     const response = await store.requestInteraction({
       kind: 'short-rest',
@@ -1564,9 +1578,9 @@ async function restCompanions(ctx: ToolContext): Promise<string | null> {
   return `Companions after the rest: ${lines.join('; ')}.`;
 }
 
-async function longRest(ctx: ToolContext, reason?: string): Promise<ToolOutcome> {
+async function longRest(ctx: ToolContext, reason?: string, opts: { companions?: boolean } = {}): Promise<ToolOutcome> {
   const change = await mutateCharacter(ctx, (c) => applyLongRest(c));
-  const companionLine = await restCompanions(ctx);
+  const companionLine = opts.companions === false ? null : await restCompanions(ctx);
   const died = change.character.deathSaves.dead;
   const summary = died ? 'Long rest: the hero died (an HP maximum reached 0)' : 'Long rest: HP, Hit Dice and spell slots restored';
   await logTool(ctx, 'take_rest', 'rest', summary, { detail: [reason, ...eventLines(change.events), companionLine].filter(Boolean).join('\n') });
@@ -1611,7 +1625,77 @@ function restRefusal(c: Character, kind: ToolInput<'take_rest'>['kind']): string
   return `${rest} needs at least 1 HP (SRD 5.2.1). A Stable hero who isn't healed regains 1 HP after 1d4 hours: roll_dice 1d4 for the hours, update_character hp healing 1, then take_rest.`;
 }
 
+/**
+ * Two heroes: each hero rests on its own (srd:rule:short-rest, srd:rule:long-rest), in seat order: `hero` names one,
+ * else every hero at the table who is alive rests. Every refusal is checked before anyone rests; the companions rest
+ * once, with the first hero's Long Rest. A later hero's failure is reported, so the rests already taken stand.
+ */
+async function partyRest(input: ToolInput<'take_rest'>, ctx: ToolContext): Promise<ToolOutcome> {
+  const store = ctx.deps.store();
+  const campaign = requireCampaign(store);
+  if (store.combat?.active) return fail('No hero can rest during combat. End the combat first.');
+  const atTable = input.hero !== undefined ? [requireHero(store, input.hero, { present: true })] : store.party.filter((h) => !isAway(campaign, h.id));
+  // Without `hero`, a dead hero is left out instead of stopping everyone's rest.
+  const dead = input.hero !== undefined ? [] : atTable.filter(isDead);
+  const resting = atTable.filter((h) => !dead.includes(h));
+  if (resting.length === 0) return fail('No hero at the table is alive to rest.');
+  const refusals = resting.flatMap((h) => {
+    const refusal = restRefusal(h, input.kind);
+    return refusal ? [`For ${heroName(h)}: ${refusal}`] : [];
+  });
+  if (refusals.length) return fail(refusals.join('\n'));
+  const parts: string[] = [];
+  const rested: Character[] = [];
+  for (const [i, h] of resting.entries()) {
+    const scoped = forHero(ctx, h.id);
+    try {
+      const out = input.kind === 'short' ? await shortRest(scoped, input.reason) : await longRest(scoped, input.reason, { companions: i === 0 });
+      parts.push(`${heroName(h)}: ${out.content}`);
+      rested.push(h);
+    } catch (error) {
+      if (i === 0 || ctx.signal.aborted) throw error;
+      parts.push(`${heroName(h)}: not rested (${error instanceof Error ? error.message : String(error)}).`);
+    }
+  }
+  for (const h of dead) parts.push(`${heroName(h)} is dead: no rest.`);
+  if (input.kind === 'long') {
+    const party = ctx.deps.store().party;
+    parts.push(...restCascadeLines(rested, party), ...resourcefulLines(rested, party));
+  }
+  return ok(parts.join('\n\n'));
+}
+
+/**
+ * Two heroes, after a Long Rest: what may end with a Concentration the rest ended (applyLongRest), as update_character
+ * names it (srd:rule:concentration: "If the effect's creator loses Concentration, the effect ends"): the other hero's
+ * Shield of Faith record, conditions naming the spell. Read after every hero's rest, so a record that another hero's
+ * own rest ended isn't named. `rested` are the sheets from before the rest; `party` the sheets after it (no fight).
+ */
+function restCascadeLines(rested: readonly Character[], party: readonly Character[]): string[] {
+  return rested.flatMap((h) => {
+    const was = h.spellcasting?.concentratingOn?.trim();
+    if (!was || party.find((x) => x.id === h.id)?.spellcasting?.concentratingOn) return [];
+    return cascadeLines(was, { name: heroName(h), hidden: false, isHero: true, characterId: h.id }, party, null);
+  });
+}
+
+/**
+ * Two heroes, after a Long Rest: Resourceful (srd:species:human) gives Heroic Inspiration "whenever you finish a Long
+ * Rest", and one gained while held "is lost unless you give it to a player character who lacks it"
+ * (srd:rule:heroic-inspiration). `rested` are the sheets from before the rest; `party` the sheets after it.
+ */
+function resourcefulLines(rested: readonly Character[], party: readonly Character[]): string[] {
+  return rested.flatMap((h) => {
+    const other = party.find((x) => x.id !== h.id);
+    if (!h.heroicInspiration || !h.features.some((f) => nameKey(f.name) === 'resourceful')) return [];
+    if (!other || other.heroicInspiration || isDead(other)) return [];
+    const [n, o] = [heroName(h), heroName(other)];
+    return [`${n} already had Heroic Inspiration: Resourceful's new one is lost unless ${n}'s player gives it to ${o} (update_character hero "${o}" heroic_inspiration: true).`];
+  });
+}
+
 export async function takeRestTool(input: ToolInput<'take_rest'>, ctx: ToolContext): Promise<ToolOutcome> {
+  if (twoHeroes(ctx.deps.store())) return partyRest(input, ctx);
   if (ctx.deps.store().combat?.active) return fail('The hero cannot rest during combat. End the combat first.');
   const refusal = restRefusal(requireCharacter(ctx.deps.store()), input.kind);
   if (refusal) return fail(refusal);

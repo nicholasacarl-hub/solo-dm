@@ -358,3 +358,74 @@ describe('P2: the DM’s inventory_update words about a book item leave exports'
     expect(data.character?.inventory.find((i) => i.id === 'i-lantern-hook')?.description).toBe('A plain iron hook.');
   });
 });
+
+describe('two heroes: copied book text leaves both sheets in the copy', () => {
+  beforeEach(resetDatabase);
+
+  // Invented text standing in for what the DM restates after reading the entry with get_entry.
+  const RESTATED = 'While it burns, the lantern shows hidden things to everyone within 30 feet.';
+  const placeholder = importedPlaceholder(GLOAMWOOD_TITLE);
+  const linkedLantern = (id: string): InventoryItem => ({
+    ...lantern,
+    id,
+    description: RESTATED,
+    ref: importedRef({ entryId: 'lib:gloam:43', kind: 'magic-item', entryName: 'Lantern of Hollow Light', part: undefined, level: undefined, textCopied: false, textHash: '' }),
+  });
+  const inputOf = (data: CampaignData, id: string) => (data.transcript.find((m) => m.id === id)?.param.content as { type: string; input?: Record<string, unknown> }[])[1].input;
+
+  it("redacts Linnet Corbie's copied book text and the DM's tool input that echoes it; Mira Voss's sheet stays the same object", () => {
+    const g = campaignGraph('a', { secondHero: { features: [emberWard] } });
+    const original: CampaignData = {
+      ...g,
+      transcript: [...g.transcript, toolUse('lv', 'level_up', { class_name: 'Cleric', new_features: [{ name: 'Ember Ward', description: EMBER_WARD }] })],
+    };
+    const before = JSON.stringify(original);
+
+    const { data, report } = redactCopiedImports(original);
+
+    expect(JSON.stringify(original)).toBe(before);
+    expect(JSON.stringify(data)).not.toContain(TEXT.emberWard[0]);
+    expect(data.otherHeroes?.[0].features[0]).toMatchObject({ name: 'Ember Ward', description: placeholder, ref: { redacted: true, textCopied: true } });
+    expect(inputOf(data, 'lv')).toEqual({ class_name: 'Cleric', new_features: [{ name: 'Ember Ward', description: placeholder }] });
+    expect(data.character).toBe(original.character);
+    expect(report).toEqual({ books: [GLOAMWOOD_TITLE], passages: 2 });
+  });
+
+  it("redacts a book item's DM-given description when both heroes hold an item of that name: both sheets and the tool input", () => {
+    const g = campaignGraph('a', { secondHero: {} });
+    const mira = g.character as NonNullable<CampaignData['character']>;
+    const [linnet] = g.otherHeroes ?? [];
+    const original: CampaignData = {
+      ...g,
+      character: { ...mira, inventory: [...mira.inventory, linkedLantern('i-lantern')] },
+      otherHeroes: [{ ...linnet, inventory: [...linnet.inventory, linkedLantern('i-lantern-2')] }],
+      transcript: [
+        ...g.transcript,
+        toolUse('upd', 'update_character', { inventory_update: [{ name: 'Lantern of Hollow Light', description: RESTATED }] }),
+      ],
+    };
+
+    const { data, report } = redactCopiedImports(original);
+
+    expect(JSON.stringify(data)).not.toContain(RESTATED);
+    expect(data.character?.inventory.find((i) => i.id === 'i-lantern')).toMatchObject({ description: placeholder, ref: { redacted: true } });
+    expect(data.otherHeroes?.[0].inventory.find((i) => i.id === 'i-lantern-2')).toMatchObject({ description: placeholder, ref: { redacted: true } });
+    expect(inputOf(data, 'upd')).toEqual({ inventory_update: [{ name: 'Lantern of Hollow Light', description: placeholder }] });
+    expect(report).toEqual({ books: [GLOAMWOOD_TITLE], passages: 3 });
+  });
+
+  it('an export of the two heroes carries no copied text (format 2); the stored sheets are unchanged', async () => {
+    const g = campaignGraph('a', { secondHero: { features: [emberWard] } });
+    const { writeCampaignData } = await import('./campaignData');
+    await writeCampaignData(g);
+    const storedBefore = await db.characters.get('a-char-2');
+
+    const { bundle, report } = await exportCampaignBundleWithReport('a-camp');
+
+    const text = serializeBundle(bundle);
+    expect(text).not.toContain(TEXT.emberWard[0]);
+    expect(report).toEqual({ books: [GLOAMWOOD_TITLE], passages: 1 });
+    expect(parseCampaignBundle(text).otherHeroes?.[0].features[0]).toMatchObject({ description: placeholder, ref: { redacted: true } });
+    expect(await db.characters.get('a-char-2')).toEqual(storedBefore);
+  });
+});

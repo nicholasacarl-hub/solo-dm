@@ -7,6 +7,7 @@ import type {
   CampaignSettings,
   Character,
   Clock,
+  Combatant,
   CombatState,
   Companion,
   JournalEntry,
@@ -190,6 +191,87 @@ export const sampleCharacter = (overrides: Partial<Character> = {}): Character =
   ...overrides,
 });
 
+/** Linnet Corbie, a level-3 Cleric (Life Domain) with the Acolyte background, a Human: the second hero. */
+export const sampleSecondHero = (overrides: Partial<Character> = {}): Character => ({
+  ...sampleCharacter(),
+  id: 'char-2',
+  name: 'Linnet Corbie',
+  pronouns: 'they/them',
+  species: 'Human',
+  speciesId: 'srd:species:human',
+  background: 'Acolyte',
+  backgroundId: 'srd:background:acolyte',
+  classes: [
+    { classId: 'srd:class:cleric', name: 'Cleric', level: 3, hitDie: 8, subclass: 'Life Domain', casterType: 'full', spellcastingAbility: 'wis' },
+  ],
+  alignment: 'Lawful Good',
+  xp: 900,
+  abilityScores: { str: 12, dex: 16, con: 13, int: 8, wis: 17, cha: 10 },
+  savingThrows: ['wis', 'cha'],
+  skills: { insight: 1, medicine: 1, perception: 1, persuasion: 1, religion: 1 },
+  tools: ["Calligrapher's Supplies"],
+  languages: ['Common', 'Dwarvish', 'Halfling'],
+  weaponProficiencies: ['Simple weapons'],
+  armorTraining: ['Light armor', 'Medium armor', 'Shields'],
+  armorClass: 16,
+  acFormula: 'Scale Mail 14 + DEX 2',
+  speed: 30,
+  size: 'Medium',
+  darkvision: 0,
+  hp: { max: 21, current: 21, temp: 0 },
+  hitDice: [{ die: 8, total: 3, spent: 0 }],
+  heroicInspiration: false,
+  spellcasting: {
+    ability: 'wis',
+    slots: { 1: { max: 4, used: 0 }, 2: { max: 2, used: 0 } },
+    spells: [
+      { id: 'srd:spell:sacred-flame', name: 'Sacred Flame', level: 0, prepared: true, source: 'Cleric' },
+      { id: 'srd:spell:guidance', name: 'Guidance', level: 0, prepared: true, source: 'Cleric', concentration: true },
+      { id: 'srd:spell:bless', name: 'Bless', level: 1, prepared: true, source: 'Cleric', concentration: true },
+      { id: 'srd:spell:cure-wounds', name: 'Cure Wounds', level: 1, prepared: true, source: 'Cleric' },
+      { id: 'srd:spell:healing-word', name: 'Healing Word', level: 1, prepared: true, source: 'Cleric' },
+      { id: 'srd:spell:aid', name: 'Aid', level: 2, prepared: true, source: 'Cleric' },
+    ],
+    concentratingOn: null,
+  },
+  features: [
+    {
+      id: 'feat-channel-divinity',
+      name: 'Channel Divinity',
+      source: 'class',
+      sourceName: 'Cleric 2',
+      description: 'Channel divine energy for Divine Spark or Turn Undead.',
+      uses: { max: 2, used: 0, recharge: 'long' },
+    },
+  ],
+  attacks: [
+    { id: 'atk-mace', name: 'Mace', ability: 'str', proficient: true, damage: '1d6', damageType: 'bludgeoning', properties: [], mastery: 'Sap' },
+  ],
+  inventory: [
+    { id: 'item-mace', name: 'Mace', quantity: 1, weight: 4, category: 'weapon', equipped: true },
+    { id: 'item-scale-mail', name: 'Scale Mail', quantity: 1, weight: 45, category: 'armor', equipped: true },
+    { id: 'item-holy-symbol', name: 'Holy Symbol (amulet)', quantity: 1, weight: 1, category: 'gear' },
+  ],
+  currency: { cp: 0, sp: 12, ep: 0, gp: 15, pp: 0 },
+  personality: {
+    traits: 'Hums hymns when nervous.',
+    ideals: 'Every lantern is a promise to someone lost.',
+    bonds: 'The marsh shrine raised me.',
+    flaws: 'I trust too quickly.',
+    appearance: 'Grey robes, a mace worn smooth at the grip.',
+    backstory: 'Raised by the keepers of the marsh shrine, sent out when its bells rang on their own.',
+  },
+  portrait: '🕯️',
+  ...overrides,
+});
+
+/** Both heroes in seat order: Mira Voss (the lead) and Linnet Corbie. */
+export const sampleParty = (): Character[] => [sampleCharacter(), sampleSecondHero()];
+
+/** sampleCampaign() with two heroes: Mira Voss's seat first. */
+export const samplePartyCampaign = (overrides: Partial<Campaign> = {}): Campaign =>
+  sampleCampaign({ party: [{ characterId: 'char-1' }, { characterId: 'char-2' }], ...overrides });
+
 export const sampleSession = (overrides: Partial<Session> = {}): Session => ({
   id: 'sess-1',
   campaignId: 'camp-1',
@@ -256,6 +338,28 @@ export const sampleCombat = (): CombatState => ({
     },
   ],
 });
+
+/** sampleCombat() with both heroes: Mira Voss (c-1, initiative 17) and Linnet Corbie (c-10, 15). Bandit 1's turn. */
+export const samplePartyCombat = (): CombatState => {
+  const combat = sampleCombat();
+  const linnet: Combatant = {
+    id: 'c-10',
+    name: 'Linnet Corbie',
+    side: 'player',
+    isPlayer: true,
+    initiative: 15,
+    initiativeBonus: 3,
+    ac: 16,
+    conditions: [],
+    defeated: false,
+    characterId: 'char-2',
+  };
+  return {
+    ...combat,
+    turnIndex: 2,
+    combatants: combat.combatants.flatMap((c) => (c.id === 'c-1' ? [{ ...c, characterId: 'char-1' }, linnet] : [c])),
+  };
+};
 
 /** Two companions built from SRD 5.2.1 stat blocks (numbers as in public/srd/compendium.json). */
 export const sampleCompanions = (): Companion[] => [

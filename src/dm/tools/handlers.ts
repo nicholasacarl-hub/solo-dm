@@ -4,12 +4,13 @@
  * Invalid input never reaches a handler.
  */
 import type { z } from 'zod';
+import { findHero, heroName } from '@/engine';
 import { safeEnd } from '@/lib/text';
 import { DmCancelledError, isAbortError } from '../errors';
 import { getCharacterSheetTool, levelUpTool, takeRestTool, updateCharacterTool } from './character';
 import { endCombatTool, startCombatTool, updateCombatTool } from './combat';
 import { updateCompanionTool } from './companions';
-import { ToolInputError, type ToolContext, type ToolOutcome } from './context';
+import { forHero, HERO_TOOLS, requireHero, ToolInputError, twoHeroes, type ToolContext, type ToolOutcome } from './context';
 import { isToolName, TOOL_SCHEMAS, type ToolInput, type ToolName } from './definitions';
 import { showImageTool } from './images';
 import { checkMapTool, moveTokensTool, resolveAreaTool, updateMapTool } from './map';
@@ -92,7 +93,25 @@ async function dispatch<N extends ToolName>(name: N, rawInput: unknown, ctx: Too
     };
   }
   const handler = HANDLERS[name] as Handler<N>;
-  return handler(parsed.data as ToolInput<N>, ctx);
+  return handler(parsed.data as ToolInput<N>, heroContext(name, parsed.data, ctx));
+}
+
+/**
+ * Two heroes: a hero tool runs for the hero its `hero` names (requireHero, forHero). One hero: ctx as it is, and a
+ * `hero` may only name that hero (a companion's name would otherwise change the hero).
+ */
+function heroContext(name: ToolName, input: unknown, ctx: ToolContext): ToolContext {
+  const hero = (input as { hero?: string }).hero;
+  const store = ctx.deps.store();
+  if (!twoHeroes(store)) {
+    const only = store.character;
+    if (hero !== undefined && only && !findHero([only], hero)) {
+      throw new ToolInputError(`No hero is called "${hero.trim()}": this campaign has one hero, "${heroName(only)}".`);
+    }
+    return ctx;
+  }
+  const rule = HERO_TOOLS.get(name);
+  return rule ? forHero(ctx, requireHero(store, hero, rule).id) : ctx;
 }
 
 /**

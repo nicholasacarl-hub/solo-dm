@@ -28,6 +28,7 @@ import {
   unarmedDamageExpression,
   weaponMagicBonus,
   formatModifier,
+  heroName,
   type RollSituation,
 } from '@/engine';
 import { formatSigned } from '@/engine/dice';
@@ -45,6 +46,7 @@ import {
   requireCampaign,
   requireCharacter,
   ToolInputError,
+  twoHeroes,
   type ToolContext,
   type ToolOutcome,
 } from './context';
@@ -211,7 +213,7 @@ async function rollWithPlayer(
   luck = false,
 ): Promise<{ result: D20TestResult; manual: boolean }> {
   const store = ctx.deps.store();
-  ctx.status(`Waiting for your roll: ${label}…`, 'waiting-player');
+  ctx.status(`Waiting for ${twoHeroes(store) && store.character ? `${heroName(store.character)}'s` : 'your'} roll: ${label}…`, 'waiting-player');
   try {
     const response = await store.requestInteraction({
       kind: 'roll',

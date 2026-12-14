@@ -5,7 +5,7 @@ import type { Character, CombatState, GridPoint, InteractionResponse, LogEntry }
 import { importedPlaceholder } from '@/lib/importedContent';
 import { endHpMaxChange, hpMaxChange, inspirationChange } from '@/ui/sheet/sheetChanges';
 import { useSheetEdit, type SheetChange } from '@/ui/sheet/useSheetActions';
-import { sampleCharacter, sampleMappedCombat, sampleSession, sampleSettings, sampleStopCombat, zeroUsage } from '@/test/fixtures';
+import { sampleCharacter, sampleMappedCombat, sampleSecondHero, sampleSession, sampleSettings, sampleStopCombat, zeroUsage } from '@/test/fixtures';
 import { EXPECTED_MERGED, GLOAMWOOD_TITLE } from '@/test/structuredFixtures';
 import * as storage from '@/storage';
 import { db } from '@/storage/db';
@@ -556,6 +556,19 @@ describe('restoreImportedText (spec §7.4)', () => {
     expect(game().character?.features.find((f) => f.id === 'f-ember')?.description).toBe(ruling.description);
   });
 
+  it("fills the second hero's book text back after a load too, leaving the lead in focus", async () => {
+    const graph = await seedCampaign('a', { secondHero: { features: [pulledFeature] } });
+    const stored = await db.characters.get('a-char-2');
+    await game().loadCampaign('a-camp');
+    await vi.waitFor(() => expect(game().party[1]?.features.find((f) => f.id === 'f-ember')?.description).toBe(def.description));
+    expect(game().character).toEqual(graph.character);
+    await whenPersisted();
+    const after = await db.characters.get('a-char-2');
+    expect(after?.features.find((f) => f.id === 'f-ember')?.description).toBe(def.description);
+    expect(after?.updatedAt).toBe(stored?.updatedAt);
+    expect(await game().restoreImportedText('a-char-2')).toBeNull();
+  });
+
   it('is a no-op (null, the library untouched) without a ref needing it', async () => {
     await loadSeeded('a');
     const before = libraryLookup.calls;
@@ -713,6 +726,183 @@ describe('character', () => {
     expect(await db.characters.get('a-char')).toBeUndefined();
     expect((await storage.getCampaign('a-camp'))?.characterId).toBe('new-char');
     expect((await storage.loadCampaignRecords('a-camp'))?.character?.name).toBe('Tam');
+  });
+});
+
+describe('two heroes', () => {
+  const seats = (...ids: string[]) => ids.map((characterId) => ({ characterId }));
+  const stored = async () => db.campaigns.get('a-camp');
+
+  it('loads both heroes in seat order with the lead in focus; one hero is a party of one', async () => {
+    const graph = await loadSeeded('a', { secondHero: {} });
+    expect(game().party.map((h) => h.id)).toEqual(['a-char', 'a-char-2']);
+    expect(game().party).toEqual([graph.character, graph.otherHeroes?.[0]]);
+    expect(game().character).toEqual(graph.character);
+    await loadSeeded('b');
+    expect(game().party).toEqual([game().character]);
+    expect(game().party.map((h) => h.id)).toEqual(['b-char']);
+  });
+
+  it('updateCharacter with a hero id changes and stores only that hero', async () => {
+    const graph = await loadSeeded('a', { secondHero: {} });
+    const next = await game().updateCharacter((c) => ({ ...c, hp: { ...c.hp, current: 9 } }), 'a-char-2');
+    expect(next).toMatchObject({ id: 'a-char-2', name: 'Linnet Corbie', hp: { current: 9 } });
+    expect(game().party[1]).toEqual(next);
+    expect(game().character).toEqual(graph.character);
+    expect(await db.characters.get('a-char-2')).toEqual(next);
+    expect(await db.characters.get('a-char')).toEqual(graph.character);
+    await expect(game().updateCharacter((c) => c, 'a-char-9')).rejects.toThrow("That hero isn't part of this campaign.");
+  });
+
+  it('refuses to give a hero the other hero\'s name (updateCharacter or setCharacter), and stores nothing', async () => {
+    const graph = await loadSeeded('a', { secondHero: {} });
+    const [mira, linnet] = [graph.character as Character, graph.otherHeroes?.[0] as Character];
+    await whenPersisted();
+    const before = await stored();
+    await expect(game().updateCharacter((c) => ({ ...c, name: 'mira voss' }), 'a-char-2')).rejects.toThrow(
+      'The other hero is already called mira voss: give this hero another name.',
+    );
+    await expect(game().setCharacter({ ...linnet, name: 'Mira Voss' })).rejects.toThrow('The other hero is already called Mira Voss: give this hero another name.');
+    await expect(game().setCharacter({ ...mira, name: ' Linnet Corbie' })).rejects.toThrow(
+      'The other hero is already called Linnet Corbie: give this hero another name.',
+    );
+    await whenPersisted();
+    expect(game().party).toEqual([mira, linnet]);
+    expect(await db.characters.bulkGet(['a-char', 'a-char-2'])).toEqual([mira, linnet]);
+    expect(await stored()).toEqual(before);
+  });
+
+  it("setCharacter of the second hero's id keeps its seat and brings it into focus; a new sheet takes the lead's seat", async () => {
+    const graph = await loadSeeded('a', { secondHero: {} });
+    await game().setCharacter({ ...(graph.otherHeroes?.[0] as Character), name: 'Linnet Vale', campaignId: 'elsewhere' });
+    expect(game().character).toMatchObject({ id: 'a-char-2', name: 'Linnet Vale', campaignId: 'a-camp' });
+    expect(game().party.map((h) => h.name)).toEqual(['Mira Voss', 'Linnet Vale']);
+    expect(game().campaign).toMatchObject({ characterId: 'a-char', party: seats('a-char', 'a-char-2') });
+    await whenPersisted();
+    expect((await db.characters.get('a-char-2'))?.name).toBe('Linnet Vale');
+    expect(await db.characters.get('a-char')).toEqual(graph.character);
+    expect((await stored())?.party).toEqual(seats('a-char', 'a-char-2'));
+
+    await game().setCharacter(sampleCharacter({ id: 'a-rook', name: 'Rook' }));
+    expect(game().party.map((h) => h.id)).toEqual(['a-rook', 'a-char-2']);
+    expect(game().character?.id).toBe('a-rook');
+    expect(game().campaign).toMatchObject({ characterId: 'a-rook', party: seats('a-rook', 'a-char-2') });
+    await whenPersisted();
+    expect(await db.characters.get('a-char')).toBeUndefined();
+    expect((await storage.loadCampaignRecords('a-camp'))?.otherHeroes?.map((h) => h.name)).toEqual(['Linnet Vale']);
+  });
+
+  it("a one-hero campaign's setCharacter writes no party key", async () => {
+    await loadSeeded('a');
+    await game().setCharacter(sampleCharacter({ id: 'a-rook', name: 'Rook' }));
+    await whenPersisted();
+    expect(game().campaign).not.toHaveProperty('party');
+    expect(await stored()).not.toHaveProperty('party');
+    expect(game().party.map((h) => h.id)).toEqual(['a-rook']);
+  });
+
+  describe('addHero', () => {
+    const join = 'Linnet Corbie joins the party at level 3: a second player now plays Linnet Corbie at this device. Bring Linnet Corbie into the story early in this session.';
+
+    it('refuses without a first hero, during a session or a fight, with a name taken, and after the second', async () => {
+      const fresh = await storage.createCampaign({ name: 'Fresh', premise: '', settings: sampleSettings(), twoHeroes: true });
+      await game().loadCampaign(fresh.id);
+      await expect(game().addHero(sampleSecondHero())).rejects.toThrow('Build the first hero before adding a second.');
+      await loadSeeded('a');
+      const linnet = sampleSecondHero({ id: 'a-char-2' });
+      await expect(game().addHero(linnet)).rejects.toThrow('End the session at the table first, then add the hero.');
+      await game().endActiveSession();
+      await expect(game().addHero(linnet)).rejects.toThrow('Finish the fight before adding a hero.');
+      await game().setCombat(null);
+      await expect(game().addHero({ ...linnet, name: 'MIRA VOSS' })).rejects.toThrow('Another hero or a companion is already called MIRA VOSS.');
+      expect(game().party.map((h) => h.id)).toEqual(['a-char']);
+      await game().addHero(linnet);
+      await expect(game().addHero(sampleSecondHero({ id: 'a-rook', name: 'Rook' }))).rejects.toThrow('This campaign already has two heroes.');
+    });
+
+    it('seats the second hero after the lead, in focus and stored, with a join notice once a session has been played', async () => {
+      await loadSeeded('a', { campaign: { activeSessionId: null } });
+      await game().setCombat(null);
+      await game().addHero(sampleSecondHero({ id: 'a-char-2', campaignId: 'elsewhere' }));
+      expect(game().character).toMatchObject({ id: 'a-char-2', campaignId: 'a-camp' });
+      expect(game().party.map((h) => h.id)).toEqual(['a-char', 'a-char-2']);
+      expect(game().campaign?.party).toEqual(seats('a-char', 'a-char-2'));
+      expect(game().pendingDmNotices).toEqual([join]);
+      await whenPersisted();
+      expect(await db.characters.get('a-char-2')).toMatchObject({ name: 'Linnet Corbie', campaignId: 'a-camp' });
+      expect(await stored()).toMatchObject({ characterId: 'a-char', party: seats('a-char', 'a-char-2'), pendingDmNotices: [join] });
+      await game().loadCampaign('a-camp');
+      expect(game().party.map((h) => h.id)).toEqual(['a-char', 'a-char-2']);
+      expect(game().character?.id).toBe('a-char');
+    });
+
+    it("fills a waiting campaign's seats, with no notice before session 1 (the first session meets both heroes)", async () => {
+      const fresh = await storage.createCampaign({ name: 'Fresh', premise: '', settings: sampleSettings(), twoHeroes: true });
+      await game().loadCampaign(fresh.id);
+      expect(game().campaign?.party).toEqual([]);
+      await game().setCharacter(sampleCharacter({ id: 'lead' }));
+      expect(game().campaign?.party).toEqual(seats('lead'));
+      await game().addHero(sampleSecondHero({ id: 'second' }));
+      expect(game().campaign?.party).toEqual(seats('lead', 'second'));
+      expect(game().pendingDmNotices).toEqual([]);
+      await whenPersisted();
+      expect((await db.campaigns.get(fresh.id))?.party).toEqual(seats('lead', 'second'));
+    });
+  });
+
+  it("focusHero shows a hero's sheet; an unknown id changes nothing", async () => {
+    await loadSeeded('a', { secondHero: {} });
+    game().focusHero('a-char-2');
+    expect(game().character?.id).toBe('a-char-2');
+    game().focusHero('nobody');
+    expect(game().character?.id).toBe('a-char-2');
+    game().focusHero('a-char');
+    expect(game().character?.id).toBe('a-char');
+  });
+
+  describe('setAway', () => {
+    const away = "Linnet Corbie is away: keep Linnet Corbie off-screen (out of scenes, rolls, rests and fights) until Linnet Corbie's player is back.";
+    const back = 'Linnet Corbie is back: bring Linnet Corbie back into the story at a fitting moment.';
+
+    it('refuses an unknown hero, one hero, a fight, and both heroes away', async () => {
+      await loadSeeded('a');
+      await expect(game().setAway('nobody', true)).rejects.toThrow("That hero isn't part of this campaign.");
+      await expect(game().setAway('a-char', true)).rejects.toThrow('Only a campaign with two heroes can leave one behind.');
+      await loadSeeded('b', { secondHero: {} });
+      await expect(game().setAway('b-char-2', true)).rejects.toThrow('Finish the fight first.');
+      await game().setCombat(null);
+      await game().setAway('b-char-2', true);
+      await expect(game().setAway('b-char', true)).rejects.toThrow('One hero has to stay at the table.');
+    });
+
+    it("stores the seat and tells the DM, naming the hero, without moving the focus; the same state again does nothing", async () => {
+      await loadSeeded('a', { secondHero: {} });
+      await game().setCombat(null);
+      await game().setAway('a-char-2', true);
+      expect(game().campaign?.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2', away: true }]);
+      expect(game().character?.id).toBe('a-char');
+      expect((await stored())?.party).toEqual([{ characterId: 'a-char' }, { characterId: 'a-char-2', away: true }]);
+      await game().setAway('a-char-2', true);
+      await game().setAway('a-char-2', false);
+      expect(game().campaign?.party).toEqual(seats('a-char', 'a-char-2'));
+      expect(game().pendingDmNotices).toEqual([away, back]);
+      await whenPersisted();
+      expect(await stored()).toMatchObject({ party: seats('a-char', 'a-char-2'), pendingDmNotices: [away, back] });
+    });
+  });
+
+  it('queueDmNotice names the hero a notice is about, with two heroes only', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    game().queueDmNotice('Player set HP to 9/21.', 'a-char-2');
+    game().queueDmNotice('Player is now concentrating on Bless.', 'a-char-2');
+    game().queueDmNotice('The fog lifts.');
+    const named = ["Linnet Corbie's player set HP to 9/21.", 'Linnet Corbie is now concentrating on Bless.', 'The fog lifts.'];
+    expect(game().pendingDmNotices).toEqual(named);
+    await whenPersisted();
+    expect((await stored())?.pendingDmNotices).toEqual(named);
+    await loadSeeded('b');
+    game().queueDmNotice('Player set HP to 9/17.', 'b-char');
+    expect(game().pendingDmNotices).toEqual(['Player set HP to 9/17.']);
   });
 });
 

@@ -66,7 +66,7 @@ function usePortraitPainter(character: Character) {
 
 export function PortraitDialog({ open, onClose, character }: { open: boolean; onClose: () => void; character: Character }) {
   const { painting, paint, reset } = usePortraitPainter(character);
-  const edit = useSheetEdit();
+  const edit = useSheetEdit(character.id);
   const [saving, setSaving] = useState(false);
   const name = character.name || 'your hero';
 

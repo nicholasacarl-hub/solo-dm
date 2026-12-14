@@ -4,7 +4,19 @@ vi.mock('@/engine', () => import('./testing/fakeEngine'));
 vi.mock('@/data', () => import('./testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('./testing/fakeGameStoreModule'));
 
-import { sampleCampaign, sampleCharacter, sampleClocks, sampleCombat, sampleCompanions, sampleJournal, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import {
+  sampleCampaign,
+  sampleCharacter,
+  sampleClocks,
+  sampleCombat,
+  sampleCompanions,
+  sampleJournal,
+  sampleMappedCombat,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleStopCombat,
+} from '@/test/fixtures';
 import type { BattleMap, Combatant, CombatState, Companion, JournalEntry, TurnMove } from '@/types';
 import { mapStateLines } from './mapText';
 import { buildGameState, findMentionedEntries, mentions, MAX_ENTITY_CARDS, type GameStateInput } from './state';
@@ -257,5 +269,31 @@ describe("the hero's companions in <game_state>", () => {
     expect(buildGameState(input({ campaign, combat: { ...combat, active: false } }))).toContain(
       '\nCompanions: Brindle (Mastiff): AC 12, HP 5/5 · Sella (Guard): AC 16, HP 11/11\n',
     );
+  });
+});
+
+describe('two heroes in <game_state> (party batch 1)', () => {
+  const party = (overrides: Partial<GameStateInput> = {}) => input({ campaign: samplePartyCampaign(), heroes: sampleParty(), ...overrides });
+  const heroLines = (block: string) => block.split('\n').filter((l) => l.startsWith('Hero: '));
+
+  it('has one Hero line per hero, in seat order', () => {
+    expect(heroLines(buildGameState(party()))).toEqual([
+      'Hero: Mira Voss (Wizard 3) · HP 12/17 · AC 12',
+      'Hero: Linnet Corbie (Cleric 3) · HP 21/21 · AC 16',
+    ]);
+  });
+
+  it("says an away hero is off-screen instead of the hero's status", () => {
+    const away = samplePartyCampaign({ party: [{ characterId: 'char-1' }, { characterId: 'char-2', away: true }] });
+    expect(heroLines(buildGameState(party({ campaign: away })))).toEqual([
+      'Hero: Mira Voss (Wizard 3) · HP 12/17 · AC 12',
+      "Hero: Linnet Corbie is away (off-screen until Linnet Corbie's player is back)",
+    ]);
+  });
+
+  it("summarizes a fight with each hero row reading its own sheet", () => {
+    const block = buildGameState(party({ combat: samplePartyCombat() }));
+    expect(block).toContain('Mira Voss · AC 12');
+    expect(block).toContain('Linnet Corbie · AC 16');
   });
 });

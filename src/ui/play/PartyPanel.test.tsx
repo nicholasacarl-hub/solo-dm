@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGame, type GameStoreState } from '@/state/gameStore';
-import { sampleCampaign, sampleCombat, sampleCompanions } from '@/test/fixtures';
+import { sampleCampaign, sampleCombat, sampleCompanions, sampleParty, samplePartyCampaign, samplePartyCombat } from '@/test/fixtures';
 import type { Combatant, CombatState, Companion, CompendiumEntry } from '@/types';
 import { PartyPanel } from './PartyPanel';
 import { seedGame } from './testing/seed';
@@ -204,5 +204,67 @@ describe('PartyPanel — the stat block dialog', () => {
     expect(screen.getByRole('button', { name: "Tam's stat block: Commoner" })).toBeInTheDocument();
     expect(document.querySelector('dialog[open]')).toBeNull();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('PartyPanel — two heroes', () => {
+  const linnetAway = () => samplePartyCampaign({ sessionCount: 2, party: [{ characterId: 'char-1' }, { characterId: 'char-2', away: true }] });
+
+  function seedHeroes(campaign = samplePartyCampaign({ sessionCount: 2 }), overrides: Partial<GameStoreState> = {}) {
+    const spies = seedGame({ campaign, party: sampleParty(), combat: null, ...overrides });
+    render(<PartyPanel />);
+    return spies;
+  }
+
+  it('lists the heroes, each with an Away switch described "At the table"', () => {
+    seedHeroes();
+    expect(screen.getByRole('heading', { name: 'Party' })).toBeInTheDocument();
+    const heroes = screen.getByRole('list', { name: 'Heroes' });
+    for (const name of ['Mira Voss is away', 'Linnet Corbie is away']) {
+      const control = within(heroes).getByRole('switch', { name });
+      expect(control).not.toBeChecked();
+      expect(control).toBeEnabled();
+      expect(control).toHaveAccessibleDescription('At the table');
+    }
+    expect(screen.queryByRole('list', { name: 'Companions' })).not.toBeInTheDocument();
+  });
+
+  it("sends a hero away with the switch; the other hero's switch then waits", async () => {
+    const spies = seedHeroes();
+    await userEvent.setup().click(screen.getByRole('switch', { name: 'Mira Voss is away' }));
+    expect(spies.setAway).toHaveBeenCalledWith('char-1', true);
+    const mira = screen.getByRole('switch', { name: 'Mira Voss is away' });
+    expect(mira).toBeChecked();
+    expect(mira).toHaveAccessibleDescription('Kept off-screen; still gets a share of the XP');
+    const linnet = screen.getByRole('switch', { name: 'Linnet Corbie is away' });
+    expect(linnet).toBeDisabled();
+    expect(linnet).toHaveAccessibleDescription('One hero has to stay at the table');
+  });
+
+  it("with Linnet away, Linnet's switch is on and Mira's waits", () => {
+    seedHeroes(linnetAway());
+    const linnet = screen.getByRole('switch', { name: 'Linnet Corbie is away' });
+    expect(linnet).toBeChecked();
+    expect(linnet).toBeEnabled();
+    expect(linnet).toHaveAccessibleDescription('Kept off-screen; still gets a share of the XP');
+    const mira = screen.getByRole('switch', { name: 'Mira Voss is away' });
+    expect(mira).toBeDisabled();
+    expect(mira).toHaveAccessibleDescription('One hero has to stay at the table');
+  });
+
+  it('waits for the end of a fight', () => {
+    seedHeroes(linnetAway(), { combat: samplePartyCombat() });
+    for (const name of ['Mira Voss is away', 'Linnet Corbie is away']) {
+      const control = screen.getByRole('switch', { name });
+      expect(control).toBeDisabled();
+      expect(control).toHaveAccessibleDescription('Finish the fight to change this');
+    }
+  });
+
+  it('lists the companions under the heroes', () => {
+    seedHeroes(samplePartyCampaign({ sessionCount: 2, companions: sampleCompanions() }));
+    const heroes = screen.getByRole('list', { name: 'Heroes' });
+    const companions = screen.getByRole('list', { name: 'Companions' });
+    expect(heroes.compareDocumentPosition(companions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

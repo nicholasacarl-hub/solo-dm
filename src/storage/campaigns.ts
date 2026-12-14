@@ -3,6 +3,7 @@
  */
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Campaign, Character, UsageTotals } from '@/types';
+import { heroIds } from '@/engine/party';
 import { newId } from '@/lib/id';
 import { campaignAndImageTables, db } from './db';
 import { deleteCampaignData, readCampaignData, writeCampaignData } from './campaignData';
@@ -11,7 +12,7 @@ import { emitCampaignChange } from './events';
 import { copyImages, deleteCampaignImages, imagesToCopy } from './images';
 import { IdMap, remapCampaignData } from './remap';
 import { markCampaignDeleted } from './syncState';
-import type { CampaignSummary, NewCampaignInput } from './types';
+import type { CampaignSummary, HeroSummary, NewCampaignInput } from './types';
 
 export function zeroUsage(): UsageTotals {
   return { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 };
@@ -22,10 +23,20 @@ export function totalLevel(character: Pick<Character, 'classes'>): number {
   return character.classes.reduce((sum, c) => sum + c.level, 0);
 }
 
-function summarize(campaign: Campaign, character: Character | undefined): CampaignSummary {
-  if (!character) return { campaign, character: null, level: 0 };
+function heroSummary(character: Character): HeroSummary {
   const { id, name, species, classes, portrait, hp, xp } = character;
-  return { campaign, character: { id, name, species, classes, portrait, hp, xp }, level: totalLevel(character) };
+  return { id, name, species, classes, portrait, hp, xp };
+}
+
+/** A save-slot card's data; `others` are the other seats' sheets (two heroes), in seat order. */
+function summarize(campaign: Campaign, character: Character | undefined, others: readonly Character[] = []): CampaignSummary {
+  if (!character) return { campaign, character: null, level: 0 };
+  return {
+    campaign,
+    character: heroSummary(character),
+    ...(others.length ? { otherHeroes: others.map(heroSummary) } : {}),
+    level: totalLevel(character),
+  };
 }
 
 /** Most recently played first (never-played last), then most recently created. */
@@ -40,12 +51,13 @@ function compareSlots(a: Campaign, b: Campaign): number {
 
 export async function listCampaigns(): Promise<CampaignSummary[]> {
   const campaigns = await db.campaigns.toArray();
-  const characterIds = campaigns.flatMap((c) => (c.characterId ? [c.characterId] : []));
+  const characterIds = campaigns.flatMap((c) => heroIds(c));
   const characters = await db.characters.bulkGet(characterIds);
   const byId = new Map(characters.flatMap((c) => (c ? [[c.id, c] as const] : [])));
+  const others = (c: Campaign) => heroIds(c).slice(1).flatMap((id) => byId.get(id) ?? []);
   return campaigns
     .sort(compareSlots)
-    .map((c) => summarize(c, c.characterId ? byId.get(c.characterId) : undefined));
+    .map((c) => summarize(c, c.characterId ? byId.get(c.characterId) : undefined, others(c)));
 }
 
 export function useCampaignList(): CampaignSummary[] | undefined {
@@ -68,6 +80,7 @@ export async function createCampaign(input: NewCampaignInput): Promise<Campaign>
     scene: { location: 'Unknown' },
     sessionCount: 0,
     activeSessionId: null,
+    ...(input.twoHeroes && { party: [] }),
     ...(input.coverEmoji !== undefined && { coverEmoji: input.coverEmoji }),
     ...(input.coverColor !== undefined && { coverColor: input.coverColor }),
     tension: 5,

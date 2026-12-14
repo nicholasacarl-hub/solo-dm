@@ -80,6 +80,8 @@ export interface Combatant {
   statBlockName?: string;
   /** The hero's companion this row plays (Campaign.companions id): its HP and conditions go back there after. */
   companionId?: string;
+  /** Two heroes: the Character this hero row plays. Absent in a one-hero campaign's fights. */
+  characterId?: string;
   notes?: string;
   defeated: boolean;
   /** Hide exact HP from the player (show a health descriptor instead). */
@@ -216,6 +218,14 @@ export interface Companion {
   reachFt?: number;
 }
 
+/** A hero's place in a two-hero campaign (Campaign.party): the sheet, and whether its player is away. */
+export interface HeroSeat {
+  /** The hero's Character id. */
+  characterId: string;
+  /** The player has left the table: the hero stays off-screen, out of rolls, rests and fights (the same XP share). */
+  away?: true;
+}
+
 export interface Campaign {
   id: string;
   name: string;
@@ -244,6 +254,11 @@ export interface Campaign {
   pendingDmNotices?: string[];
   /** The hero's companions, in the order they joined. Absent when there are none (older saves never have it). */
   companions?: Companion[];
+  /**
+   * Two heroes at one device: every seat in order, the lead's (characterId) first. Absent for a one-hero campaign.
+   * A campaign made for two heroes has fewer than two seats until the second hero is built.
+   */
+  party?: HeroSeat[];
   usage: UsageTotals;
   createdAt: number;
   updatedAt: number;
@@ -378,6 +393,8 @@ export interface LogEntryBase {
 export interface PlayerLogEntry extends LogEntryBase {
   kind: 'player';
   text: string;
+  /** Two heroes: the hero whose player sent this (Character id). */
+  characterId?: string;
   /** The hero's map moves this turn, set when the message is sent: "Moved C8 → F6 · 15 ft · Disengaged". Player-safe. */
   mapNote?: string;
 }
@@ -388,6 +405,8 @@ export interface DmLogEntry extends LogEntryBase {
   text: string;
   /** Suggested actions parsed from a ```choices fenced block. */
   choices?: string[];
+  /** Two heroes: the name after "choices" on the choices block (whose move), as the DM wrote it. */
+  next?: string;
   /** Reasoning summary / progress note when thinking display is enabled. */
   reasoning?: string;
   /** True while the text is still streaming. */
@@ -397,6 +416,8 @@ export interface DmLogEntry extends LogEntryBase {
 export interface RollLogEntry extends LogEntryBase {
   kind: 'roll';
   actor: 'player' | 'dm';
+  /** Two heroes: the hero who rolled (actor "player"; Character id). */
+  characterId?: string;
   /** What kind of roll this was (attack rolls are compared to AC, checks and saves to a DC). */
   rollType?: PlayerRollType;
   /** What the roll was for: "Stealth check", "Goblin 2 attack". */
@@ -551,13 +572,15 @@ export type InteractionRequest =
   | {
       kind: 'roll';
       id: string;
+      /** Two heroes: the hero this request is for (its dialog names the hero). */
+      characterId?: string;
       request: PlayerRollRequest;
       modifier: number;
       label: string;
       /** Halfling Luck on physical dice: the player rerolls the d20 that showed 1 (SRD 5.2.1 Halfling). */
       luck?: boolean;
     }
-  | { kind: 'short-rest'; id: string; hitDice: HitDiceEntry[]; conMod: number; reason?: string }
+  | { kind: 'short-rest'; id: string; characterId?: string; hitDice: HitDiceEntry[]; conMod: number; reason?: string }
   | { kind: 'confirm'; id: string; title: string; body: string; confirmLabel?: string; cancelLabel?: string };
 
 export type InteractionResponse =

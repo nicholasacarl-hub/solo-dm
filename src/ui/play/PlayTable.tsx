@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Swords } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { dm } from '@/dm';
+import { awaitingSecondHero } from '@/engine/party';
 import { useGame } from '@/state/gameStore';
 import { Button, EmptyState } from '@/ui/components/ui';
 import { CharacterSheet } from '@/ui/sheet/CharacterSheet';
@@ -10,6 +11,7 @@ import { Composer } from './composer/Composer';
 import { DmActivityBar } from './composer/DmActivityBar';
 import { isBusyPhase, runDm } from './dmStatus';
 import { PlayHeader } from './header/PlayHeader';
+import { HeroSwitcher } from './HeroSwitcher';
 import { InteractionHost } from './InteractionHost';
 import { JournalPanel } from './JournalPanel';
 import { NarrativeLog } from './log/NarrativeLog';
@@ -20,6 +22,7 @@ import { PartyPanel } from './PartyPanel';
 import { usePlayView } from './playView';
 import { RulesPanel } from './RulesPanel';
 import { SceneCard } from './SceneCard';
+import { AddSecondHeroLink, WaitingForSecondHero } from './SecondHero';
 import { useIsDesktop } from './useMediaQuery';
 
 /**
@@ -155,6 +158,7 @@ function SheetPanel() {
   if (!character) return null;
   return (
     <PanelBoundary name="character sheet">
+      <HeroSwitcher />
       <CharacterSheet character={character} variant="full" editable />
     </PanelBoundary>
   );
@@ -174,17 +178,22 @@ function StoryColumn({ chip = false }: { chip?: boolean }) {
 }
 
 function StoryFooter() {
-  const { hasSession, busy, sessionCount } = useGame(
+  const { hasSession, busy, sessionCount, waiting } = useGame(
     useShallow((s) => ({
       hasSession: s.activeSession !== null,
       busy: isBusyPhase(s.dm.phase),
       sessionCount: s.campaign?.sessionCount ?? 0,
+      waiting: awaitingSecondHero(s.campaign),
     })),
   );
   return (
     <>
       <DmActivityBar />
-      {!hasSession && !busy ? <NextSessionCard ended={sessionCount} /> : <Composer />}
+      {!hasSession && !busy ? (
+        waiting ? <WaitingForSecondHero /> : <NextSessionCard ended={sessionCount} />
+      ) : (
+        <Composer />
+      )}
     </>
   );
 }
@@ -200,6 +209,7 @@ function NextSessionCard({ ended }: { ended: number }) {
       <Button variant="primary" onClick={() => void runDm(() => dm.beginOrResume())}>
         {ended > 0 ? `Start session ${ended + 1}` : 'Begin the adventure'}
       </Button>
+      <AddSecondHeroLink />
     </div>
   );
 }

@@ -4,7 +4,7 @@
  * Event messages are player-facing: for combatants with hideHp they describe health
  * ("bloodied") instead of exact numbers. summarizeCombat(state) gives the DM the exact figures.
  */
-import type { Combatant, CombatState, GameEvent, HitPoints } from '@/types';
+import type { Character, Combatant, CombatState, GameEvent, HitPoints } from '@/types';
 import { nameKey } from '@/lib/id';
 import { playerTurnIndex } from './battleMap';
 import { conditionDetails, conditionName } from './conditions';
@@ -226,7 +226,7 @@ export function healCombatant(state: CombatState, id: string, amount: number): {
 }
 
 function sideLabel(c: Combatant, forPlayer: boolean): string {
-  if (c.isPlayer || c.side === 'player') return forPlayer ? 'you' : 'PC';
+  if (c.isPlayer || c.side === 'player') return forPlayer ? (c.characterId ? 'hero' : 'you') : 'PC';
   return c.side;
 }
 
@@ -254,14 +254,15 @@ function concentrationText(c: Combatant, heroConcentration: string | null | unde
 
 function combatantLine(c: Combatant, position: number, current: boolean, forPlayer: boolean, opts: SummaryOptions): string {
   const bits = [`Init ${c.initiative}`];
+  const sheet = c.isPlayer && c.characterId !== undefined ? opts.heroes?.find((h) => h.id === c.characterId) : undefined;
   // The hero's AC is the sheet's: the copy start_combat stored goes stale when a spell or a shield changes it mid-fight.
-  const ac = c.isPlayer ? opts.heroAc : c.ac;
+  const ac = c.isPlayer ? (sheet ? sheet.armorClass : opts.heroAc) : c.ac;
   // A creature whose HP the DM hides keeps its AC hidden from the player too.
   if (ac !== undefined && !(forPlayer && c.hideHp && !c.isPlayer)) bits.push(`AC ${ac}`);
   if (c.hp) bits.push(hpText(c, c.hp, forPlayer));
   const conditions = conditionText(c, forPlayer);
   if (conditions) bits.push(conditions);
-  const concentration = forPlayer ? null : concentrationText(c, opts.heroConcentration);
+  const concentration = forPlayer ? null : concentrationText(c, sheet ? sheet.spellcasting?.concentratingOn : opts.heroConcentration);
   if (concentration) bits.push(concentration);
   if (c.defeated) bits.push('defeated');
   // The stat block behind a name is DM knowledge (a "Hooded Stranger" may be a Vampire Spawn).
@@ -280,6 +281,8 @@ export interface SummaryOptions {
   heroAc?: number;
   /** The sheet's Concentration (Spellcasting.concentratingOn): the DM's view shows its countdown on the hero's line. */
   heroConcentration?: string | null;
+  /** Two heroes: each hero row's AC and Concentration come from the sheet its characterId names. */
+  heroes?: readonly Character[];
 }
 
 /**
@@ -291,6 +294,8 @@ export interface SummaryOptions {
  * The DM's view tags hidden combatants "[hidden]", and shows an NPC's Concentration ("Concentrating: Hold Person (7
  * rounds left)") and the countdown of the hero's ("Bless: 7 rounds left", with heroConcentration).
  * heroAc is the hero's AC from the sheet (character.armorClass); without it the hero's line shows no AC.
+ * With `heroes` (two heroes), each hero row reads its own sheet's AC and Concentration, and the player's view labels
+ * hero rows 'hero'.
  */
 export function summarizeCombat(state: CombatState, opts: SummaryOptions = {}): string {
   if (!state.active) return `Combat ended${state.encounterName ? `: ${state.encounterName}` : ''}.`;

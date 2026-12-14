@@ -9,17 +9,17 @@
  * them), so nothing the player sees in the log is silently dropped.
  */
 import type { BetaMessageParam, BetaTextBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import type { DmStatus } from '@/state/gameStore';
-import { magicWeaponAttackLines, stampMapTold } from '@/engine';
+import type { DmStatus, GameStore } from '@/state/gameStore';
+import { heroName, isAway, magicWeaponAttackLines, stampMapTold } from '@/engine';
 import { freezeAnswered, isSeqAnswered, SEEN_SEQ } from '@/lib/answered';
-import type { Campaign, Session, TranscriptMessage, UsageTotals } from '@/types';
+import type { Campaign, Character, Session, TranscriptMessage, UsageTotals } from '@/types';
 import { AgentFailure, answerUnfinishedToolCalls, MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES, runAgentLoop, type LoopResult } from './agent';
 import { deps as currentDeps, type DmDeps } from './deps';
 import { describeError, isAbortError } from './errors';
 import { mapNote, mapStateLines, newSinceText } from './mapText';
 import { createMockClient } from './mock';
 import { battleMapsMode, illustrationMode, isModeNotice, modeNotices, modesTold, transformationsMode, type TableModes } from './modes';
-import { parseWrapUp, playerTextForModel } from './narration';
+import { isXCard, parseWrapUp, partyTurnText, playerTextForModel } from './narration';
 import { buildSystemPrompt, MAGIC_WEAPON_RULE } from './prompts';
 import { buildGameState } from './state';
 import { READ_ONLY_TOOLS } from './tools/definitions';
@@ -180,6 +180,18 @@ async function libraryImports(d: DmDeps): Promise<{ id: string; name: string }[]
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Two heroes: the hero whose player sends `words` (by id, else the hero in focus, else the first); null with one hero
+ * and for the X-card, which speaks for the table. An away hero can't speak.
+ */
+function speakingHero(store: GameStore, heroId: string | undefined, words: string): Character | null {
+  if (store.party.length < 2 || isXCard(words)) return null;
+  const hero = store.party.find((h) => h.id === heroId) ?? store.party.find((h) => h.id === store.character?.id) ?? store.party[0];
+  const name = heroName(hero);
+  if (isAway(store.campaign, hero.id)) throw new Error(`${name} is away: bring ${name} back in the Party section first.`);
+  return hero;
 }
 
 /** The run in progress: its abort switch, and a promise that settles once it has fully unwound. */
@@ -494,6 +506,7 @@ export class DmSessionController {
       playerText: [...carried, playerText].filter(Boolean).join('\n'),
       previousNarration: lastDmNarration(store.transcript),
       answered: (seq) => this.answered(seq),
+      heroes: store.party,
     });
     const content: BetaTextBlockParam[] = [{ type: 'text', text: gameState }];
     if (carried.length > 0) content.push({ type: 'text', text: unansweredBlock(carried) });
@@ -530,6 +543,7 @@ export class DmSessionController {
       combat: s.combat,
       librarySources: imports,
       illustrations: this.currentModes(current).illustrations,
+      heroes: s.party,
     });
     const session: Session = {
       id: d.newId(),
@@ -568,10 +582,11 @@ export class DmSessionController {
     await this.run(op, op);
   }
 
-  async sendPlayerMessage(text: string): Promise<void> {
+  async sendPlayerMessage(text: string, heroId?: string): Promise<void> {
     const words = text.trim();
     if (!words) return;
     if (!this.d.store().campaign) throw new Error('No campaign is loaded.');
+    const hero = speakingHero(this.d.store(), heroId, words);
     await this.run(
       async (signal) => {
         if (!this.d.store().activeSession) {
@@ -583,8 +598,8 @@ export class DmSessionController {
         // The hero's map moves this turn ride on the player's bubble (D51), from the same unseen items as <game_state>.
         const store = this.d.store();
         const note = mapNote(store.combat, store.character, (seq) => this.answered(seq));
-        await store.appendLog({ kind: 'player', text: words, ...(note ? { mapNote: note } : {}) });
-        await this.appendTurn(playerTextForModel(words), words, true, {
+        await store.appendLog({ kind: 'player', text: words, ...(hero ? { characterId: hero.id } : {}), ...(note ? { mapNote: note } : {}) });
+        await this.appendTurn(hero ? partyTurnText(heroName(hero), playerTextForModel(words)) : playerTextForModel(words), words, true, {
           carried,
           extraNotices: stopped ? [NOTES.stoppedNotice] : [],
         });

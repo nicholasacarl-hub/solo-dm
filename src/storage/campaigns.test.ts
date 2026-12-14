@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sampleCompanions, sampleSettings, sampleStopCombat } from '@/test/fixtures';
-import type { CombatState } from '@/types';
+import { sampleCompanions, samplePartyCombat, sampleSettings, sampleStopCombat } from '@/test/fixtures';
+import type { CombatState, LogEntry } from '@/types';
 import {
   createCampaign,
   deleteCampaign,
@@ -240,6 +240,112 @@ describe('duplicateCampaign', () => {
 
   it('rejects for a missing campaign', async () => {
     await expect(duplicateCampaign('missing')).rejects.toThrow(/no longer exists/);
+  });
+});
+
+describe('two heroes', () => {
+  it('createCampaign makes a campaign that waits for its second hero (party: []); one hero has no party key', async () => {
+    const two = await createCampaign({ name: 'Two', premise: '', settings: sampleSettings(), twoHeroes: true });
+    expect(two.party).toEqual([]);
+    expect((await getCampaign(two.id))?.party).toEqual([]);
+    const one = await createCampaign({ name: 'One', premise: '', settings: sampleSettings() });
+    expect('party' in one).toBe(false);
+  });
+
+  it('listCampaigns gives the other hero on the card', async () => {
+    await seedCampaign('a', { secondHero: {} });
+    await seedCampaign('b');
+
+    const list = await listCampaigns();
+
+    const a = list.find((s) => s.campaign.id === 'a-camp');
+    expect(a?.character?.id).toBe('a-char');
+    expect(a?.level).toBe(3);
+    expect(a?.otherHeroes).toEqual([
+      {
+        id: 'a-char-2',
+        name: 'Linnet Corbie',
+        species: 'Human',
+        classes: expect.any(Array),
+        portrait: '🕯️',
+        hp: { max: 21, current: 21, temp: 0 },
+        xp: 900,
+      },
+    ]);
+    expect(list.find((s) => s.campaign.id === 'b-camp')).not.toHaveProperty('otherHeroes');
+  });
+
+  it('deleting the campaign deletes both sheets', async () => {
+    const a = await seedCampaign('a', { secondHero: {} });
+    await seedCampaign('b');
+
+    await deleteCampaign('a-camp');
+
+    expect(await db.characters.get('a-char')).toBeUndefined();
+    expect(await db.characters.get('a-char-2')).toBeUndefined();
+    const remaining = new Set<string>();
+    for (const table of db.tables) for (const key of await table.toCollection().primaryKeys()) remaining.add(String(key));
+    for (const id of allIds(a)) expect(remaining.has(id), id).toBe(false);
+    expect(await db.characters.get('b-char')).toBeDefined();
+  });
+
+  it("a duplicate gives both heroes, the seats, the hero rows and the log entries' characterId the new ids", async () => {
+    const graph = campaignGraph('a', { secondHero: {}, campaign: { party: [{ characterId: 'a-char' }, { characterId: 'a-char-2', away: true }] } });
+    const fight = graph.combat as CombatState;
+    const linnetRow = samplePartyCombat().combatants.find((c) => c.id === 'c-10');
+    const combat: CombatState = {
+      ...fight,
+      combatants: fight.combatants.flatMap((c) =>
+        c.id === 'c-1' && linnetRow ? [{ ...c, characterId: 'a-char' }, { ...linnetRow, characterId: 'a-char-2' }] : [c],
+      ),
+    };
+    const entry = { campaignId: 'a-camp', sessionId: 'a-sess-2' };
+    const log: LogEntry[] = [
+      ...graph.log,
+      { ...entry, id: 'a-log-13-player', seq: 13, createdAt: 1_700_000_013_000, kind: 'player', text: 'I raise my holy symbol.', characterId: 'a-char-2' },
+      {
+        ...entry,
+        id: 'a-log-14-roll',
+        seq: 14,
+        createdAt: 1_700_000_014_000,
+        kind: 'roll',
+        actor: 'player',
+        characterId: 'a-char-2',
+        purpose: 'Religion check',
+        secret: false,
+        roll: { expression: '1d20+1', total: 12, dice: [{ sides: 20, value: 11 }], modifier: 1, breakdown: 'd20 (11) + 1 = 12', natural: 11 },
+      },
+    ];
+    await writeCampaignData({ ...graph, combat, log });
+
+    const copy = await duplicateCampaign('a-camp');
+    const data = await exportCampaignBundle(copy.id);
+
+    const lead = data.character;
+    const [other] = data.otherHeroes ?? [];
+    expect(lead?.name).toBe('Mira Voss');
+    expect(other?.name).toBe('Linnet Corbie');
+    expect(data.otherHeroes).toHaveLength(1);
+    // Nothing shares an id with the original, and both sheets belong to the copy.
+    const originalIds = new Set(allIds({ ...graph, log }));
+    for (const id of allIds(data)) expect(originalIds.has(id), id).toBe(false);
+    expect([lead?.campaignId, other?.campaignId]).toEqual([copy.id, copy.id]);
+    // The seats (an away seat stays away), the hero rows and the log entries name the copies.
+    expect(copy.characterId).toBe(lead?.id);
+    expect(copy.party).toEqual([{ characterId: lead?.id }, { characterId: other?.id, away: true }]);
+    expect(data.combat?.combatants.flatMap((c) => (c.characterId ? [[c.id, c.characterId]] : []))).toEqual([
+      ['c-1', lead?.id],
+      ['c-10', other?.id],
+    ]);
+    expect(data.log.flatMap((e) => ((e.kind === 'player' || e.kind === 'roll') && e.characterId ? [[e.seq, e.characterId]] : []))).toEqual([
+      [13, other?.id],
+      [14, other?.id],
+    ]);
+    // The original is unchanged.
+    const original = await exportCampaignBundle('a-camp');
+    expect(original.campaign.party).toEqual(graph.campaign.party);
+    expect(original.otherHeroes).toEqual(graph.otherHeroes);
+    expect(original.combat).toEqual(combat);
   });
 });
 

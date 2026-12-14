@@ -159,9 +159,9 @@ function focusSheet(sheet: HTMLElement | null): void {
 }
 
 export function CharacterSheet({ character, variant = 'full', editable = false }: CharacterSheetProps) {
-  const edit = useSheetEdit();
-  const logRoll = useLogRoll();
-  const autoFail = useAutoFail();
+  const edit = useSheetEdit(character.id);
+  const logRoll = useLogRoll(character.id);
+  const autoFail = useAutoFail(character.id);
   const rollMode = useGame((s) => s.campaign?.settings.playerRollMode ?? 'prompt');
   const [tab, setTab] = useState<SheetTab>('overview');
   const [manualRoll, setManualRoll] = useState<ManualRoll | null>(null);

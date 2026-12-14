@@ -16,13 +16,14 @@ import {
   MAX_COMPANIONS,
   partyLine,
   readCompanions,
+  sheetsOf,
   statBlockMapStats,
   withCompanions,
 } from '@/engine';
 import { nameKey } from '@/lib/id';
 import type { Companion, ToolActivityIcon } from '@/types';
 import { blockNumbers, companionDownLine, companionExhaustedLine, signedText, statBlockEntry } from './combat';
-import { fail, keptHomebrewLines, logTool, ok, requireCampaign, ToolInputError, type ToolContext, type ToolOutcome } from './context';
+import { fail, heroSheets, keptHomebrewLines, logTool, ok, requireCampaign, ToolInputError, twoHeroes, type ToolContext, type ToolOutcome } from './context';
 import type { ToolInput } from './definitions';
 
 type CompanionInput = ToolInput<'update_companion'>;
@@ -98,7 +99,10 @@ async function addCompanion(ctx: ToolContext, input: CompanionInput, name: strin
       `Companions join between fights: in this fight, run ${name} as an ally with update_combat add; after end_combat, add ${name}, then apply what the fight left with damage and conditions (a new companion starts at full Hit Points).`,
     );
   }
-  if (store.character && nameKey(store.character.name) === nameKey(name)) return fail(`${name} is the hero's name: give the companion another name.`);
+  const heroNamed = sheetsOf(heroSheets(store)).find((h) => nameKey(h.name) === nameKey(name));
+  if (heroNamed) {
+    return fail(twoHeroes(store) ? `${name} is a hero's name: give the companion another name.` : `${name} is the hero's name: give the companion another name.`);
+  }
   const companions = readCompanions(campaign);
   const same = findCompanion(companions, name);
   if (same) return fail(`The hero already has a companion named ${same.name}: give this one another name.`);

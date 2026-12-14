@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { manualD20Result, manualDamageResult, manualRollResult, rollD20Test, rollDamage, rollDice, rollDie } from '@/engine';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
-import { sampleCharacter } from '@/test/fixtures';
+import { sampleCharacter, sampleParty, samplePartyCampaign, sampleSecondHero } from '@/test/fixtures';
 import type { Character, InteractionRequest, PlayerRollRequest } from '@/types';
 import { RESULT_HOLD_MS, RollPromptDialog, ROLL_ANIMATION_MS } from './RollPromptDialog';
 import { queueD20, resetEngineMock } from './testing/engineMock';
@@ -565,5 +565,35 @@ describe('RollPromptDialog — Heroic Inspiration', () => {
     expect(spies.updateCharacter).not.toHaveBeenCalled();
     expect(spies.queueDmNotice).not.toHaveBeenCalled();
     expect(useGame.getState().character?.heroicInspiration).toBe(true);
+  });
+});
+
+describe('RollPromptDialog — two heroes', () => {
+  /** Linnet Corbie's Insight check: WIS 17 (+3) and proficiency at level 3 (+2). */
+  const linnetRolls = (): RollInteraction => ({ ...interaction({ skill: 'insight', reason: 'Read the smuggler' }, 5, 'Insight check (WIS)'), characterId: 'char-2' });
+
+  it("titles the roll with the hero who rolls and shows that hero's numbers (Mira Voss's sheet on screen)", () => {
+    seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null });
+    render(<RollPromptDialog interaction={linnetRolls()} mode="physical" onResolve={vi.fn()} onCancelTurn={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Linnet Corbie: Insight check (WIS)' })).toBeInTheDocument();
+    expect(screen.getByText('d20 + 5')).toBeInTheDocument();
+    expect(screen.getByText('WIS +3 · Proficiency +2')).toBeInTheDocument();
+  });
+
+  it("spends the rolling hero's Heroic Inspiration, and the notice names that hero's player", async () => {
+    queueD20(5, 18);
+    const party = [sampleCharacter({ heroicInspiration: true }), sampleSecondHero({ heroicInspiration: true })];
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), character: party[0], party, combat: null });
+    const user = userEvent.setup();
+    render(<RollPromptDialog interaction={linnetRolls()} mode="prompt" onResolve={vi.fn()} onCancelTurn={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Roll' }));
+    await user.click(screen.getByRole('button', { name: REROLL }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    const notice = 'Player spent Heroic Inspiration to reroll Insight check (WIS): the first roll (10) was replaced by the reroll (23).';
+    expect(spies.updateCharacter).toHaveBeenCalledWith(expect.any(Function), 'char-2');
+    expect(spies.queueDmNotice).toHaveBeenCalledWith(notice, 'char-2');
+    expect(useGame.getState().party.map((h) => h.heroicInspiration)).toEqual([true, false]);
+    expect(useGame.getState().pendingDmNotices).toEqual([`Linnet Corbie's p${notice.slice(1)}`]);
   });
 });

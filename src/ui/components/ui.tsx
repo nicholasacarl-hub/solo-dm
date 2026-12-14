@@ -251,19 +251,26 @@ export function Switch({
   disabled?: boolean;
 }) {
   const id = useId();
+  // The description is the switch's accessible description: a screen reader reads why it is disabled.
+  const descriptionId = useId();
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex flex-col">
         <label htmlFor={id} className="text-sm font-medium">
           {label}
         </label>
-        {description && <span className="text-xs text-muted">{description}</span>}
+        {description && (
+          <span id={descriptionId} className="text-xs text-muted">
+            {description}
+          </span>
+        )}
       </div>
       <button
         id={id}
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-describedby={description ? descriptionId : undefined}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(

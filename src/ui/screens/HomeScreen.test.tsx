@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, sampleSecondHero } from '@/test/fixtures';
 import { useSettings } from '@/state/settingsStore';
 import type { CampaignBundle, CampaignSummary } from '@/storage';
 import { autoCleanup, installDialogPolyfill, renderRoute } from '@/ui/shell/testUtils';
@@ -90,6 +90,43 @@ describe('HomeScreen', () => {
       'href',
       '/campaign/camp-2/character',
     );
+  });
+
+  it("shows a two-hero campaign's second hero, and no way to add another", () => {
+    const two = summary({ party: [{ characterId: 'char-1' }, { characterId: 'char-2' }] });
+    vi.mocked(storage.useCampaignList).mockReturnValue([{ ...two, otherHeroes: [sampleSecondHero()] }]);
+    renderHome();
+    const lantern = screen.getByRole('article', { name: 'The Drowned Lantern' });
+    expect(within(lantern).getByText('Mira Voss · Elf · Wizard 3')).toBeInTheDocument();
+    expect(within(lantern).getByText('Linnet Corbie · Human · Cleric 3')).toBeInTheDocument();
+    expect(within(lantern).queryByText('Second hero not built yet')).not.toBeInTheDocument();
+    expect(within(lantern).queryByRole('button', { name: /second hero/ })).not.toBeInTheDocument();
+  });
+
+  it('says when the second hero of a campaign made for two is not built yet, with no button to add one', () => {
+    vi.mocked(storage.useCampaignList).mockReturnValue([summary({ party: [{ characterId: 'char-1' }] })]);
+    renderHome();
+    const lantern = screen.getByRole('article', { name: 'The Drowned Lantern' });
+    expect(within(lantern).getByText('Second hero not built yet')).toBeInTheDocument();
+    expect(within(lantern).queryByRole('button', { name: /second hero/ })).not.toBeInTheDocument();
+  });
+
+  it('offers a second hero for a campaign with one, also with a session in progress', async () => {
+    vi.mocked(storage.useCampaignList).mockReturnValue([
+      summary({ activeSessionId: 'sess-1' }),
+      summary({ id: 'camp-2', name: 'The Salt Choir', status: 'setup', sessionCount: 0, lastPlayedAt: null }, false),
+    ]);
+    const user = userEvent.setup();
+    const { router } = renderHome();
+    // A campaign without its first hero has no second to add.
+    const choir = screen.getByRole('article', { name: 'The Salt Choir' });
+    expect(within(choir).queryByRole('button', { name: /second hero/ })).not.toBeInTheDocument();
+
+    const lantern = screen.getByRole('article', { name: 'The Drowned Lantern' });
+    expect(within(lantern).queryByText('Second hero not built yet')).not.toBeInTheDocument();
+    await user.click(within(lantern).getByRole('button', { name: 'Add a second hero to The Drowned Lantern' }));
+    expect(await screen.findByTestId('location')).toHaveTextContent('/campaign/camp-1/character');
+    expect(router.state.location.search).toBe('?seat=2');
   });
 
   it('asks the browser to keep saves when the player continues a campaign', async () => {

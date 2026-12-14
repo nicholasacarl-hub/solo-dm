@@ -58,12 +58,14 @@ function remapCharacter(c: Character, id: string, campaignId: string, homebrew: 
   };
 }
 
-function remapCombat(state: CombatState, homebrew: IdMap): CombatState {
+function remapCombat(state: CombatState, homebrew: IdMap, heroes: IdMap): CombatState {
   return {
     ...state,
-    combatants: state.combatants.map((c) =>
-      c.statBlockId === undefined ? c : { ...c, statBlockId: homebrew.ref(c.statBlockId) },
-    ),
+    combatants: state.combatants.map((c) => {
+      const row = c.statBlockId === undefined ? c : { ...c, statBlockId: homebrew.ref(c.statBlockId) };
+      // Two heroes: a hero row names its hero's sheet.
+      return row.characterId === undefined ? row : { ...row, characterId: heroes.ref(row.characterId) };
+    }),
   };
 }
 
@@ -79,9 +81,12 @@ export interface RemapOptions {
   imageIds?: IdMap;
 }
 
-function remapLogEntry(e: LogEntry, campaignId: string, sessions: IdMap, images: IdMap): LogEntry {
+function remapLogEntry(e: LogEntry, campaignId: string, sessions: IdMap, images: IdMap, heroes: IdMap): LogEntry {
   const entry: LogEntry = { ...e, id: newId(), campaignId, sessionId: e.sessionId === null ? null : sessions.get(e.sessionId) };
-  return entry.kind === 'image' ? { ...entry, imageId: images.get(entry.imageId) } : entry;
+  if (entry.kind === 'image') return { ...entry, imageId: images.get(entry.imageId) };
+  // Two heroes: the hero whose player sent the words or rolled.
+  if ((entry.kind === 'player' || entry.kind === 'roll') && entry.characterId !== undefined) return { ...entry, characterId: heroes.ref(entry.characterId) };
+  return entry;
 }
 
 /** Deep copy of a campaign's records under fresh ids. The input is not modified. */
@@ -94,7 +99,10 @@ export function remapCampaignData(source: CampaignData, opts: RemapOptions = {})
   const homebrew = new IdMap(freshHomebrewId);
   // Assign homebrew ids first so references from the character and combat resolve to them.
   for (const h of data.homebrew) homebrew.get(h.id);
-  const characterId = data.character ? newId() : null;
+  // Then the heroes' (the lead's, then the other's), so the seats, hero rows and log entries resolve to them.
+  const heroes = new IdMap();
+  const characterId = data.character ? heroes.get(data.character.id) : null;
+  for (const c of data.otherHeroes ?? []) heroes.get(c.id);
   const { campaign } = data;
 
   return {
@@ -106,12 +114,14 @@ export function remapCampaignData(source: CampaignData, opts: RemapOptions = {})
       activeSessionId: campaign.activeSessionId === null ? null : sessions.get(campaign.activeSessionId),
       createdAt: now,
       updatedAt: now,
+      ...(campaign.party && { party: campaign.party.map((seat) => ({ ...seat, characterId: heroes.get(seat.characterId) })) }),
     },
     character: data.character && characterId ? remapCharacter(data.character, characterId, campaignId, homebrew) : null,
+    ...(data.otherHeroes?.length ? { otherHeroes: data.otherHeroes.map((c) => remapCharacter(c, heroes.get(c.id), campaignId, homebrew)) } : {}),
     sessions: data.sessions.map((s) => ({ ...s, id: sessions.get(s.id), campaignId })),
     transcript: data.transcript.map((m) => ({ ...m, id: newId(), sessionId: sessions.get(m.sessionId) })),
-    log: data.log.map((e) => remapLogEntry(e, campaignId, sessions, images)),
-    combat: data.combat && remapCombat(data.combat, homebrew),
+    log: data.log.map((e) => remapLogEntry(e, campaignId, sessions, images, heroes)),
+    combat: data.combat && remapCombat(data.combat, homebrew, heroes),
     journal: data.journal.map((j) => ({ ...j, id: newId(), campaignId })),
     quests: data.quests.map((q) => ({ ...q, id: newId(), campaignId })),
     clocks: data.clocks.map((c) => ({ ...c, id: newId(), campaignId })),

@@ -219,3 +219,31 @@ describe('PlayScreen — one tab at a time', () => {
     error.mockRestore();
   });
 });
+
+describe('PlayScreen — waiting for the second hero', () => {
+  it('starts no session while the second hero is unbuilt; "Start without them" plays on with one hero', async () => {
+    const spies = seedUnloaded();
+    spies.loadCampaign.mockImplementation(async (id) => {
+      useGame.setState({
+        ...fixtureState(),
+        campaignId: id,
+        // A campaign made for two heroes, its first hero built.
+        campaign: sampleCampaign({ party: [{ characterId: 'char-1' }], sessionCount: 0, activeSessionId: null }),
+        sessions: [],
+        activeSession: null,
+        log: [],
+        combat: null,
+      });
+    });
+    renderAt('/play/camp-1');
+    expect(await screen.findByText("The second hero isn't built yet.")).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add the second hero' })).toHaveAttribute('href', '/campaign/camp-1/character?seat=2');
+    expect(screen.queryByRole('button', { name: 'Begin the adventure' })).not.toBeInTheDocument();
+    expect(dm.beginOrResume).not.toHaveBeenCalled();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start without them' }));
+    expect(spies.updateCampaign).toHaveBeenCalledTimes(1);
+    expect(useGame.getState().campaign).not.toHaveProperty('party');
+    await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledTimes(1));
+  });
+});

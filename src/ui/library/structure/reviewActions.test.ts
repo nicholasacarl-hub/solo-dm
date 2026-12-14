@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sampleCampaign } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, sampleParty } from '@/test/fixtures';
 import { EXPECTED_DATA, gloamwoodEntries, gloamwoodRecords, gloamwoodSource } from '@/test/structuredFixtures';
 import type { CampaignSummary } from '@/storage';
-import type { MonsterData, RecordStatus, StructuredRecord, SubclassData } from '@/types';
+import type { Character, MonsterData, RecordStatus, StructuredRecord, SubclassData } from '@/types';
 
 vi.mock('@/data', async () => ({
   ...(await import('@/ui/library/structure/testing/mocks')).structuredDataMock(),
@@ -15,8 +15,10 @@ vi.mock('@/storage', async () => ({
 }));
 const game = {
   campaignId: null as string | null,
-  restoreImportedText: vi.fn(async (): Promise<null> => null),
-  refreshClassEditions: vi.fn(async () => false),
+  // The heroes in seat order, as the store has them (two heroes: each is restored by id).
+  party: [] as Character[],
+  restoreImportedText: vi.fn<(characterId?: string) => Promise<null>>(async () => null),
+  refreshClassEditions: vi.fn<(characterId?: string) => Promise<boolean>>(async () => false),
 };
 vi.mock('@/state/gameStore', () => ({ useGame: { getState: () => game }, queueCampaignNotice: vi.fn(async () => undefined) }));
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   stored = gloamwoodRecords();
   actions.resetReviewActionsForTests();
   game.campaignId = null;
+  game.party = [];
   game.restoreImportedText.mockReset().mockImplementation(async () => null);
   game.refreshClassEditions.mockClear();
   vi.mocked(storage.getRecords).mockImplementation(async (ids: string[]) => ids.map((id) => stored.find((r) => r.id === id)));
@@ -107,6 +110,22 @@ describe('accepting', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toMatch(/restore book text/);
     warn.mockRestore();
+  });
+
+  it('restores the one hero without an id, as before', async () => {
+    game.campaignId = 'camp-a';
+    game.party = [sampleCharacter()];
+    await actions.restoreLoadedCharacter();
+    expect(game.restoreImportedText.mock.calls).toEqual([[]]);
+    expect(game.refreshClassEditions.mock.calls).toEqual([[]]);
+  });
+
+  it('restores each hero of a two-hero campaign once, by id', async () => {
+    game.campaignId = 'camp-a';
+    game.party = sampleParty();
+    await actions.restoreLoadedCharacter();
+    expect(game.restoreImportedText.mock.calls).toEqual([['char-1'], ['char-2']]);
+    expect(game.refreshClassEditions.mock.calls).toEqual([['char-1'], ['char-2']]);
   });
 
   it('undoes to the previous statuses', async () => {

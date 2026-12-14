@@ -14,6 +14,7 @@ import { nameKey } from '@/lib/id';
 import { safeEnd } from '@/lib/text';
 import { currentCombatant, findCombatant } from './combat';
 import { INCAPACITATING_CONDITIONS, conditionKey, conditionName, matchStandardCondition } from './conditions';
+import { heroName, sheetsOf, type HeroSheets } from './party';
 import { computeArmorClass, handSetNames, workedOutWords } from './rules';
 import { namesSpell } from './util';
 
@@ -269,10 +270,12 @@ function storedKey(condition: string): string {
  * (her sheet's conditions) and on each other combatant: the ones the spell may have imposed, which the DM may need to
  * end with it. The conditions the triggering call itself just added are skipped (`skip`: a Paralyzed added by an ally's
  * Hold Person that broke this Hold Person isn't named back).
+ * Two heroes (`hero` holds both sheets): each hero's conditions, in seat order; a `skip` entry without a combatantId
+ * skips that condition on every hero.
  */
 export function conditionsNaming(
   spell: string,
-  hero: Character | null,
+  hero: HeroSheets,
   state: CombatState | null,
   skip: readonly AddedCondition[] = [],
 ): ConditionNaming[] {
@@ -280,8 +283,10 @@ export function conditionsNaming(
   const skipped = (combatantId: string | undefined, x: ActiveCondition) =>
     skip.some((s) => s.combatantId === combatantId && storedKey(s.condition) === conditionKey(x.id));
   const out: ConditionNaming[] = [];
-  for (const x of hero?.conditions ?? []) {
-    if (names(x) && !skipped(undefined, x)) out.push({ who: hero?.name.trim() || 'The hero', isHero: true, condition: x });
+  for (const sheet of sheetsOf(hero)) {
+    for (const x of sheet.conditions) {
+      if (names(x) && !skipped(undefined, x)) out.push({ who: heroName(sheet), isHero: true, condition: x });
+    }
   }
   for (const c of state?.combatants ?? []) {
     // The hero's conditions are the sheet's; her combatant's list stays empty.

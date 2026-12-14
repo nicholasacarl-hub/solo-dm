@@ -5,7 +5,7 @@ vi.mock('@/data', () => import('../testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 
 import { redactImported, wrapImported } from '@/lib/importedContent';
-import { sampleCharacter, sampleCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleCombat, sampleParty, samplePartyCampaign } from '@/test/fixtures';
 import type { InteractionRequest, InteractionResponse, LogEntry, ToolLogEntry } from '@/types';
 import type { CompendiumEntry } from '@/types';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
@@ -953,5 +953,90 @@ describe('journal, quests, clocks, scene, oracle, memory', () => {
     await h.run('update_journal', { entries: [{ kind: 'npc', name: 'Ix', summary: 'A moth spirit.', details: 'Ix lives in the lantern.' }] });
     expect((await h.run('search_memory', { query: 'ix' })).content).toContain('- Ix (NPC): A moth spirit.\n  Ix lives in the lantern.');
     expect((await h.run('search_memory', { query: '  OLD   tam ' })).content).toMatch(/^- Old Tam \(NPC, ally\)/);
+  });
+});
+
+describe('two heroes: the hero a tool acts for (party batch 1)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  /** Mira Voss and Linnet Corbie at the table (Linnet's player away with `away`). */
+  const party = (opts: HarnessOptions & { away?: boolean } = {}) => {
+    const { away, ...rest } = opts;
+    return setup({ ...rest, campaign: { party: away ? [SEATS[0], { ...SEATS[1], away: true }] : SEATS, ...rest.campaign }, state: { party: sampleParty(), ...rest.state } });
+  };
+
+  it('needs `hero` on a hero tool and refuses a name that is no hero, changing nothing', async () => {
+    const h = party();
+    expect(await h.run('update_character', { heroic_inspiration: false, reason: 'Spent' })).toEqual({
+      isError: true,
+      content: 'Two heroes are in play: pass hero "Mira Voss" or "Linnet Corbie".',
+    });
+    expect(await h.run('get_character_sheet', { hero: 'Nobody' })).toEqual({
+      isError: true,
+      content: 'No hero is called "Nobody": pass hero "Mira Voss" or "Linnet Corbie".',
+    });
+    expect(h.s().party).toEqual(sampleParty());
+    expect(h.s().log).toHaveLength(0);
+  });
+
+  it("acts for the hero a first name means: only that hero's sheet changes, and its log line names the hero", async () => {
+    const h = party();
+    const out = await h.run('update_character', { heroic_inspiration: true, reason: 'A bold prayer', hero: 'Linnet' });
+    expect(out.isError).toBeUndefined();
+    const [mira, linnet] = h.s().party;
+    expect(linnet.heroicInspiration).toBe(true);
+    expect(mira).toEqual(sampleParty()[0]);
+    expect(h.s().character?.id).toBe('char-1');
+    const line = toolLines(h.s().log).at(-1);
+    expect(line?.summary.startsWith('Linnet Corbie: ')).toBe(true);
+  });
+
+  it("refuses an away hero's roll, and still changes an away hero's sheet", async () => {
+    const h = party({ away: true });
+    expect(await h.run('request_player_roll', { roll_type: 'skill', skill: 'insight', reason: 'Read the stranger', hero: 'Linnet Corbie' })).toEqual({
+      isError: true,
+      content: "Linnet Corbie is away: this waits until Linnet Corbie's player is back. Keep Linnet Corbie off-screen until then.",
+    });
+    const hurt = await h.run('update_character', { hp: { kind: 'damage', amount: 2 }, reason: 'A stray arrow', hero: 'Linnet Corbie' });
+    expect(hurt.isError).toBeUndefined();
+    expect(h.s().party.map((c) => c.hp.current)).toEqual([12, 19]);
+  });
+
+  it("names the hero in a roll: the dialog request, the waiting status and the roll card", async () => {
+    const h = party({ campaignSettings: { playerRollMode: 'prompt' } });
+    const asked = vi.fn((req: InteractionRequest): InteractionResponse | null =>
+      req.kind === 'roll' ? { kind: 'roll', response: { result: dialogRoll(12, 5, 12), manual: false } } : null,
+    );
+    autoRespond(h.store, asked);
+    const out = await h.run('request_player_roll', { roll_type: 'skill', skill: 'insight', dc: 12, reason: 'Read the stranger', hero: 'Linnet' });
+    expect(out.isError).toBeUndefined();
+    expect(asked).toHaveBeenCalledWith(expect.objectContaining({ kind: 'roll', characterId: 'char-2' }));
+    expect(h.ctx.status).toHaveBeenCalledWith(expect.stringMatching(/^Waiting for Linnet Corbie's roll: /), 'waiting-player');
+    expect(h.s().log.filter((e) => e.kind === 'roll').at(-1)).toMatchObject({ actor: 'player', characterId: 'char-2' });
+  });
+});
+
+describe('one hero: `hero` names that hero or nobody (party batch 1)', () => {
+  it('acts as without it when it names the hero', async () => {
+    const without = setup();
+    const plain = await without.run('update_character', { heroic_inspiration: false, reason: 'Spent' });
+    const sheet = without.s().character;
+    const log = without.s().log;
+    const named = setup();
+    expect(await named.run('update_character', { heroic_inspiration: false, reason: 'Spent', hero: 'Mira' })).toEqual(plain);
+    expect(named.s().character).toEqual(sheet);
+    expect(named.s().log).toEqual(log);
+  });
+
+  it('refuses any other name, with nothing changed', async () => {
+    const h = setup({ character: sampleCharacter({ hp: { max: 17, current: 9, temp: 0 } }) });
+    const before = h.s().character;
+    for (const [name, input] of [
+      ['update_character', { hp: { kind: 'damage', amount: 3 }, reason: 'Bitten', hero: 'Brindle' }],
+      ['take_rest', { kind: 'long', hero: 'Brindle' }],
+    ] as const) {
+      expect(await h.run(name, input)).toEqual({ isError: true, content: 'No hero is called "Brindle": this campaign has one hero, "Mira Voss".' });
+    }
+    expect(h.s().character).toBe(before);
+    expect(h.s().log).toHaveLength(0);
   });
 });

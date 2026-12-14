@@ -58,15 +58,20 @@ export function scheduleRefresh(): void {
 /** Restore book text onto the loaded character (spec §7.4), and its classes' editions (a review may change one); never throws. */
 export async function restoreLoadedCharacter(): Promise<void> {
   if (!loadedCampaignId()) return;
-  try {
-    await useGame.getState().restoreImportedText();
-  } catch (error) {
-    console.warn('[library] Could not restore book text onto the character:', error);
-  }
-  try {
-    await useGame.getState().refreshClassEditions();
-  } catch (error) {
-    console.warn("[library] Could not bring the character's class editions up to date:", error);
+  const party = useGame.getState().party;
+  // Two heroes: each hero's sheet; one hero: the one sheet, as before.
+  for (const id of party.length > 1 ? party.map((h) => h.id) : [undefined]) {
+    const args: [] | [string] = id === undefined ? [] : [id];
+    try {
+      await useGame.getState().restoreImportedText(...args);
+    } catch (error) {
+      console.warn('[library] Could not restore book text onto the character:', error);
+    }
+    try {
+      await useGame.getState().refreshClassEditions(...args);
+    } catch (error) {
+      console.warn("[library] Could not bring the character's class editions up to date:", error);
+    }
   }
 }
 

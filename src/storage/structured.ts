@@ -27,6 +27,7 @@ import {
   type StructuredKind,
   type StructuredRecord,
 } from '@/types';
+import { heroIds } from '@/engine/party';
 import { db } from './db';
 
 type SourceStructure = NonNullable<LibrarySource['structure']>;
@@ -292,7 +293,7 @@ export async function charactersUsingSource(sourceId: string): Promise<{ campaig
   const out: { campaignId: string; campaignName: string; characterName: string }[] = [];
   for (const character of characters) {
     const campaign = byId.get(character.campaignId);
-    if (!campaign || campaign.characterId !== character.id) continue;
+    if (!campaign || !heroIds(campaign).includes(character.id)) continue;
     if (characterRefs(character).some(uses)) out.push({ campaignId: campaign.id, campaignName: campaign.name, characterName: character.name });
   }
   return out.sort((a, b) => a.campaignName.localeCompare(b.campaignName, undefined, { sensitivity: 'base' }) || a.campaignId.localeCompare(b.campaignId));

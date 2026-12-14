@@ -22,6 +22,7 @@ import { MAX_ITERATIONS, NOTES, SOFT_LIMIT_PREFIX } from './agent';
 import { resetDmDeps } from './deps';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { DmSessionController } from './session';
+import { sampleParty, samplePartyCampaign } from '@/test/fixtures';
 import { fakeDice } from './testing/fakeEngine';
 import { setupHarness } from './testing/harness';
 
@@ -488,5 +489,21 @@ describe('agent loop: usage', () => {
     s = h.s();
     expect(s.campaign?.usage.requests).toBe(2);
     expect(s.log.filter((e) => e.kind === 'system' && e.text.startsWith(SOFT_LIMIT_PREFIX))).toHaveLength(1);
+  });
+});
+
+describe('two heroes: a call left hanging (party batch 1)', () => {
+  it("answers it with both heroes' status, in seat order", async () => {
+    const h = setupHarness({ withSession: true, campaign: { party: samplePartyCampaign().party }, state: { party: sampleParty() }, steps: [end('Where were we?')] });
+    await h.s().appendTranscript([
+      { role: 'user', content: [{ type: 'text', text: '<game_state>\n</game_state>' }, { type: 'text', text: 'Earlier.' }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_dangling', name: 'get_character_sheet', input: { hero: 'Linnet' } }] },
+    ]);
+    await h.controller.sendPlayerMessage('I wake up.');
+    const [result] = toolResults(h.s().transcript[2].param);
+    expect(result).toMatchObject({ tool_use_id: 'toolu_dangling', is_error: true });
+    const lines = String(result.content).split('\n');
+    expect(lines[0]).toBe(`${NOTES.interrupted} The heroes now:`);
+    expect(lines.slice(1)).toEqual([expect.stringMatching(/^Mira Voss \(Wizard 3\) · HP 12\/17/), expect.stringMatching(/^Linnet Corbie \(Cleric 3\) · HP 21\/21/)]);
   });
 });

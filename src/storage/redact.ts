@@ -77,15 +77,14 @@ export function redactCopiedImports(data: CampaignData): { data: CampaignData; r
   };
   /** nameKey → book title of every feature whose copied text left the copy. */
   const redactedFeatures = new Map<string, string>();
-  const inventory = data.character?.inventory ?? [];
+  /** Every hero's sheet (two heroes: the lead's, then the other's). */
+  const sheets = [data.character, ...(data.otherHeroes ?? [])].filter((c): c is Character => c !== null);
+  const inventory = sheets.flatMap((c) => c.inventory);
   /** nameKey → book title of every spell whose notes are a book's words (on the sheet now, or left out before). */
   const copiedSpells = new Map<string, string>();
-  for (const sp of data.character?.spellcasting?.spells ?? []) if (sp.ref?.textCopied) copiedSpells.set(nameKey(sp.name), sp.ref.sourceTitle);
-  /** The item a DM tool entry names, when it is one from a book. */
-  const bookItem = (name: string): InventoryItem | undefined => {
-    const item = matchByName(inventory, name, (i) => i.name).match;
-    return item?.ref ? item : undefined;
-  };
+  for (const c of sheets) {
+    for (const sp of c.spellcasting?.spells ?? []) if (sp.ref?.textCopied) copiedSpells.set(nameKey(sp.name), sp.ref.sourceTitle);
+  }
   /**
    * For the transcript copy: the book a DM tool entry's words came from. A name that now fits several items
    * ("Lantern" after the hero picks up a "Lantern Hook") counts as the book item's when any of them is one:
@@ -96,11 +95,16 @@ export function redactCopiedImports(data: CampaignData): { data: CampaignData; r
     const options = found.match ? [found.match] : found.candidates;
     return options.find((i) => i.ref)?.ref?.sourceTitle;
   };
-  /** Per book item id: the descriptions the DM's tool calls gave it. */
+  /**
+   * Per book item id: the descriptions the DM's tool calls gave it. Found on each sheet, so an item name both heroes
+   * hold (no single item in the joined inventory) still counts.
+   */
   const dmWords = new Map<string, Set<string>>();
   for (const echo of itemEchoes(data.transcript)) {
-    const item = bookItem(echo.name);
-    if (item) dmWords.set(item.id, (dmWords.get(item.id) ?? new Set<string>()).add(echo.description.trim()));
+    for (const c of sheets) {
+      const item = matchByName(c.inventory, echo.name, (i) => i.name).match;
+      if (item?.ref) dmWords.set(item.id, (dmWords.get(item.id) ?? new Set<string>()).add(echo.description.trim()));
+    }
   }
 
   const redactOne = <T extends Described>(x: T, copied: boolean): T => {
@@ -128,19 +132,21 @@ export function redactCopiedImports(data: CampaignData): { data: CampaignData; r
   };
 
   const character = data.character ? redactCharacter(data.character, redactFeature, redactItem, redactSpell) : data.character;
+  const otherHeroes = data.otherHeroes?.map((c) => redactCharacter(c, redactFeature, redactItem, redactSpell));
   const titleOf = (kind: EchoKind, name: string) =>
     kind === 'feature' ? redactedFeatures.get(nameKey(name)) : kind === 'spell' ? copiedSpells.get(nameKey(name)) : bookItemTitle(name);
   // A refused call's text, only while a book is in play: something on the sheet came from one, or the DM looked one up.
-  const booksInPlay = sheetFromBooks(data.character) || data.transcript.some(looksUpBook);
+  const booksInPlay = sheets.some(sheetFromBooks) || data.transcript.some(looksUpBook);
   const refused = booksInPlay ? refusedCalls(data.transcript) : new Set<string>();
   // A call's text the sheet still holds under that name is accounted for above; anything else, while a book is in play, goes.
-  const onSheet = (kind: EchoKind, name: string, text: string) => !booksInPlay || sheetHolds(data.character, kind, name, text);
+  const onSheet = (kind: EchoKind, name: string, text: string) => !booksInPlay || sheets.some((c) => sheetHolds(c, kind, name, text));
   const echoesToFind = booksInPlay || redactedFeatures.size > 0 || copiedSpells.size > 0 || inventory.some((i) => i.ref);
   const transcript = echoesToFind ? data.transcript.map((m) => redactToolInputs(m, titleOf, leftOut, refused, onSheet)) : data.transcript;
 
-  const changed = character !== data.character || transcript.some((m, i) => m !== data.transcript[i]);
+  const othersChanged = otherHeroes?.some((c, i) => c !== data.otherHeroes?.[i]) ?? false;
+  const changed = character !== data.character || othersChanged || transcript.some((m, i) => m !== data.transcript[i]);
   return {
-    data: changed ? { ...data, character, transcript } : data,
+    data: changed ? { ...data, character, ...(otherHeroes ? { otherHeroes } : {}), transcript } : data,
     report: { books: [...books].sort((a, b) => a.localeCompare(b)), passages },
   };
 }

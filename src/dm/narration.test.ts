@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { isOoc, parseChoices, parseWrapUp, playerTextForModel, truncate, visibleWhileStreaming } from './narration';
+import {
+  choicesHeader,
+  isOoc,
+  isXCard,
+  parseChoices,
+  parsePartyTurn,
+  parseWrapUp,
+  partyTurnText,
+  playerTextForModel,
+  truncate,
+  visibleWhileStreaming,
+} from './narration';
 
 describe('parseChoices', () => {
   it('strips a trailing choices block and returns its lines', () => {
@@ -72,5 +83,34 @@ describe('truncate', () => {
     const cut = truncate('🐉'.repeat(40), 20);
     expect(cut).toBe(`${'🐉'.repeat(9)}…`);
     expect(cut).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+});
+
+describe('two heroes: the player turn and whose move (party batch 1)', () => {
+  it('wraps a turn with the hero whose player speaks, OOC inside, and reads it back', () => {
+    const text = partyTurnText('Linnet Corbie', playerTextForModel('OOC: can Linnet see the door?'));
+    expect(text).toBe('<player hero="Linnet Corbie"><ooc>can Linnet see the door?</ooc></player>');
+    expect(parsePartyTurn(text)).toEqual({ hero: 'Linnet Corbie', words: '<ooc>can Linnet see the door?</ooc>' });
+    expect(parsePartyTurn(partyTurnText('Mira Voss', 'I climb.\nThen I wave.'))).toEqual({ hero: 'Mira Voss', words: 'I climb.\nThen I wave.' });
+    // A name can't break the tag.
+    expect(partyTurnText('Ash "the <Bold>"', 'Hi')).toBe('<player hero="Ash the Bold">Hi</player>');
+    expect(parsePartyTurn('I climb.')).toBeNull();
+    expect(parsePartyTurn('[X-card] Skip that scene.')).toBeNull();
+  });
+
+  it('reads whose move the DM named after "choices", from the last choices block', () => {
+    expect(choicesHeader('Go.\n\n```choices Ash\nClimb after the rope\nCall down to Rook\n```')).toBe('Ash');
+    expect(choicesHeader('Go.\n```choices: Rook\n```')).toBe('Rook');
+    expect(choicesHeader('Go.\n```choices Ash```')).toBe('Ash');
+    expect(choicesHeader('Go.\n```choices Linnet Corbie')).toBe('Linnet Corbie');
+    expect(choicesHeader('Go.\n```choices\nLeft\nRight\n```')).toBeUndefined();
+    expect(choicesHeader('Just narration.')).toBeUndefined();
+    expect(choicesHeader('```choices Ash\nWait\n```\nThen the floor gives.\n```choices Rook\n```')).toBe('Rook');
+  });
+
+  it('tells the X-card, which speaks for the whole table', () => {
+    expect(isXCard('[X-card] Skip that scene.')).toBe(true);
+    expect(isXCard('  [X-card]')).toBe(true);
+    expect(isXCard('I wave the [X-card] away.')).toBe(false);
   });
 });

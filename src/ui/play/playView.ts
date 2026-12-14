@@ -76,6 +76,8 @@ interface PlayViewState {
   cursor: GridPoint | null;
   /** Nonce: the Composer focuses itself without touching the draft. */
   composerFocus: number;
+  /** Two heroes: the hero picked by hand in the composer for the next message (null: none). */
+  speaker: string | null;
   setMobileTab(tab: MobileTab): void;
   setRevealAllDmRolls(value: boolean): void;
   setShowSpoilers(value: boolean): void;
@@ -92,6 +94,7 @@ interface PlayViewState {
   setTemplate(template: MapTemplate | null): void;
   setHighlighted(id: string | null): void;
   setCursor(square: GridPoint | null): void;
+  setSpeaker(id: string | null): void;
   /** Focus the composer (phone: switch to Story) without replacing the draft. */
   focusComposer(): void;
   /** Append a line to the draft (newline-separated), switch to Story on phones, and focus. Never replaces text. */
@@ -118,6 +121,7 @@ const initial = () => ({
   highlightedId: null,
   cursor: null,
   composerFocus: 0,
+  speaker: null as string | null,
 });
 
 let nonce = 0;
@@ -146,6 +150,7 @@ export const usePlayView = create<PlayViewState>()((set) => ({
   setTemplate: (template) => set({ template }),
   setHighlighted: (highlightedId) => set({ highlightedId }),
   setCursor: (cursor) => set({ cursor }),
+  setSpeaker: (speaker) => set({ speaker }),
   focusComposer: () => set((s) => ({ composerFocus: s.composerFocus + 1, mobileTab: 'story' })),
   appendToDraft: (line) =>
     set((s) => ({ draft: withLine(s.draft, line), composerFocus: s.composerFocus + 1, mobileTab: 'story' })),

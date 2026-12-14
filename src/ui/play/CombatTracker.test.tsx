@@ -1,9 +1,9 @@
 import './testing/setup';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useGame } from '@/state/gameStore';
-import { sampleCharacter, sampleCombat, sampleMappedCombat } from '@/test/fixtures';
+import { sampleCharacter, sampleCombat, sampleMappedCombat, samplePartyCampaign, samplePartyCombat, sampleSecondHero } from '@/test/fixtures';
 import type { CombatState } from '@/types';
 import { CombatTracker } from './CombatTracker';
 import { BattleBar } from './map';
@@ -410,5 +410,56 @@ describe('CombatTracker with a hidden creature (D41, D42; no leaks unless "Show 
     expect(cutthroat).toHaveClass('opacity-55');
     expect(cutthroat).not.toHaveAttribute('aria-current');
     expect(rows[1]).toHaveAttribute('aria-current', 'true');
+  });
+});
+
+describe('CombatTracker with two heroes', () => {
+  const heroes = () => [sampleCharacter({ armorClass: 14 }), sampleSecondHero({ armorClass: 18, hp: { max: 21, current: 15, temp: 0 } })];
+
+  function seedFight(combat: CombatState = samplePartyCombat(), campaign = samplePartyCampaign({ sessionCount: 2 })) {
+    const party = heroes();
+    seedGame({ campaign, character: party[0], party, combat });
+    render(<CombatTracker />);
+    return party;
+  }
+
+  it("shows each hero's own HP and AC from that hero's sheet, whichever sheet is on screen, labelled (hero)", () => {
+    const party = seedFight();
+    const check = () => {
+      const [mira, linnet, bandit, , tam] = initiativeRows();
+      expect(mira).toHaveTextContent('Mira Voss(hero)');
+      expect(mira).toHaveTextContent('12/17');
+      expect(mira).toHaveTextContent('Armor Class 14');
+      expect(linnet).toHaveTextContent('Linnet Corbie(hero)');
+      expect(linnet).toHaveTextContent('15/21');
+      expect(linnet).toHaveTextContent('Armor Class 18');
+      expect(bandit).toHaveTextContent('Bandit 1(enemy)');
+      expect(tam).toHaveTextContent('Old Tam(ally)');
+    };
+    check();
+    act(() => useGame.setState({ character: party[1] }));
+    check();
+  });
+
+  it("names the hero whose turn it is", () => {
+    seedFight({ ...samplePartyCombat(), turnIndex: 1 });
+    expect(screen.getByRole('status')).toHaveTextContent("Linnet Corbie's turn");
+    expect(screen.queryByText('Your turn')).not.toBeInTheDocument();
+  });
+
+  it("says battle maps aren't available with two heroes unless the campaign has them off", () => {
+    seedFight();
+    expect(screen.getByText("Battle maps aren't available with two heroes yet.")).toBeInTheDocument();
+  });
+
+  it('says nothing about maps when the campaign has them off, or with one hero', () => {
+    const campaign = samplePartyCampaign({ sessionCount: 2 });
+    seedFight(samplePartyCombat(), { ...campaign, settings: { ...campaign.settings, battleMaps: 'off' } });
+    expect(screen.queryByText(/Battle maps aren't available/)).not.toBeInTheDocument();
+    cleanup();
+    seedGame();
+    render(<CombatTracker />);
+    expect(screen.queryByText(/Battle maps aren't available/)).not.toBeInTheDocument();
+    expect(initiativeRows()[0]).toHaveTextContent('Mira Voss(you)');
   });
 });

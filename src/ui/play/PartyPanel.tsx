@@ -2,31 +2,30 @@ import { useId, useMemo, useState } from 'react';
 import { BookOpen, Shield, Users } from 'lucide-react';
 import { useRulesIndex } from '@/data';
 import { partyView, readCompanions, type PartyMember } from '@/engine';
+import { isAway } from '@/engine/party';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
-import type { Companion } from '@/types';
+import type { Campaign, Character, Companion } from '@/types';
 import { Markdown } from '@/ui/components/Markdown';
-import { Badge, Button, Dialog, Spinner } from '@/ui/components/ui';
+import { toast } from '@/ui/components/toast';
+import { Badge, Button, Dialog, Spinner, Switch } from '@/ui/components/ui';
 import { ConditionChip, HealthLine } from './CombatTracker';
+import { errorMessage } from './format';
 
-/** The hero's companions (the DM runs them): name, stat block, AC, Hit Points and conditions, live in a fight. */
+/**
+ * The party: with two heroes, each hero's Away switch; and the hero's companions (the DM runs them): name, stat
+ * block, AC, Hit Points and conditions, live in a fight. Nothing with one hero and no companions.
+ */
 export function PartyPanel({ className }: { className?: string }) {
   // Raw store values (stable references): a selector that built a new array each call would loop.
   const stored = useGame((s) => s.campaign?.companions);
   const combat = useGame((s) => s.combat);
+  // Two heroes: the heroes in seat order and their seats (stored references); one hero: none.
+  const party = useGame((s) => (s.party.length > 1 ? s.party : null));
+  const seats = useGame((s) => (s.party.length > 1 ? s.campaign?.party : undefined));
   const members = useMemo(() => partyView(readCompanions({ companions: stored }), combat), [stored, combat]);
-  if (members.length === 0) return null;
-  return <PartyList members={members} className={className} />;
-}
-
-/**
- * The section, mounted only while there are companions: an open stat block goes with it when the last one leaves,
- * so one who joins later never reopens the dialog of one who left.
- */
-function PartyList({ members, className }: { members: PartyMember[]; className?: string }) {
-  const [shown, setShown] = useState<Companion | null>(null);
   const titleId = useId();
-
+  if (members.length === 0 && !party) return null;
   return (
     <section aria-labelledby={titleId} className={cn('rounded-2xl border border-border bg-surface p-4 shadow-card', className)}>
       <h2
@@ -36,6 +35,57 @@ function PartyList({ members, className }: { members: PartyMember[]; className?:
         <Users className="size-3.5 text-info" aria-hidden />
         Party
       </h2>
+      {party && <HeroList party={party} campaign={{ party: seats }} inFight={combat?.active === true} />}
+      {members.length > 0 && <CompanionList members={members} />}
+    </section>
+  );
+}
+
+/**
+ * Two heroes: a switch per hero for the player who steps away (the store refuses one hero, a fight, or both away,
+ * in its own words: the toast). The visible label is the switch's name, so speech input and screen readers agree.
+ */
+function HeroList({ party, campaign, inFight }: { party: readonly Character[]; campaign: Pick<Campaign, 'party'>; inFight: boolean }) {
+  const { setAway } = useGame.getState();
+  return (
+    <ul aria-label="Heroes" className="mt-3 space-y-3">
+      {party.map((h) => {
+        const away = isAway(campaign, h.id);
+        // One hero stays at the table: while one is away, the other's switch waits.
+        const otherAway = party.some((x) => x.id !== h.id && isAway(campaign, x.id));
+        return (
+          <li key={h.id}>
+            <Switch
+              checked={away}
+              onChange={(next) => void setAway(h.id, next).catch((e: unknown) => toast.error(errorMessage(e)))}
+              disabled={inFight || (!away && otherAway)}
+              label={`${h.name} is away`}
+              description={
+                inFight
+                  ? 'Finish the fight to change this'
+                  : away
+                    ? 'Kept off-screen; still gets a share of the XP'
+                    : otherAway
+                      ? 'One hero has to stay at the table'
+                      : 'At the table'
+              }
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * The companions, mounted only while there are any: an open stat block goes with the list when the last one leaves,
+ * so one who joins later never reopens the dialog of one who left.
+ */
+function CompanionList({ members }: { members: PartyMember[] }) {
+  const [shown, setShown] = useState<Companion | null>(null);
+
+  return (
+    <>
       <ul aria-label="Companions" className="mt-3 space-y-3">
         {members.map(({ companion: c, hp, conditions }) => (
           <li key={c.id} className="flex items-start gap-2">
@@ -93,7 +143,7 @@ function PartyList({ members, className }: { members: PartyMember[]; className?:
       >
         {shown && <StatBlockText id={shown.statBlockId} />}
       </Dialog>
-    </section>
+    </>
   );
 }
 

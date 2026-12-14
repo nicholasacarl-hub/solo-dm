@@ -11,6 +11,7 @@ import {
   sampleJournal,
   sampleLog,
   sampleQuests,
+  sampleSecondHero,
   sampleSession,
 } from '@/test/fixtures';
 import { db } from './db';
@@ -25,6 +26,8 @@ export async function resetDatabase(): Promise<void> {
 export interface GraphOptions {
   campaign?: Partial<Campaign>;
   character?: Partial<Character>;
+  /** Two heroes: Linnet Corbie (sampleSecondHero, id `<tag>-char-2`) in the second seat, with these fields. */
+  secondHero?: Partial<Character>;
 }
 
 /**
@@ -58,6 +61,7 @@ export function campaignGraph(tag = 'a', opts: GraphOptions = {}): CampaignData 
     createdAt: 1_700_000_000_000 + seq,
   });
   const combat = sampleCombat();
+  const second = opts.secondHero && sampleSecondHero({ id: id('char-2'), campaignId, ...opts.secondHero });
   return {
     campaign: sampleCampaign({
       id: campaignId,
@@ -65,6 +69,7 @@ export function campaignGraph(tag = 'a', opts: GraphOptions = {}): CampaignData 
       characterId: id('char'),
       activeSessionId: s2,
       sessionCount: 2,
+      ...(second && { party: [{ characterId: id('char') }, { characterId: second.id }] }),
       ...opts.campaign,
     }),
     character: sampleCharacter({
@@ -80,6 +85,7 @@ export function campaignGraph(tag = 'a', opts: GraphOptions = {}): CampaignData 
       ],
       ...opts.character,
     }),
+    ...(second ? { otherHeroes: [second] } : {}),
     sessions: [
       sampleSession({ id: s1, campaignId, number: 1, status: 'ended', endedAt: 1_700_000_500_000, recap: 'Recap 1' }),
       sampleSession({ id: s2, campaignId, number: 2, status: 'active', startedAt: 1_700_001_000_000 }),
@@ -126,11 +132,12 @@ export async function seedCampaign(tag = 'a', opts: GraphOptions = {}): Promise<
   return graph;
 }
 
-/** Every record id in a graph (campaign, character, sessions, transcript, log, journal, quests, clocks, homebrew). */
+/** Every record id in a graph (campaign, heroes, sessions, transcript, log, journal, quests, clocks, homebrew). */
 export function allIds(data: CampaignData): string[] {
   return [
     data.campaign.id,
     ...(data.character ? [data.character.id] : []),
+    ...(data.otherHeroes ?? []).map((c) => c.id),
     ...[data.sessions, data.transcript, data.log, data.journal, data.quests, data.clocks, data.homebrew].flatMap((rows) =>
       rows.map((r) => r.id),
     ),

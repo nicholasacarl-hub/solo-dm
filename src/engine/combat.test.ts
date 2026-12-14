@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Combatant, CombatState } from '@/types';
-import { sampleCombat, sampleMappedCombat } from '@/test/fixtures';
+import { sampleCombat, sampleMappedCombat, sampleParty, samplePartyCombat } from '@/test/fixtures';
 import {
   addCombatant,
   createCombat,
@@ -325,5 +325,61 @@ describe('summarizeCombat and hidden combatants (D41, D42)', () => {
     expect(player[0]).toBe("Combat: Ambush in the warehouse — round 2, Bandit 1's turn");
     expect(player[2]).toBe('→ 2. Bandit 1 (enemy) · Init 14 · bloodied');
     expect(player.join('\n')).not.toMatch(/Cutthroat/);
+  });
+});
+
+describe('two heroes in a fight', () => {
+  const hero = (id: string, name: string, initiativeBonus: number, characterId: string): Combatant => ({
+    id,
+    name,
+    side: 'player',
+    isPlayer: true,
+    initiative: 17,
+    initiativeBonus,
+    conditions: [],
+    defeated: false,
+    characterId,
+  });
+  const order = (s: CombatState) => s.combatants.map((c) => c.id);
+
+  // srd:rule:combat-the-order-of-combat-initiative: "the players decide the order among tied characters". The app keeps
+  // its standing order (initiative, bonus, the player first, name), so a tie comes out the same from any input order.
+  it('orders two heroes tied at 17 by the higher initiativeBonus, the same from either input order', () => {
+    const mira = hero('c-1', 'Mira Voss', 2, 'char-1');
+    const linnet = hero('c-10', 'Linnet Corbie', 3, 'char-2');
+    expect(order(createCombat([mira, linnet]))).toEqual(['c-10', 'c-1']);
+    expect(order(createCombat([linnet, mira]))).toEqual(['c-10', 'c-1']);
+    // The same bonus too: by name.
+    const even = { ...linnet, initiativeBonus: 2 };
+    expect(order(createCombat([mira, even]))).toEqual(['c-10', 'c-1']);
+    expect(order(createCombat([even, mira]))).toEqual(['c-10', 'c-1']);
+  });
+
+  it('orders a hero tied with a monster by bonus, then the player first', () => {
+    const mira = hero('c-1', 'Mira Voss', 2, 'char-1');
+    expect(order(createCombat([mira, npc('w', 'Wolf', 17, { initiativeBonus: 3 })]))).toEqual(['w', 'c-1']);
+    expect(order(createCombat([npc('o', 'Ogre', 17, { initiativeBonus: 2 }), mira]))).toEqual(['c-1', 'o']);
+  });
+
+  it("gives each hero row its own sheet's AC and Concentration countdown, and labels both rows (hero) for the player", () => {
+    const combat = samplePartyCombat();
+    combat.combatants = combat.combatants.map((c) => (c.id === 'c-10' ? { ...c, concentrationCountdown: { spell: 'Bless', roundsLeft: 9 } } : c));
+    const [mira, linnet] = sampleParty();
+    const heroes = [
+      { ...mira, armorClass: 14 },
+      { ...linnet, spellcasting: { ...linnet.spellcasting!, concentratingOn: 'Bless' } },
+    ];
+    expect(summarizeCombat(combat, { heroes }).split('\n')).toEqual([
+      "Combat: Ambush on the docks — round 2, Bandit 1's turn",
+      '  1. Mira Voss (PC) · Init 17 · AC 14',
+      '  2. Linnet Corbie (PC) · Init 15 · AC 16 · Bless: 9 rounds left',
+      '→ 3. Bandit 1 (enemy) · Init 14 · AC 12 · HP 4/11',
+      '  4. Bandit 2 (enemy) · Init 9 · AC 12 · HP 11/11 · Prone',
+      '  5. Old Tam (ally) · Init 5 · AC 11 · HP 9/9',
+    ]);
+    const player = summarizeCombat(combat, { forPlayer: true, heroes }).split('\n');
+    expect(player.slice(1, 3)).toEqual(['  1. Mira Voss (hero) · Init 17 · AC 14', '  2. Linnet Corbie (hero) · Init 15 · AC 16']);
+    // A row whose sheet isn't given reads as before (heroAc).
+    expect(summarizeCombat(combat, { heroes: [mira], heroAc: 12 }).split('\n')[2]).toBe('  2. Linnet Corbie (PC) · Init 15 · AC 12');
   });
 });

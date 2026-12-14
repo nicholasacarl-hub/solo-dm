@@ -12,6 +12,7 @@ import {
 } from '@/engine';
 import { formatSigned } from '@/engine/dice';
 import { useGame } from '@/state/gameStore';
+import { heroArgs, heroById } from '@/state/heroes';
 import { useSettings } from '@/state/settingsStore';
 import type { D20TestResult, InteractionRequest, PlayerRollMode, PlayerRollResponse } from '@/types';
 import { toast } from '@/ui/components/toast';
@@ -55,15 +56,18 @@ export interface RollPromptDialogProps {
 
 /**
  * Spend Heroic Inspiration on a reroll: the sheet is updated through the engine before the new roll
- * goes back to the DM (the roll tool reads the spent flag), and the DM is told on the next turn.
+ * goes back to the DM (the roll tool reads the spent flag), and the DM is told on the next turn. Two heroes: the
+ * rolling hero's sheet and notice (heroArgs; one hero: no id, as before).
  */
-function spendHeroicInspiration(label: string, first: D20TestResult, reroll: D20TestResult): void {
-  const { updateCharacter, queueDmNotice } = useGame.getState();
-  updateCharacter((c) => setHeroicInspiration(c, false).character).catch((err: unknown) =>
+function spendHeroicInspiration(heroId: string | undefined, label: string, first: D20TestResult, reroll: D20TestResult): void {
+  const s = useGame.getState();
+  const args = heroArgs(s, heroId);
+  s.updateCharacter((c) => setHeroicInspiration(c, false).character, ...args).catch((err: unknown) =>
     toast.error(`Couldn't save the spent Heroic Inspiration: ${errorMessage(err)}`),
   );
-  queueDmNotice(
+  s.queueDmNotice(
     `Player spent Heroic Inspiration to reroll ${label}: the first roll (${first.total}) was replaced by the reroll (${reroll.total}).`,
+    ...args,
   );
 }
 
@@ -74,7 +78,9 @@ function spendHeroicInspiration(label: string, first: D20TestResult, reroll: D20
  */
 export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }: RollPromptDialogProps) {
   const { request, modifier, label } = interaction;
-  const character = useGame((s) => s.character);
+  // Two heroes: the request names the hero who rolls (that hero's sheet and numbers); one hero: the sheet as before.
+  const character = useGame((s) => heroById(s, interaction.characterId));
+  const name = interaction.characterId !== undefined ? character?.name.trim() : undefined;
   const diceAnimations = useSettings((s) => s.diceAnimations);
   const reducedMotion = usePrefersReducedMotion();
   const animate = diceAnimations && !reducedMotion;
@@ -101,7 +107,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
   const finish = (final: D20TestResult, isManual: boolean) => {
     if (resolvedRef.current) return;
     resolvedRef.current = true;
-    if (replaced) spendHeroicInspiration(label, replaced, final);
+    if (replaced) spendHeroicInspiration(character?.id, label, replaced, final);
     onResolve({ result: final, manual: isManual });
   };
 
@@ -207,7 +213,7 @@ export function RollPromptDialog({ interaction, mode, onResolve, onCancelTurn }:
       onClose={() => {}}
       dismissible={false}
       size="sm"
-      title={label}
+      title={name ? `${name}: ${label}` : label}
       description={request.reason}
       footer={
         // Once Heroic Inspiration is spent the new roll must be used, so the turn can't be called off.

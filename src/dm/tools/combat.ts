@@ -42,8 +42,12 @@ import {
   gainXp,
   healCombatant,
   healthDescriptor,
+  heroName,
+  heroRow,
   INCAPACITATING_CONDITIONS,
   initiativeModifier,
+  isAway,
+  isDead,
   matchStandardCondition,
   nextTurn,
   placeCombatants,
@@ -52,6 +56,8 @@ import {
   rollD20Test,
   roundsLeftText,
   setNpcConcentration,
+  sheetOf,
+  sheetsOf,
   squareLabel,
   stackedExhaustion,
   statBlockMapStats,
@@ -59,9 +65,11 @@ import {
   updateCombatant,
   withCompanions,
   writeBackCompanions,
+  xpShares,
   xpToNextLevel,
   type AddedCondition,
   type ConcentrationEnd,
+  type HeroSheets,
   type PlacementAnchor,
   type PlacementRequest,
   type PlacementResult,
@@ -91,16 +99,21 @@ import {
   defined,
   eventLines,
   fail,
+  forHero,
+  heroSheets,
   keptHomebrewLines,
+  levelUpReadyLine,
   logRoll,
   logTool,
   mutateCharacter,
   mutateCombat,
   NO_COMBAT,
   ok,
+  PARTY_MAP_IGNORED,
   requireCampaign,
   requireCharacter,
   ToolInputError,
+  twoHeroes,
   type ToolContext,
   type ToolOutcome,
 } from './context';
@@ -329,10 +342,12 @@ interface StartMap {
   notes: string[];
 }
 
-function prepareStartMap(input: StartInput, campaign: Campaign): StartMap {
+function prepareStartMap(input: StartInput, campaign: Campaign, party: boolean): StartMap {
   const mode = battleMapsMode(campaign.settings);
   const positioned = input.hero_position !== undefined || input.combatants.some((c) => c.position !== undefined);
   const none: StartMap = { map: null, heroAnchor: null, anchors: input.combatants.map(() => null), notes: [] };
+  // Two heroes: no battle map (the map code follows one hero); a map or positions given are ignored, with a note.
+  if (party) return { ...none, notes: input.map ? [PARTY_MAP_IGNORED] : positioned ? ['No map: positions were ignored.'] : [] };
   if (input.map && mode === 'off') return { ...none, notes: ['Battle maps are Off in this campaign: the map was ignored.'] };
   if (!input.map) {
     const notes = positioned ? ['No map: positions were ignored.'] : [];
@@ -378,6 +393,7 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
   const character = requireCharacter(store);
+  const two = twoHeroes(store);
   if (store.combat?.active) {
     return fail(`A combat is already running (${store.combat.encounterName ?? 'unnamed'}). Use update_combat to add combatants, or end_combat first.`);
   }
@@ -400,35 +416,48 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
     );
   }
   // Every map input is checked before the player is asked to roll: a typo never wastes the roll.
-  const plan = prepareStartMap(input, campaign);
+  const plan = prepareStartMap(input, campaign, two);
   // So are the numbers: a creature without AC, HP or initiative (and no stat block for them) fails here.
   const resolved: ResolvedGroup[] = [];
   for (const spec of input.combatants) resolved.push(await resolveGroup(ctx, spec, campaign));
-  const concentrationNote = await heroConcentrationNote(ctx, character);
-
-  const heroRoll = await performPlayerRoll(ctx, {
-    rollType: 'initiative',
-    revealDc: false,
-    advantage: input.player_surprised ? 'disadvantage' : 'normal',
-    reason: input.encounter_name ?? 'The fight begins',
-  });
-  const hero: Combatant = {
-    id: ctx.deps.newId(),
-    name: character.name,
-    side: 'player',
-    isPlayer: true,
-    initiative: heroRoll.result.total,
-    initiativeBonus: initiativeModifier(character),
-    ac: character.armorClass,
-    conditions: [],
-    defeated: false,
-  };
+  // Two heroes: each hero at the table who is alive fights, rolling in seat order.
+  const fighters = two ? store.party.filter((h) => !isAway(campaign, h.id) && !isDead(h)) : [character];
+  if (fighters.length === 0) return fail('No hero at the table is alive to fight.');
+  const concentrationNotes: string[] = [];
+  for (const h of fighters) {
+    const note = await heroConcentrationNote(ctx, h);
+    if (note) concentrationNotes.push(note);
+  }
+  const heroes: Combatant[] = [];
+  const heroLines: string[] = [];
+  for (const h of fighters) {
+    const roll = await performPlayerRoll(forHero(ctx, h.id), {
+      rollType: 'initiative',
+      revealDc: false,
+      advantage: input.player_surprised ? 'disadvantage' : 'normal',
+      reason: input.encounter_name ?? 'The fight begins',
+    });
+    heroes.push({
+      id: ctx.deps.newId(),
+      name: h.name,
+      side: 'player',
+      isPlayer: true,
+      initiative: roll.result.total,
+      initiativeBonus: initiativeModifier(h),
+      ac: h.armorClass,
+      conditions: [],
+      defeated: false,
+      ...(two ? { characterId: h.id } : {}),
+    });
+    heroLines.push(`${h.name}: initiative ${roll.result.total}`, ...roll.notes);
+  }
+  const hero = heroes[0];
 
   // Companions' names are taken too, so no group is numbered into one; read after the roll (the latest campaign).
   const companions = readCompanions(ctx.deps.store().campaign);
-  const taken = new Set([nameKey(character.name), ...companions.map((c) => nameKey(c.name))]);
+  const taken = new Set([...(two ? store.party : [character]).map((h) => nameKey(h.name)), ...companions.map((c) => nameKey(c.name))]);
   const groups: Group[] = [];
-  const lines: string[] = [`${character.name}: initiative ${heroRoll.result.total}`, ...heroRoll.notes];
+  const lines: string[] = [...heroLines];
   for (const r of resolved) {
     const group = buildGroup(ctx, r, taken);
     groups.push(group);
@@ -447,8 +476,9 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   const left = companions.filter((c) => !joining.includes(c));
   const why = (c: Companion) => (c.away ? 'away' : c.hp.current < 1 ? 'at 0 HP' : 'Exhaustion 6');
   if (left.length) lines.push(`Companions not in this fight: ${left.map((c) => `${c.name} (${why(c)})`).join(', ')}.`);
+  for (const h of two ? store.party.filter((x) => !fighters.includes(x)) : []) lines.push(`Not in this fight: ${heroName(h)} (${isAway(campaign, h.id) ? 'away' : 'dead'}).`);
 
-  let state = createCombat([hero, ...groups.flatMap((g) => g.combatants), ...companionRows], input.encounter_name);
+  let state = createCombat([...heroes, ...groups.flatMap((g) => g.combatants), ...companionRows], input.encounter_name);
   let placed: PlacementResult[] = [];
   if (plan.map) {
     const placement = placeCombatants({ ...state, map: plan.map }, character, startPlacements(hero, groups, plan, input, companionRows));
@@ -462,18 +492,19 @@ export async function startCombatTool(input: StartInput, ctx: ToolContext): Prom
   const visible = state.combatants.filter((c) => !c.hidden).length;
   const mapLine = state.map ? `\nBattle map: ${state.map.name ? `${state.map.name} ` : ''}(${state.map.width}×${state.map.height})` : '';
   const heroAc = character.armorClass;
+  const party = two ? ctx.deps.store().party : null;
   await logTool(ctx, 'start_combat', 'combat', `Combat started: ${title} (${visible} combatants)`, {
-    detail: `${summarizeCombat(state, { forPlayer: true, heroAc })}${mapLine}`,
+    detail: `${summarizeCombat(state, party ? { forPlayer: true, heroes: party } : { forPlayer: true, heroAc })}${mapLine}`,
   });
   const out = [
     `Combat started: ${title}.`,
     ...lines,
     '',
-    summarizeCombat(state, { heroAc, heroConcentration: character.spellcasting?.concentratingOn }),
+    summarizeCombat(state, party ? { heroes: party } : { heroAc, heroConcentration: character.spellcasting?.concentratingOn }),
     turnLine(state),
   ];
   out.push(...plan.notes);
-  if (concentrationNote) out.push(concentrationNote);
+  out.push(...concentrationNotes);
   if (state.map) out.push('', describeMapSetup(state, character, { placed, stats: [...groups.map((g) => g.stats), ...joining.map(companionStats)] }));
   return ok(out.join('\n'));
 }
@@ -514,7 +545,15 @@ function requireTarget(state: CombatState, target: string | undefined, action: s
 }
 
 function refuseHero(c: Combatant, what: string): void {
-  if (c.isPlayer) throw new ToolInputError(`${c.name} is the hero: change their ${what} with update_character instead.`);
+  if (!c.isPlayer) return;
+  if (c.characterId !== undefined) throw new ToolInputError(`${c.name} is a hero: change ${c.name}'s ${what} with update_character hero "${c.name}" instead.`);
+  throw new ToolInputError(`${c.name} is the hero: change their ${what} with update_character instead.`);
+}
+
+/** Two heroes: a hero row stays in the turn order until end_combat; only a hero who died leaves it. */
+function heroStays(c: Combatant): string {
+  const n = heroName(c);
+  return `${n} is a hero and stays in the turn order until end_combat (while ${n} is out of the fight, call next_turn when ${n}'s turn comes); only a hero who died leaves it, with update_combat defeat.`;
 }
 
 function hpText(c: Combatant | undefined, forPlayer: boolean): string {
@@ -584,13 +623,24 @@ interface Prepared {
 const npcCaster = (end: ConcentrationEnd): EndingCaster => ({ id: end.id, name: end.name, hidden: end.hidden, isHero: false });
 
 /** An NPC's Concentration ended: the line saying so, then what may end with it (§3.5). */
-function endedLines(end: ConcentrationEnd | undefined, line: string, state: CombatState, hero: Character | null, skip: readonly AddedCondition[] = []): string[] {
-  return end ? [line, ...cascadeLines(end.spell, npcCaster(end), hero, state, skip)] : [];
+function endedLines(end: ConcentrationEnd | undefined, line: string, state: CombatState, heroes: HeroSheets, skip: readonly AddedCondition[] = []): string[] {
+  return end ? [line, ...cascadeLines(end.spell, npcCaster(end), heroes, state, skip)] : [];
 }
 
 /** "(10 rounds left)": the DM's own count as given, the app's in minutes past 10 rounds ("about 60 minutes left"). */
 function leftText(rounds: number, given: boolean): string {
   return given ? `${roundsText(rounds)} left` : roundsLeftText(rounds);
+}
+
+/**
+ * The sheet of the hero whose turn an action starts (next_turn, or removing the creature whose turn it is): with one
+ * hero, the hero's; with two, the sheet of the hero row that becomes current, else null.
+ */
+function turnSheet(ctx: ToolContext, state: CombatState, input: UpdateInput): Character | null {
+  const store = ctx.deps.store();
+  if (!twoHeroes(store)) return store.character;
+  const next = currentCombatant(applyAction(state, store.party, input, { reinforcements: null }).state);
+  return next ? (sheetOf(next, store.party) ?? null) : null;
 }
 
 /**
@@ -607,7 +657,7 @@ async function prepareEffects(ctx: ToolContext, state: CombatState, input: Updat
     case 'concentrate': {
       if (!target || typeof input.spell !== 'string') return {};
       if (target.isPlayer) {
-        const { refused, label } = await heroConcentration(ctx, ctx.deps.store().character, input.spell);
+        const { refused, label } = await heroConcentration(ctx, sheetOf(target, sheetsOf(heroSheets(ctx.deps.store()))) ?? null, input.spell);
         if (refused) throw new ToolInputError(refused);
         return { heroLabel: label };
       }
@@ -629,10 +679,10 @@ async function prepareEffects(ctx: ToolContext, state: CombatState, input: Updat
     }
     case 'next_turn':
     case 'remove': {
-      const hero = ctx.deps.store().character;
+      const hero = turnSheet(ctx, state, input);
       const spell = hero?.spellcasting?.concentratingOn?.trim();
       if (!spell) return {};
-      const countdown = state.combatants.find((c) => c.isPlayer)?.concentrationCountdown;
+      const countdown = hero ? heroRow(state, hero.id)?.concentrationCountdown : undefined;
       if (countdown && nameKey(countdown.spell) === nameKey(spell)) return {};
       const { rounds } = await spellTiming(ctx, spell, knownSpellId(hero, spell));
       return rounds !== undefined ? { heroRounds: rounds } : {};
@@ -674,7 +724,11 @@ async function prepareReinforcements(ctx: ToolContext, state: CombatState, input
   }
   // The position is checked before anything is rolled.
   const anchor = state.map && spec.position !== undefined ? parsePosition(spec.position, state.map, spec.count ?? 1, 'update_combat add: position') : null;
-  const taken = new Set([...state.combatants.map((c) => nameKey(c.name)), ...companions.map((c) => nameKey(c.name))]);
+  const taken = new Set([
+    ...state.combatants.map((c) => nameKey(c.name)),
+    ...companions.map((c) => nameKey(c.name)),
+    ...ctx.deps.store().party.map((h) => nameKey(h.name)),
+  ]);
   const group = buildGroup(ctx, await resolveGroup(ctx, spec, campaign), taken);
   const note = !state.map && spec.position !== undefined ? 'No map: positions were ignored.' : undefined;
   return { group, anchor, ...(spec.elevation_ft !== undefined ? { elevationFt: spec.elevation_ft } : {}), ...(note ? { note } : {}) };
@@ -711,7 +765,7 @@ function addReinforcements(state: CombatState, hero: Character | null, r: Reinfo
   };
 }
 
-function changeHp(state: CombatState, hero: Character | null, input: UpdateInput, kind: 'damage' | 'heal', save?: PreparedSave): CombatChange {
+function changeHp(state: CombatState, heroes: HeroSheets, input: UpdateInput, kind: 'damage' | 'heal', save?: PreparedSave): CombatChange {
   const target = requireTarget(state, input.target, kind);
   refuseHero(target, 'hit points');
   if (input.amount === undefined) throw new ToolInputError(`update_combat ${kind} needs an amount.`);
@@ -727,7 +781,7 @@ function changeHp(state: CombatState, hero: Character | null, input: UpdateInput
     notes: [`${target.name}: ${hpText(after, false)}`, ...eventLines(r.events)],
   };
   if (kind !== 'damage' || input.amount <= 0 || !after?.hp || !after.concentration) return change;
-  return { ...change, ...concentrationAfterDamage(r.state, hero, after, input.amount, save, change.notes ?? []) };
+  return { ...change, ...concentrationAfterDamage(r.state, heroes, after, input.amount, save, change.notes ?? []) };
 }
 
 /**
@@ -739,7 +793,7 @@ function changeHp(state: CombatState, hero: Character | null, input: UpdateInput
  */
 function concentrationAfterDamage(
   state: CombatState,
-  hero: Character | null,
+  heroes: HeroSheets,
   target: Combatant,
   amount: number,
   save: PreparedSave | undefined,
@@ -750,7 +804,7 @@ function concentrationAfterDamage(
   const endCall = `update_combat concentrate target "${name}" spell null`;
   if ((target.hp?.current ?? 0) <= 0) {
     const r = endNpcConcentration(state, target.id);
-    return { state: r.state, notes: [...notes, ...endedLines(r.ended, `${name}'s ${held.spell} ends: it drops to 0 HP.`, r.state, hero)] };
+    return { state: r.state, notes: [...notes, ...endedLines(r.ended, `${name}'s ${held.spell} ends: it drops to 0 HP.`, r.state, heroes)] };
   }
   const prepared = save?.id === target.id && nameKey(save.spell) === nameKey(held.spell) ? save : undefined;
   // The app's own card's purpose, for a roll the DM makes too: it never names the spell, whoever can see the roll.
@@ -780,10 +834,10 @@ function concentrationAfterDamage(
   const r = endNpcConcentration(state, target.id);
   const left = r.ended?.roundsLeft;
   const line = `${head} — fails: ${name}'s ${held.spell} ends${left !== undefined ? ` (${wereLeftText(left)})` : ''}.`;
-  return { state: r.state, notes: [...notes, ...endedLines(r.ended, line, r.state, hero)], save: card };
+  return { state: r.state, notes: [...notes, ...endedLines(r.ended, line, r.state, heroes)], save: card };
 }
 
-function changeConditions(state: CombatState, hero: Character | null, input: UpdateInput): CombatChange {
+function changeConditions(state: CombatState, heroes: HeroSheets, input: UpdateInput): CombatChange {
   const target = requireTarget(state, input.target, 'conditions');
   refuseHero(target, 'conditions');
   if (!input.conditions_add?.length && !input.conditions_remove?.length) {
@@ -836,7 +890,7 @@ function changeConditions(state: CombatState, hero: Character | null, input: Upd
     next = r.state;
     // What this call added isn't named back (an ally's Hold Person that broke this one).
     const skip: AddedCondition[] = added.map((c) => ({ combatantId: target.id, condition: c.id }));
-    notes.push(...endedLines(r.ended, `${target.name}'s ${target.concentration.spell} ends: it is ${conditionName(incapacitated)}.`, next, hero, skip));
+    notes.push(...endedLines(r.ended, `${target.name}'s ${target.concentration.spell} ends: it is ${conditionName(incapacitated)}.`, next, heroes, skip));
   }
   return { state: next, summary, log: target.hidden || !parts.length ? null : summary, notes };
 }
@@ -888,17 +942,17 @@ function hide(state: CombatState, input: UpdateInput): CombatChange {
  * it held ends: srd:rule:concentration, Another Concentration Effect) or end it (spell null). DM knowledge only: no
  * player log line (srd:rule:casting-spells-effects-targets).
  */
-function concentrate(state: CombatState, hero: Character | null, input: UpdateInput, prepared: Prepared): CombatChange {
+function concentrate(state: CombatState, heroes: HeroSheets, input: UpdateInput, prepared: Prepared): CombatChange {
   const { timing } = prepared;
   const target = requireTarget(state, input.target, 'concentrate');
-  if (target.isPlayer) return heroConcentrate(state, target, hero, input, prepared.heroLabel);
+  if (target.isPlayer) return heroConcentrate(state, target, sheetOf(target, sheetsOf(heroes)) ?? null, input, prepared.heroLabel);
   const name = target.name;
   if (input.spell === undefined) throw new ToolInputError(`update_combat concentrate needs \`spell\`: what ${name} concentrates on, or null when that ends.`);
   if (input.spell === null) {
     if (input.rounds !== undefined) throw new ToolInputError('`rounds` counts a spell: give it with `spell`, or leave it out with spell null.');
     const r = endNpcConcentration(state, target.id);
     if (!r.ended) return { state, summary: `${name} isn't concentrating on anything.`, log: null };
-    return { state: r.state, summary: `${name} stops concentrating on ${r.ended.spell}.`, log: null, notes: cascadeLines(r.ended.spell, npcCaster(r.ended), hero, r.state) };
+    return { state: r.state, summary: `${name} stops concentrating on ${r.ended.spell}.`, log: null, notes: cascadeLines(r.ended.spell, npcCaster(r.ended), heroes, r.state) };
   }
   const given = input.rounds !== undefined;
   const rounds = input.rounds ?? timing?.rounds;
@@ -910,7 +964,7 @@ function concentrate(state: CombatState, hero: Character | null, input: UpdateIn
   const none = `no countdown: ${why} — give rounds to count it`;
   const count = rounds !== undefined ? leftText(rounds, given) : undefined;
   if (r.recast) return { state: r.state, summary: count ? `${name} recasts ${spell}: ${count}.` : `${name} recasts ${spell} (${none}).`, log: null };
-  const notes = r.previous ? endedLines(r.previous, `${name}'s ${r.previous.spell} ends: it started concentrating on ${spell}.`, r.state, hero) : [];
+  const notes = r.previous ? endedLines(r.previous, `${name}'s ${r.previous.spell} ends: it started concentrating on ${spell}.`, r.state, heroes) : [];
   return { state: r.state, summary: `${name} is concentrating on ${spell} (${count ?? none}).`, log: null, notes };
 }
 
@@ -934,10 +988,14 @@ function heroConcentrate(state: CombatState, target: Combatant, hero: Character 
     );
   }
   if (input.rounds === undefined) throw new ToolInputError(`Give rounds: how long ${name}'s ${sheet} still lasts (1 minute = 10 rounds).`);
-  return { state: withHeroCountdown(state, { spell: sheet, roundsLeft: input.rounds }), summary: `${name}'s ${sheet}: ${roundsText(input.rounds)} left.`, log: null };
+  return {
+    state: withHeroCountdown(state, { spell: sheet, roundsLeft: input.rounds }, target.characterId),
+    summary: `${name}'s ${sheet}: ${roundsText(input.rounds)} left.`,
+    log: null,
+  };
 }
 
-function applyAction(state: CombatState, hero: Character | null, input: UpdateInput, prepared: Prepared): CombatChange {
+function applyAction(state: CombatState, heroes: HeroSheets, input: UpdateInput, prepared: Prepared): CombatChange {
   switch (input.action) {
     case 'next_turn': {
       const next = nextTurn(state);
@@ -946,13 +1004,14 @@ function applyAction(state: CombatState, hero: Character | null, input: UpdateIn
       return { state: next, summary, log: current?.hidden ? null : summary };
     }
     case 'damage':
-      return changeHp(state, hero, input, 'damage', prepared.save);
+      return changeHp(state, heroes, input, 'damage', prepared.save);
     case 'heal':
-      return changeHp(state, hero, input, 'heal');
+      return changeHp(state, heroes, input, 'heal');
     case 'add':
-      return addReinforcements(state, hero, prepared.reinforcements as Reinforcements);
+      return addReinforcements(state, sheetsOf(heroes)[0] ?? null, prepared.reinforcements as Reinforcements);
     case 'remove': {
       const target = requireTarget(state, input.target, 'remove');
+      if (target.isPlayer && target.characterId !== undefined) throw new ToolInputError(heroStays(target));
       refuseHero(target, 'place in the fight (end_combat ends it)');
       const summary = `${target.name} leaves the fight`;
       const next = removeCombatant(withoutStopOf(state, target.id), target.id);
@@ -961,16 +1020,20 @@ function applyAction(state: CombatState, hero: Character | null, input: UpdateIn
       const notes = held
         ? [
             `${target.name} was concentrating on ${held.spell}${held.roundsLeft !== undefined ? ` (${roundsLeftText(held.roundsLeft)})` : ''}: the app no longer tracks it.`,
-            ...untilSpellEndsLines(held.spell, target.name, hero, next),
+            ...untilSpellEndsLines(held.spell, target.name, heroes, next),
           ]
         : [];
       return { state: next, summary, log: target.hidden ? null : summary, notes };
     }
     case 'conditions':
-      return changeConditions(state, hero, input);
+      return changeConditions(state, heroes, input);
     case 'defeat': {
       const target = requireTarget(state, input.target, 'defeat');
-      refuseHero(target, 'status');
+      if (target.isPlayer && target.characterId !== undefined) {
+        // Two heroes: only a hero who died leaves the turn order (its turn never comes again).
+        const sheet = sheetOf(target, sheetsOf(heroes));
+        if (!sheet || !isDead(sheet)) throw new ToolInputError(heroStays(target));
+      } else refuseHero(target, 'status');
       const summary = `${target.name} is out of the fight`;
       let next = updateCombatant(state, target.id, { defeated: true });
       // A creature that fled can keep concentrating (srd:rule:concentration ends it on damage, Incapacitated or death):
@@ -982,7 +1045,7 @@ function applyAction(state: CombatState, hero: Character | null, input: UpdateIn
       return { state: next, summary, log: target.hidden ? null : summary, notes: [note] };
     }
     case 'concentrate':
-      return concentrate(state, hero, input, prepared);
+      return concentrate(state, heroes, input, prepared);
     case 'note': {
       const target = requireTarget(state, input.target, 'note');
       if (!input.note) throw new ToolInputError('update_combat note needs `note`.');
@@ -994,7 +1057,7 @@ function applyAction(state: CombatState, hero: Character | null, input: UpdateIn
       };
     }
     case 'reveal':
-      return reveal(state, hero, input);
+      return reveal(state, sheetsOf(heroes)[0] ?? null, input);
     case 'hide':
       return hide(state, input);
   }
@@ -1009,6 +1072,10 @@ interface HeroExpiry {
   events: GameEvent[];
   acBefore: number;
   acAfter: number;
+  /** The hero whose spell ended (Character id). */
+  heroId: string;
+  /** That hero's name: the trimmed name, or "The hero". */
+  name: string;
 }
 
 /**
@@ -1018,18 +1085,20 @@ interface HeroExpiry {
  */
 async function expireHeroSpell(ctx: ToolContext, input: UpdateInput, prepared: Prepared): Promise<HeroExpiry | null> {
   const state = ctx.deps.store().combat;
-  const hero = ctx.deps.store().character;
+  const hero = state ? turnSheet(ctx, state, input) : null;
   const spell = hero?.spellcasting?.concentratingOn ?? null;
   if (!state || !hero || !spell) return null;
-  const peek = concentrationTurnStart(state, applyAction(state, hero, input, prepared).state, { spell, rounds: prepared.heroRounds });
+  const peek = concentrationTurnStart(state, applyAction(state, heroSheets(ctx.deps.store()), input, prepared).state, { spell, rounds: prepared.heroRounds });
   const ended = peek.heroEnded;
   if (!ended) return null;
   let was = hero;
-  const r = await mutateCharacter(ctx, (c) => {
+  const r = await mutateCharacter(forHero(ctx, hero.id), (c) => {
     was = c;
     return expireConcentration(c, ended, 'its duration is up');
   });
-  return r.events.length ? { spell: ended, events: r.events, acBefore: was.armorClass, acAfter: r.character.armorClass } : null;
+  return r.events.length
+    ? { spell: ended, events: r.events, acBefore: was.armorClass, acAfter: r.character.armorClass, heroId: hero.id, name: heroName(hero) }
+    : null;
 }
 
 /** " — AC 18 → 16" when the end changed the hero's AC (Shield of Faith's record). */
@@ -1047,8 +1116,9 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
   // A turn start (next_turn, or removing the creature whose turn it is) counts Concentration down: the sheet first.
   const turns = input.action === 'next_turn' || input.action === 'remove';
   const heroExpiry = turns ? await expireHeroSpell(ctx, input, prepared) : null;
-  const hero = ctx.deps.store().character;
+  const heroes = heroSheets(ctx.deps.store());
   const before = ctx.deps.store().combat ?? start;
+  const turnHero = turns ? turnSheet(ctx, before, input) : null;
   // A companion leaving the fight keeps what the fight did to it: written back before its row goes (end_combat won't
   // see the row any more).
   const leaving = input.action === 'remove' ? requireTarget(before, input.target, 'remove') : null;
@@ -1057,9 +1127,9 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
     await ctx.deps.store().updateCampaign((c) => withCompanions(c, writeBackCompanions(readCompanions(c), [companionRow])));
   }
   const change = await mutateCombat(ctx, (c): CombatChange => {
-    const r = applyAction(c, hero, input, prepared);
+    const r = applyAction(c, heroes, input, prepared);
     if (!turns) return r;
-    const tick = concentrationTurnStart(c, r.state, { spell: hero?.spellcasting?.concentratingOn ?? null, rounds: prepared.heroRounds });
+    const tick = concentrationTurnStart(c, r.state, { spell: turnHero?.spellcasting?.concentratingOn ?? null, rounds: prepared.heroRounds });
     return { ...r, state: tick.state, ended: tick.ended };
   });
   const log = change.log === undefined ? change.summary : change.log;
@@ -1068,11 +1138,11 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
   // is a save (compared to a DC), whatever the creature is called ("Attack Dog").
   if (change.save) await logRoll(ctx, { actor: 'dm', purpose: change.save.purpose, result: change.save.result, secret: change.save.secret, rollType: 'save' });
   if (heroExpiry) {
-    await logTool(ctx, 'update_combat', 'spell', `Your concentration on ${heroExpiry.spell} ends: its duration is up${acChangeText(heroExpiry.acBefore, heroExpiry.acAfter)}`);
+    const whose = twoHeroes(ctx.deps.store()) ? `${heroExpiry.name}'s` : 'Your';
+    await logTool(ctx, 'update_combat', 'spell', `${whose} concentration on ${heroExpiry.spell} ends: its duration is up${acChangeText(heroExpiry.acBefore, heroExpiry.acAfter)}`);
   }
 
   const heroNow = ctx.deps.store().character;
-  const heroName = heroNow?.name.trim() || 'The hero';
   const notes = [...(change.notes ?? [])];
   const kept = companionRow ? readCompanions(ctx.deps.store().campaign).find((c) => c.id === companionRow.companionId) : undefined;
   if (kept) {
@@ -1082,16 +1152,22 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
     if (kept.hp.current <= 0) notes.push(companionDownLine(kept.name));
     if (exhaustionOf(kept.conditions) >= 6) notes.push(companionExhaustedLine(kept.name));
   }
-  for (const end of change.ended ?? []) notes.push(...endedLines(end, `${end.name}'s ${end.spell} ends: its duration is up.`, change.state, heroNow));
+  for (const end of change.ended ?? []) notes.push(...endedLines(end, `${end.name}'s ${end.spell} ends: its duration is up.`, change.state, heroSheets(ctx.deps.store())));
   if (heroExpiry) {
-    const heroC = change.state.combatants.find((c) => c.isPlayer);
+    const row = heroRow(change.state, heroExpiry.heroId);
+    const caster: EndingCaster = { id: row?.id, name: heroExpiry.name, hidden: false, isHero: true, characterId: heroExpiry.heroId };
     notes.push(
-      `${heroName}'s ${heroExpiry.spell} ends: its duration is up.`,
+      `${heroExpiry.name}'s ${heroExpiry.spell} ends: its duration is up.`,
       ...eventLines(heroExpiry.events.slice(1)),
-      ...cascadeLines(heroExpiry.spell, { id: heroC?.id, name: heroName, hidden: false, isHero: true }, heroNow, change.state),
+      ...cascadeLines(heroExpiry.spell, caster, heroSheets(ctx.deps.store()), change.state),
     );
   }
-  const summary = summarizeCombat(change.state, { heroAc: heroNow?.armorClass, heroConcentration: heroNow?.spellcasting?.concentratingOn });
+  const summary = summarizeCombat(
+    change.state,
+    twoHeroes(ctx.deps.store())
+      ? { heroes: ctx.deps.store().party }
+      : { heroAc: heroNow?.armorClass, heroConcentration: heroNow?.spellcasting?.concentratingOn },
+  );
   const lines = [change.summary, ...notes, '', summary];
   if (input.action !== 'next_turn') lines.push(turnLine(change.state));
   const mapLine = turnStartLine(before, change.state, heroNow);
@@ -1107,10 +1183,10 @@ export async function updateCombatTool(input: UpdateInput, ctx: ToolContext): Pr
 // end_combat
 // ---------------------------------------------------------------------------
 
-/** What the end of a fight does to Concentration: DM lines, and the player's log line when the hero's ran out. */
+/** What the end of a fight does to Concentration: DM lines, and the player's log lines for the heroes' that ran out. */
 interface FightEndConcentration {
   lines: string[];
-  log?: string;
+  logs: string[];
 }
 
 /**
@@ -1118,45 +1194,60 @@ interface FightEndConcentration {
  * countdown of 10 or less, or no countdown yet and a spell of at most a minute), runs out after the fight: ended on the
  * sheet (expireConcentration), so a forgotten Bless never restarts its count in the next fight. A longer one is named
  * with the call that ends it. NPCs still concentrating are named, with the hero's conditions their spells may hold.
+ * Two heroes: each hero who fought, in seat order (heroFightEnd).
  */
 async function concentrationAsFightEnds(ctx: ToolContext, combat: CombatState): Promise<FightEndConcentration> {
   const lines: string[] = [];
-  let log: string | undefined;
-  const hero = ctx.deps.store().character;
-  const spell = hero?.spellcasting?.concentratingOn?.trim();
-  if (hero && spell) {
-    const name = hero.name.trim() || 'The hero';
-    const countdown = combat.combatants.find((c) => c.isPlayer)?.concentrationCountdown;
-    const left = countdown && nameKey(countdown.spell) === nameKey(spell) ? countdown.roundsLeft : undefined;
-    const full = left === undefined ? (await spellTiming(ctx, spell, knownSpellId(hero, spell))).rounds : undefined;
-    const rounds = left ?? full;
-    if (rounds !== undefined && rounds <= 10) {
-      let was = hero;
-      const r = await mutateCharacter(ctx, (c) => {
-        was = c;
-        return expireConcentration(c, spell, 'it runs out after the fight');
-      });
-      if (r.events.length) {
-        log = `Your concentration on ${spell} runs out after the fight${acChangeText(was.armorClass, r.character.armorClass)}`;
-        lines.push(
-          `${name}'s ${spell} runs out after the fight${left !== undefined ? ` (${wereLeftText(left)})` : ''}.`,
-          ...eventLines(r.events.slice(1)),
-          ...cascadeLines(spell, { name, hidden: false, isHero: true }, r.character, null),
-        );
-      }
-    } else {
-      const time = left !== undefined ? ` (${roundsLeftText(left)})` : full !== undefined ? ` (at most ${roundsLeftText(full)})` : '';
-      lines.push(`${name} is still concentrating on ${spell}${time}: end it with update_character concentration: null when it runs out.`);
-    }
+  const logs: string[] = [];
+  const store = ctx.deps.store();
+  const two = twoHeroes(store);
+  const fought = sheetsOf(heroSheets(store)).filter((h) => !two || combat.combatants.some((c) => c.isPlayer && c.characterId === h.id));
+  for (const h of fought) {
+    const end = await heroFightEnd(forHero(ctx, h.id), combat, h);
+    lines.push(...end.lines);
+    logs.push(...end.logs);
   }
   const npcs = combat.combatants.filter((c) => !c.isPlayer && c.concentration);
   if (npcs.length) {
     const held = npcs.map((c) => `${c.name} (${c.concentration?.spell})`).join(', ');
     lines.push(`Still concentrating as the fight ends: ${held} — the app no longer tracks ${npcs.length === 1 ? 'it' : 'them'}.`);
-    const heroNow = ctx.deps.store().character;
+    const heroNow = heroSheets(ctx.deps.store());
     for (const c of npcs) lines.push(...untilSpellEndsLines(c.concentration?.spell ?? '', c.name, heroNow, null));
   }
-  return { lines, ...(log ? { log } : {}) };
+  return { lines, logs };
+}
+
+/** One hero's Concentration as the fight ends (concentrationAsFightEnds), with that hero's context (forHero). */
+async function heroFightEnd(ctx: ToolContext, combat: CombatState, hero: Character): Promise<FightEndConcentration> {
+  const lines: string[] = [];
+  const logs: string[] = [];
+  const spell = hero.spellcasting?.concentratingOn?.trim();
+  if (!spell) return { lines, logs };
+  const name = heroName(hero);
+  const countdown = heroRow(combat, hero.id)?.concentrationCountdown;
+  const left = countdown && nameKey(countdown.spell) === nameKey(spell) ? countdown.roundsLeft : undefined;
+  const full = left === undefined ? (await spellTiming(ctx, spell, knownSpellId(hero, spell))).rounds : undefined;
+  const rounds = left ?? full;
+  if (rounds !== undefined && rounds <= 10) {
+    let was = hero;
+    const r = await mutateCharacter(ctx, (c) => {
+      was = c;
+      return expireConcentration(c, spell, 'it runs out after the fight');
+    });
+    if (r.events.length) {
+      const two = twoHeroes(ctx.deps.store());
+      logs.push(`${two ? `${name}'s` : 'Your'} concentration on ${spell} runs out after the fight${acChangeText(was.armorClass, r.character.armorClass)}`);
+      lines.push(
+        `${name}'s ${spell} runs out after the fight${left !== undefined ? ` (${wereLeftText(left)})` : ''}.`,
+        ...eventLines(r.events.slice(1)),
+        ...cascadeLines(spell, { name, hidden: false, isHero: true, characterId: hero.id }, two ? ctx.deps.store().party : r.character, null),
+      );
+    }
+  } else {
+    const time = left !== undefined ? ` (${roundsLeftText(left)})` : full !== undefined ? ` (at most ${roundsLeftText(full)})` : '';
+    lines.push(`${name} is still concentrating on ${spell}${time}: end it with update_character concentration: null when it runs out.`);
+  }
+  return { lines, logs };
 }
 
 /** For the DM after a fight: the companions that fought, as they are now. None: no lines. */
@@ -1177,6 +1268,37 @@ function foughtLines(after: readonly Companion[]): string[] {
   return lines;
 }
 
+/**
+ * Two heroes: a fight's XP split evenly between the living heroes who fought, rounded down; a hero who was away gets
+ * the same share, a dead one none (xpShares; srd:rule:experience-points, srd:rule:round-down). Seat order.
+ */
+async function partyXp(ctx: ToolContext, award: number, combat: CombatState): Promise<string[]> {
+  const store = ctx.deps.store();
+  const heroes = store.party.map((h) => ({
+    id: h.id,
+    fought: combat.combatants.some((c) => c.isPlayer && c.characterId === h.id),
+    away: isAway(store.campaign, h.id),
+    dead: isDead(h),
+  }));
+  const split = xpShares(award, heroes);
+  if (!split) return ['XP not awarded: no hero who fought is alive.'];
+  const fighters = heroes.filter((h) => h.fought && !h.dead).length;
+  const lines = fighters > 1 ? [`XP ${award} split between the ${fighters} heroes who fought: ${split.share} each${award % fighters ? ' (rounded down)' : ''}.`] : [];
+  for (const [i, h] of store.party.entries()) {
+    const name = heroName(h);
+    if (!split.ids.includes(h.id)) {
+      lines.push(heroes[i].dead ? `${name} is dead: no XP.` : `${name} didn't fight: no XP.`);
+      continue;
+    }
+    const scoped = forHero(ctx, h.id);
+    const change = await mutateCharacter(scoped, (c) => gainXp(c, split.share));
+    await logTool(scoped, 'end_combat', 'xp', `XP +${split.share} (total ${change.character.xp})`);
+    lines.push(`${heroes[i].away ? `${name} (away)` : name}: XP +${split.share} (total ${change.character.xp}).`);
+    if (change.levelUpAvailable || xpToNextLevel(change.character) === 0) lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
+  }
+  return lines;
+}
+
 export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolContext): Promise<ToolOutcome> {
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
@@ -1184,8 +1306,8 @@ export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolCon
   if (!combat) return fail('No combat is active.');
   // Where everyone ended, for the log (the player's view: hidden creatures left out). The map goes with the row.
   const positions = combat.map ? finalPositions(combat, store.character) : null;
-  // The hero's spell as the fight ends: a companion may keep a condition it imposed (companionSpellLines below).
-  const heroSpell = store.character?.spellcasting?.concentratingOn?.trim() || null;
+  // Each hero's spell as the fight ends: a companion may keep a condition it imposed (companionSpellLines below).
+  const heldBefore = sheetsOf(heroSheets(store)).map((h) => ({ id: h.id, spell: h.spellcasting?.concentratingOn?.trim() || null }));
   // Before the row goes: the sheet first, then the combat.
   const concentration = await concentrationAsFightEnds(ctx, combat);
   // Companions keep what the fight did to them, written before the fight goes (a second end_combat after a reload
@@ -1197,30 +1319,33 @@ export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolCon
   }
   await store.setCombat(null);
   await logTool(ctx, 'end_combat', 'combat', `Combat ended: ${input.summary}`, positions ? { detail: positions } : {});
-  if (concentration.log) await logTool(ctx, 'end_combat', 'spell', concentration.log);
+  for (const log of concentration.logs) await logTool(ctx, 'end_combat', 'spell', log);
 
   // For the DM: the companions that fought, and companions' conditions naming the hero's spell that ran out with the
   // fight or an NPC's spell that goes on untracked (the end cascade, §3.5). No companions: no lines.
   const companions = readCompanions(ctx.deps.store().campaign);
-  const ranOut = heroSpell && !ctx.deps.store().character?.spellcasting?.concentratingOn ? heroSpell : null;
+  const sheetsNow = sheetsOf(heroSheets(ctx.deps.store()));
+  const ranOut = heldBefore.flatMap((b) => (b.spell && !sheetsNow.find((h) => h.id === b.id)?.spellcasting?.concentratingOn ? [b.spell] : []));
   const held = [...new Set(combat.combatants.flatMap((c) => (!c.isPlayer && c.concentration ? [c.concentration.spell] : [])))];
   const lines = [
     `Combat ended: ${input.summary}`,
     ...concentration.lines,
     ...foughtLines(companions.filter((c) => foughtIds.has(c.id))),
-    ...(ranOut ? companionSpellLines(companions, ranOut, true) : []),
+    ...ranOut.flatMap((spell) => companionSpellLines(companions, spell, true)),
     ...held.flatMap((spell) => companionSpellLines(companions, spell, false)),
   ];
   if (input.xp_award) {
     if (campaign.settings.milestoneLeveling) {
       lines.push('XP not awarded: this campaign uses milestone leveling.');
+    } else if (twoHeroes(store)) {
+      lines.push(...(await partyXp(ctx, input.xp_award, combat)));
     } else if (store.character) {
       const award = input.xp_award;
       const change = await mutateCharacter(ctx, (c) => gainXp(c, award));
       await logTool(ctx, 'end_combat', 'xp', `XP +${award} (total ${change.character.xp})`);
       lines.push(`XP +${award} (total ${change.character.xp}).`);
       if (change.levelUpAvailable || xpToNextLevel(change.character) === 0) {
-        lines.push('The hero has enough XP to level up: call level_up at a fitting moment.');
+        lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
       }
     }
   }

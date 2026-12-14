@@ -96,6 +96,8 @@ export function LevelUpDialog({ open, onClose }: LevelUpDialogProps) {
   // goes back to its Summary.
   const [picking, setPicking] = useState<string | null>(null);
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
+  // Two heroes: the title names the hero who levels up (the hero in focus); one hero: "Level up", as before.
+  const hero = useGame((s) => (s.party.length > 1 ? s.character?.name : undefined));
   const chooseButton = useRef<HTMLButtonElement>(null);
   const readerBack = useRef<ReaderBack | null>(null);
   // A Level up waiting for the rules index applies even if the dialog closes meanwhile: reopened, it shows that wait
@@ -132,7 +134,7 @@ export function LevelUpDialog({ open, onClose }: LevelUpDialogProps) {
     requestAnimationFrame(() => chooseButton.current?.focus());
   };
   return (
-    <Dialog open={open} onClose={close} onCancel={cancel} title={picking ? 'Choose spells' : 'Level up'} size="lg" footer={picking ? <div ref={setFooter} className="w-full" /> : undefined}>
+    <Dialog open={open} onClose={close} onCancel={cancel} title={picking ? 'Choose spells' : hero ? `Level up ${hero}` : 'Level up'} size="lg" footer={picking ? <div ref={setFooter} className="w-full" /> : undefined}>
       {/* Mounted only while open, so builder data loads on demand. */}
       <div hidden={picking !== null}>
         <LevelUpForm onClose={close} onChooseSpells={setPicking} chooseButton={chooseButton} busy={busy} onBusy={setBusy} outcome={outcome} onOutcome={report} />
@@ -767,7 +769,7 @@ function LevelUpForm({
   const builder = useBuilderData();
   // Null until the rules index is first built: Level up then waits for it (getRulesIndex) to look its spells up.
   const { index, loading: rulesLoading } = useRulesIndexState();
-  const edit = useSheetEdit();
+  const edit = useSheetEdit(character?.id);
   const [choice, setChoice] = useState<Choice>({ kind: 'existing', index: 0 });
   const [hpMethod, setHpMethod] = useState<'average' | 'roll'>('average');
   const [hpFace, setHpFace] = useState('');

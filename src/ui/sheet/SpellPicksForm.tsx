@@ -304,7 +304,7 @@ interface PicksProps {
 // ---------------------------------------------------------------------------
 
 function LevelPicks({ character, cl, cls, spells, footer, onCancel, onDone, hold, readerBackRef, open }: PicksProps & { open: OpenSpellPicks }) {
-  const edit = useSheetEdit();
+  const edit = useSheetEdit(character.id);
   const reader = useReader(readerBackRef);
   const [cantrips, setCantrips] = useState<string[]>([]);
   const [book, setBook] = useState<string[]>([]);
@@ -518,7 +518,7 @@ function LevelPicks({ character, cl, cls, spells, footer, onCancel, onDone, hold
 // ---------------------------------------------------------------------------
 
 function RestPicks({ character, cl, cls, spells, footer, onCancel, onDone, hold, readerBackRef }: PicksProps) {
-  const edit = useSheetEdit();
+  const edit = useSheetEdit(character.id);
   const reader = useReader(readerBackRef);
   const [giveUp, setGiveUp] = useState<string[]>([]);
   const [picks, setPicks] = useState<string[]>([]);

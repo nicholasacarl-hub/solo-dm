@@ -1,8 +1,9 @@
 import '../testing/setup';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { manualDamageResult, manualRollResult, rollDamage } from '@/engine';
-import { sampleLog } from '@/test/fixtures';
+import { useGame } from '@/state/gameStore';
+import { sampleLog, sampleParty } from '@/test/fixtures';
 import type { RollLogEntry } from '@/types';
 import { RollCard } from './RollCard';
 
@@ -172,5 +173,25 @@ describe('RollCard: a total below 0', () => {
     expect(cardText(omen)).not.toMatch(/-2/);
     const weak: RollLogEntry['roll'] = { expression: '1d20-3', total: -2, dice: [{ sides: 20, value: 1 }], modifier: -3, breakdown: 'd20 (1) − 3 = −2', natural: 1, isFumble: true };
     expect(diceLine(entry({ actor: 'player', rollType: 'ability', purpose: 'Strength check', roll: weak }))).toBe('rolled 1 −3 = total −2');
+  });
+});
+
+describe('RollCard: two heroes', () => {
+  beforeEach(() => {
+    useGame.setState({ party: sampleParty() });
+  });
+  afterEach(() => {
+    useGame.setState({ party: [] });
+  });
+
+  it('names the hero who rolled instead of "You"', () => {
+    render(<RollCard entry={entry({ actor: 'player', characterId: 'char-2', purpose: 'Insight check' })} />);
+    expect(screen.getByText('Linnet Corbie')).toBeInTheDocument();
+    expect(screen.queryByText('You')).not.toBeInTheDocument();
+  });
+
+  it('keeps "You" for a roll without a hero', () => {
+    render(<RollCard entry={entry({ actor: 'player', purpose: 'Insight check' })} />);
+    expect(screen.getByText('You')).toBeInTheDocument();
   });
 });
