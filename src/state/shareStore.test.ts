@@ -460,6 +460,13 @@ describe('the turn', () => {
     await tick();
     const file = record()?.file as HeadFile;
     updateShare(ID, { pending: { commit: 'c'.repeat(40), tree: 'd'.repeat(40), parent: 'e'.repeat(40), intent: { kind: 'takeover' }, file, sharedSeq: 0, dirtyAt: 0 } });
+    // Online, with no problem on the page: the words say the commit is still being saved, not that this is offline.
+    await expect(takeOver()).rejects.toThrow(new TurnRefusal('This device is still saving its last change to GitHub. Try again in a moment.'));
+    // The poll can't decide it (no answer): the offline problem's lead.
+    for (let i = 0; i < 4; i += 1) fake.failNext(REF_READ, 'network');
+    pollSoon();
+    await pump(idle());
+    expect(useShare.getState().problem).toEqual({ kind: 'offline' });
     await expect(takeOver()).rejects.toThrow(new TurnRefusal(OFFLINE_LEAD));
   });
 
@@ -525,6 +532,211 @@ describe('the turn', () => {
     expect(notices).toEqual([{ text, wordsBack: true }]);
     expect(takeWordsBack()).toBe('Mira Voss lights the lamp.');
     expect(game().campaign?.name).toBe(changed ? 'Answered' : 'Campaign a');
+  });
+});
+
+describe('a take while an update is still loading into the table', () => {
+  /** Run `press` as the next refreshLoadedCampaign starts: the update is in the record, not yet in the table. */
+  function whenLoading(press: () => void): void {
+    const refresh = gameStore.refreshLoadedCampaign;
+    const spy = vi.spyOn(gameStore, 'refreshLoadedCampaign').mockImplementation((...args) => {
+      spy.mockRestore();
+      press();
+      return refresh(...args);
+    });
+  }
+
+  /** What the take pressed during the load gives, once the poll that loads the update ran (a landed take runs on). */
+  async function pressedTake<T>(pressed: { taking?: Promise<T> }): Promise<T> {
+    pollSoon();
+    for (let i = 0; i < 200 && !pressed.taking; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    if (!pressed.taking) throw new Error('Nothing was pressed during the load.');
+    return pressed.taking;
+  }
+
+  it('refuses "just arrived" for a move written to the record but not shown yet; once shown, the take goes', async () => {
+    await setUp();
+    await pushFromB({}, rename('Renamed by Linnet'));
+    const pressed: { at?: { stateSeq?: number; name?: string }; taking?: Promise<unknown> } = {};
+    whenLoading(() => {
+      pressed.at = { stateSeq: record()?.file.stateSeq, name: game().campaign?.name };
+      pressed.taking = say('Mira Voss lights the lamp.').catch((error: unknown) => error);
+    });
+    expect(await pressedTake(pressed)).toEqual(new TurnRefusal("Linnet Corbie's move just arrived. Read it, then send again."));
+    expect(pressed.at).toEqual({ stateSeq: 2, name: 'Campaign a' });
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-b', turn: null });
+    expect(game().campaign?.name).toBe('Renamed by Linnet');
+    await say('Mira Voss lights the lamp.');
+    expect(headAt().turn).toMatchObject({ device: 'device-a', words: 'Mira Voss lights the lamp.' });
+    expect(await table().finish(null)).toBe('published');
+  });
+
+  it('refuses "just changed" for a take-over that rolled a kept move back, while it loads (stateSeq unchanged)', async () => {
+    await setUp();
+    await say('Mira Voss lights the lamp.');
+    // The move's release is kept: a check refused it.
+    const journal = (await db.journal.toArray()).find((j) => j.campaignId === ID);
+    if (!journal) throw new Error('No journal entry.');
+    await db.journal.put({ ...journal, summary: `The key is ${KEY}` });
+    updateShare(ID, { dirty: (record()?.dirty ?? 0) + 1 });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await table().finish(null)).toBe('kept');
+    // Linnet Corbie's player uses Answer here instead: the turn is free, and stateSeq stays.
+    await pushFromB({ turn: null });
+    const pressed: { taking?: Promise<unknown> } = {};
+    whenLoading(() => {
+      pressed.taking = say('Mira Voss tries again.').catch((error: unknown) => error);
+    });
+    expect(await pressedTake(pressed)).toEqual(new TurnRefusal("Linnet Corbie's device just changed the campaign. Read it, then send again."));
+    await idle();
+    expect(record()?.file).toMatchObject({ by: 'device-b', stateSeq: 1, turn: null });
+    expect((await db.journal.get(journal.id))?.summary).toBe(journal.summary);
+    await say('Mira Voss tries again.');
+    expect(await table().finish(null)).toBe('published');
+  });
+
+  it('the X-card takes the turn while a move is still loading', async () => {
+    await setUp();
+    await pushFromB({}, rename('Renamed by Linnet'));
+    const pressed: { taking?: Promise<void> } = {};
+    whenLoading(() => {
+      pressed.taking = table().take({ kind: 'xcard', hero: null, words: '' }, new AbortController().signal);
+    });
+    await pressedTake(pressed);
+    expect(headAt().turn).toMatchObject({ device: 'device-a', kind: 'xcard' });
+    expect(await table().finish(null)).toBe('published');
+  });
+
+  it("this device's own landed commits are no news: an edit, then a move", async () => {
+    await setUp();
+    await game().updateCampaign({ tension: 6 });
+    await vi.advanceTimersByTimeAsync(1_500);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-a', stateSeq: 2 });
+    await say('Mira Voss lights the lamp.');
+    await game().updateCampaign({ tension: 7 });
+    expect(await table().finish(null)).toBe('published');
+    expect(headAt()).toMatchObject({ by: 'device-a', stateSeq: 3, turn: null });
+    await say('Mira Voss lights another lamp.');
+    expect(await table().finish(null)).toBe('published');
+  });
+
+  it("a head-only change is no news: the other device's take is S2, and its release with nothing new frees the turn", async () => {
+    await setUp();
+    await pushFromB({ turn: theirTurn() });
+    await tick();
+    await expect(say('Mira Voss lights the lamp.')).rejects.toThrow(
+      new TurnRefusal('The DM is answering Linnet Corbie on the other device. Send when that answer arrives, or use Answer here instead.'),
+    );
+    await pushFromB({ turn: null });
+    await tick();
+    await say('Mira Voss lights the lamp.');
+    expect(headAt().turn).toMatchObject({ device: 'device-a' });
+    expect(await table().finish(null)).toBe('published');
+  });
+});
+
+describe('a commit GitHub never answers', () => {
+  const TREES = /^POST .*\/git\/trees$/;
+
+  /** From now on every write fails with `how` (reads still work) until stop(); tries() counts the commits sent. */
+  function failWrites(how: { status: number } | 'network'): { tries: () => number; stop: () => void } {
+    let on = true;
+    let tries = 0;
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (!on || method === 'GET') return inner(input, init);
+      if (TREES.test(`${method} ${new URL(String(input)).pathname}`)) tries += 1;
+      if (how === 'network') throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ message: `Simulated ${how.status}` }), { status: how.status, headers: { 'content-type': 'application/json' } });
+    });
+    return { tries: () => tries, stop: () => (on = false) };
+  }
+
+  /** `ms` of fake time, in pump's steps. */
+  async function wait(ms: number): Promise<void> {
+    for (let waited = 0; waited < ms; waited += 250) {
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(250);
+    }
+  }
+
+  /** The problem kinds shown from now on (stop() ends it). */
+  function watchProblems(): { kinds: (string | null)[]; stop: () => void } {
+    const kinds: (string | null)[] = [];
+    return { kinds, stop: useShare.subscribe((s) => kinds.push(s.problem?.kind ?? null)) };
+  }
+
+  /** From the first offline problem on, nothing else was shown. */
+  function steadyOffline(kinds: readonly (string | null)[]): boolean {
+    const first = kinds.indexOf('offline');
+    return first >= 0 && kinds.slice(first).every((kind) => kind === 'offline');
+  }
+
+  const HOW = [
+    ['answers 502', { status: 502 }],
+    ['gets no answer', 'network'],
+  ] as const;
+
+  it.each(HOW)('an edit whose commit %s waits 5, 10, 20, 40, then 60 s; Try again sends it at once', async (_name, how) => {
+    await setUp();
+    const writes = failWrites(how);
+    const shown = watchProblems();
+    await game().updateCampaign({ tension: 9 });
+    await wait(180_000);
+    // Sent 1.5 s after the change, then 5, 10, 20, 40 and 60 s after each failure: 6 times in 3 minutes.
+    expect(writes.tries()).toBe(6);
+    expect(steadyOffline(shown.kinds)).toBe(true);
+    expect(useShare.getState()).toMatchObject({ problem: { kind: 'offline' }, editsOff: "You're offline; you can change this when you're back online." });
+    await expect(say('Mira Voss lights the lamp.')).rejects.toThrow(new TurnRefusal(OFFLINE_LEAD));
+    // Try again sends it at once.
+    pollSoon();
+    await idle();
+    expect(writes.tries()).toBe(7);
+    expect(steadyOffline(shown.kinds)).toBe(true);
+    shown.stop();
+    // GitHub takes writes again: the edit goes once its wait (60 s) ends, and the problem clears.
+    writes.stop();
+    await wait(55_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-b', stateSeq: 1 });
+    await wait(10_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-a', stateSeq: 2 });
+    expect((await stateAt()).campaign.tension).toBe(9);
+    expect(record()?.dirty).toBe(0);
+    expect(useShare.getState()).toMatchObject({ problem: null, editsOff: null, unsent: false });
+  });
+
+  it.each(HOW)('a kept release whose commit %s waits the same; Try again sends it at once', async (_name, how) => {
+    await setUp();
+    await say('Mira Voss lights the lamp.');
+    await game().updateCampaign({ tension: 9 });
+    const writes = failWrites(how);
+    const shown = watchProblems();
+    expect(await table().finish('a-char-2')).toBe('kept');
+    await wait(180_000);
+    // Sent by finish, then 5, 10, 20, 40 and 60 s after each failure.
+    expect(writes.tries()).toBe(6);
+    expect(steadyOffline(shown.kinds)).toBe(true);
+    expect(useShare.getState()).toMatchObject({ problem: { kind: 'offline' }, unsent: true });
+    expect(headAt().turn).toMatchObject({ device: 'device-a' });
+    pollSoon();
+    await idle();
+    expect(writes.tries()).toBe(7);
+    expect(steadyOffline(shown.kinds)).toBe(true);
+    shown.stop();
+    writes.stop();
+    await wait(55_000);
+    await idle();
+    expect(headAt().turn).toMatchObject({ device: 'device-a' });
+    await wait(10_000);
+    await idle();
+    expect(headAt()).toMatchObject({ by: 'device-a', turn: null, next: 'a-char-2', stateSeq: 2 });
+    expect((await stateAt()).campaign.tension).toBe(9);
+    expect(useShare.getState()).toMatchObject({ problem: null, unsent: false });
   });
 });
 

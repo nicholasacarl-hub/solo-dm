@@ -162,6 +162,10 @@ function withinCodePoints(text: string, max: number): boolean {
 }
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** An id head.json can carry (a hero's, a session's, a device's). */
+export const isShareId = (id: string): boolean => ID.test(id);
+/** The most books head.json lists. */
+export const MAX_BOOKS = 64;
 const idSchema = z.string().regex(ID);
 const copyIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
 const text = (max: number) => z.string().refine((value) => withinCodePoints(value, max), `longer than ${max} characters`);
@@ -194,7 +198,7 @@ const headSchema = z.looseObject({
     })
     .nullable(),
   sessions: z.array(z.string().regex(/^\d{4,9}-[A-Za-z0-9_-]{1,100}\.json$/)),
-  books: z.array(z.looseObject({ id: copyIdSchema, fingerprint: text(200), title: text(200), from: idSchema })).max(64),
+  books: z.array(z.looseObject({ id: copyIdSchema, fingerprint: text(200), title: text(200), from: idSchema })).max(MAX_BOOKS),
 });
 
 /** The first problems a zod check found, as words. */

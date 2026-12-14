@@ -144,6 +144,7 @@ const S10 =
   'minutes and reload.';
 const NO_SECOND_HERO = "The second player hasn't built a hero yet.";
 const TURN_HELD = 'The DM is answering right now. Try again when that answer arrives.';
+const STILL_SAVING = 'This device is still saving its last change to GitHub. Try again in a moment.';
 
 /** The hero seated on `device` in `file`, by name; null without one. */
 function seatedName(file: Pick<HeadFile, 'seats' | 'heroes'>, device: string | null | undefined): string | null {
@@ -245,6 +246,16 @@ interface Page {
   repoCheckedAt: number;
   /** No poll before this (network backoff, a rate limit). */
   waitUntil: number;
+  /**
+   * A release or edit commit failed with no answer from GitHub (offline, a 5xx, a timeout): steps 7 and 8 and
+   * the edit timer send none before `until`, and its problem stays until GitHub decides a commit of this page.
+   */
+  commitWait: { failures: number; until: number; problem: ShareProblem } | null;
+  /** The updates with data that step 5 stored (never reset), and how many of those the table shows (take). */
+  stored: number;
+  shown: number;
+  /** `stored` when the newest update that changed stateSeq (news, A10) was stored. */
+  newsAt: number;
   bothHere: boolean;
   /** Ticks, takes, finishes, edits, take-overs and seats, one at a time. */
   queue: Promise<void>;
@@ -288,6 +299,10 @@ function pageFor(campaignId: string): Page {
       behindSince: null,
       repoCheckedAt: 0,
       waitUntil: 0,
+      commitWait: null,
+      stored: 0,
+      shown: 0,
+      newsAt: 0,
       bothHere: false,
       queue: Promise.resolve(),
       tickQueued: false,
@@ -393,8 +408,19 @@ function seatProblem(record: ShareRecord, me: string): ShareProblem | null {
 
 function currentProblem(p: Page, record: ShareRecord | null): ShareProblem | null {
   if (p.problem) return p.problem;
+  // A failed commit's problem stands while the commit waits (a poll that works doesn't end it).
+  if (p.commitWait) return p.commitWait.problem;
   return record ? seatProblem(record, deviceId()) : null;
 }
+
+/** Steps 7 and 8 and the edit timer may send: no problem but a failed commit's whose wait is over. */
+function maySend(p: Page, record: ShareRecord): boolean {
+  if (p.problem || seatProblem(record, deviceId())) return false;
+  return p.commitWait === null || Date.now() >= p.commitWait.until;
+}
+
+/** A failed commit's waits (A6's poll backoff): 5, 10, 20, 40, then 60 s. */
+const COMMIT_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
 
 /** A rate limit's wait shows only when it is over 10 s. */
 function shownProblem(p: Page, record: ShareRecord | null): ShareProblem | null {
@@ -469,13 +495,20 @@ async function reach(p: Page, forCommit: boolean): Promise<ShareContext | null> 
   return opened.ctx;
 }
 
-/** Store a fetched update in the write queue and show it in place when the campaign is loaded here (step 5). */
-function store(ctx: ShareContext, fetched: Extract<Fetched, { kind: 'update' }>) {
+/**
+ * Store a fetched update in the write queue and show it in place when the campaign is loaded here (step 5). An update
+ * with data counts in `stored` from the moment its record is written, and in `shown` once the table shows it.
+ */
+function store(p: Page, ctx: ShareContext, fetched: Extract<Fetched, { kind: 'update' }>) {
   return runCampaignTask(ctx.campaignId, async () => {
     const stored = await storeUpdate(ctx, fetched);
-    const game = useGame.getState();
-    if (stored !== 'refetch' && fetched.update !== null && game.campaignId === ctx.campaignId) {
-      await refreshLoadedCampaign(ctx.campaignId, stored.record.seat);
+    if (stored === 'refetch' || fetched.update === null) return stored;
+    const n = ++p.stored;
+    if (fetched.file.stateSeq !== ctx.record.file.stateSeq) p.newsAt = n;
+    try {
+      if (useGame.getState().campaignId === ctx.campaignId) await refreshLoadedCampaign(ctx.campaignId, stored.record.seat);
+    } finally {
+      p.shown = Math.max(p.shown, n);
     }
     return stored;
   });
@@ -549,9 +582,12 @@ async function sync(p: Page, opts: { forCommit?: boolean; force?: boolean; finis
     const missing = (await checkBooks(ctx.record.file.books)).filter((check) => check.state !== 'here');
     if (missing.length > 0) return stop(p, { kind: 'books', books: missing });
     // 2. The head (pending is decided first).
+    const undecided = (readShare(id) ?? ctx.record).pending !== null;
     const pulled: Pulled = await pullHead(ctx);
     p.waitUntil = 0;
     const applied = readShare(id) ?? ctx.record;
+    // GitHub decided a commit of this page (landed or lost): a failed commit's wait is over.
+    if (undecided && applied.pending === null) p.commitWait = null;
     const now = { ...ctx, record: applied };
     if (pulled.kind === 'behind') {
       const at = Date.now();
@@ -585,11 +621,11 @@ async function sync(p: Page, opts: { forCommit?: boolean; force?: boolean; finis
     if (lostTurn && runToStop(p)) await stopRun(p);
     if (!p.open && !opts.force) return null;
     // 5. Store.
-    let stored = await store(now, fetched);
+    let stored = await store(p, now, fetched);
     if (stored === 'refetch') {
       fetched = await fetchUpdate(now, pulled, { full: true });
       if (fetched.kind !== 'update') return stop(p, problemOfFetch(fetched));
-      stored = await store(now, fetched);
+      stored = await store(p, now, fetched);
       if (stored === 'refetch') return stop(p, null);
     }
     // 6. Notices.
@@ -648,11 +684,21 @@ function send(p: Page, ctx: ShareContext, prepared: PreparedCommit): Promise<Sen
   return track(
     sendCommit(ctx, prepared)
       .then(
-        (outcome): Sent => outcome,
+        (outcome): Sent => {
+          // GitHub decided it: the next release or edit needn't wait.
+          if (outcome.kind !== 'unknown') p.commitWait = null;
+          return outcome;
+        },
         (error: unknown): Sent => {
           const problem = problemOf(error);
           if (problem) p.problem = problem;
           else console.error('[share] A commit failed:', error);
+          const { kind } = prepared.intent;
+          if (problem?.kind === 'offline' && (kind === 'release' || kind === 'edit')) {
+            const failures = (p.commitWait?.failures ?? 0) + 1;
+            const wait = COMMIT_BACKOFF_MS[Math.min(failures, COMMIT_BACKOFF_MS.length) - 1];
+            p.commitWait = { failures, until: Date.now() + wait, problem };
+          }
           return { kind: 'failed', error };
         },
       )
@@ -723,7 +769,7 @@ async function sendEdit(p: Page, given?: ShareContext): Promise<void> {
   if (!ctx) return show(p);
   const record = readShare(p.campaignId);
   if (!record || record.dirty === 0 || record.dirty === p.heldAt || record.file.turn !== null || record.pending) return;
-  if (currentProblem(p, record) || p.running || p.taking || p.publishing > 0) return;
+  if (!maySend(p, record) || p.running || p.taking || p.publishing > 0) return;
   let prepared: PreparedCommit;
   try {
     prepared = await prepare({ ...ctx, record }, { kind: 'edit' });
@@ -774,7 +820,9 @@ async function tick(p: Page): Promise<void> {
   if (ctx && record && p.open) {
     // 7. A kept release.
     if (p.release && record.file.turn?.device !== me) p.release = null;
-    const quiet = !record.pending && !currentProblem(p, record) && !p.taking && !p.running && p.publishing === 0;
+    // Nothing left to send (a move of the other device rolled it back): a failed commit's wait ends.
+    if (!p.release && record.dirty === 0) p.commitWait = null;
+    const quiet = !record.pending && maySend(p, record) && !p.taking && !p.running && p.publishing === 0;
     if (p.release && quiet && record.dirty !== p.heldAt) {
       await sendRelease(p, { ...ctx, record }, p.release.next);
     } else if (quiet && record.dirty > 0 && record.dirty !== p.heldAt && record.file.turn === null && !p.editTimer) {
@@ -854,15 +902,14 @@ async function take(campaignId: string, turn: TurnRequest, signal: AbortSignal):
     new TurnRefusal(turn.kind === 'message' ? 'Stopped before the DM started. Your message is back in the box.' : 'Stopped before the DM started.');
   const words = turn.kind === 'message' ? turn.words : null;
   const me = deviceId();
-  // The stateSeq applied when the take began (step 2), read before a tick under way or queued can apply a move.
-  let startSeq = safeRecord(campaignId)?.file.stateSeq ?? 0;
+  // The updates the table showed as the take began (step 2): read at once, before a tick under way or queued stores
+  // or shows one. A move written to the record but still loading into the table isn't shown yet.
+  const seen = p.shown;
   p.taking = true;
   show(p);
   try {
-    // 1. A commit of this page in flight ends first. Its landing is this device's own change, not news.
+    // 1. A commit of this page in flight ends first. Its landing is this device's own change, never stored as news.
     while (p.publishing > 0 || p.releasing) await new Promise<void>((resolve) => idleWaiters.push(resolve));
-    const landed = safeRecord(campaignId)?.file;
-    if (landed?.by === me) startSeq = Math.max(startSeq, landed.stateSeq);
     await serial(p, async () => {
       let winner: string | null = null;
       for (let round = 0; round < (xcard ? 4 : 3); round += 1) {
@@ -879,9 +926,14 @@ async function take(campaignId: string, turn: TurnRequest, signal: AbortSignal):
           p.running = true;
           return;
         }
-        const by = seatedName(record.file, record.file.by);
-        if (!xcard && record.file.stateSeq > startSeq && record.file.by !== me) {
-          throw new TurnRefusal(`${by ? `${by}'s` : "The other device's"} move just arrived. Read it, then ${turn.kind === 'message' ? 'send' : 'try'} again.`);
+        // An update the table didn't show as the take began: a move (news), or a change while no turn is held.
+        const news = p.newsAt > seen;
+        if (!xcard && p.stored > seen && (news || !held)) {
+          const by = record.file.by === me ? null : seatedName(record.file, record.file.by);
+          const again = `Read it, then ${turn.kind === 'message' ? 'send' : 'try'} again.`;
+          throw new TurnRefusal(
+            news ? `${by ? `${by}'s` : "The other device's"} move just arrived. ${again}` : `${deviceWords(by, true)} just changed the campaign. ${again}`,
+          );
         }
         if (held && !xcard) {
           const holder = heroNameIn(record.file, held.hero) ?? seatedName(record.file, held.device) ?? 'the second player';
@@ -1012,7 +1064,7 @@ export function openSharedTable(campaignId: string): void {
   if (page) closeSharedTable();
   if (!isSharedCampaign(campaignId)) return;
   const p = pageFor(campaignId);
-  Object.assign(p, { open: true, ready: false, problem: null, release: null, heldAt: null, behindSince: null, repoCheckedAt: 0, waitUntil: 0, bothHere: false });
+  Object.assign(p, { open: true, ready: false, problem: null, release: null, heldAt: null, behindSince: null, repoCheckedAt: 0, waitUntil: 0, commitWait: null, bothHere: false });
   page = p;
   stopWriteListener = onSharedWrite(noteWrite);
   if (typeof window !== 'undefined') {
@@ -1055,9 +1107,11 @@ export function closeSharedTable(): void {
   wake();
 }
 
-/** Poll now (focus, Retry buttons). */
+/** Poll now (focus, Retry buttons); a failed commit that waits is sent again at once. */
 export function pollSoon(): void {
-  if (page) tickSoon(page);
+  if (!page) return;
+  if (page.commitWait) page.commitWait.until = 0;
+  tickSoon(page);
 }
 
 /** "Answer here instead…": release the other device's turn. 'arrived': its move landed first and is applied. */
@@ -1067,7 +1121,12 @@ export function takeOver(): Promise<'done' | 'arrived'> {
   return serial(p, async () => {
     const me = deviceId();
     const record = safeRecord(p.campaignId);
-    if (!record || record.pending) throw new TurnRefusal(OFFLINE_LEAD);
+    if (!record) throw new TurnRefusal(OFFLINE_LEAD);
+    if (record.pending) {
+      // A commit of this device is still being decided: the problem's words if there is one, else the wait's.
+      const problem = currentProblem(p, record);
+      throw new TurnRefusal(problem ? shareProblemLead(problem, record) : STILL_SAVING);
+    }
     const turn = record.file.turn;
     if (!turn || turn.device === me) return 'arrived';
     let ctx: ShareContext | null;

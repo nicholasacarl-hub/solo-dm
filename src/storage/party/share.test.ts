@@ -271,6 +271,57 @@ describe('shareCampaign', () => {
     expect(writes()).toBe(before);
     expect(isSharedCampaign(ID)).toBe(false);
   });
+
+  it.each([
+    ['a hero', 'the id of Linnet Corbie'],
+    ['an ended session', "a session's id"],
+  ])("refuses %s with a hand-made id the other device can't read, and sends nothing", async (_name, what) => {
+    // A backup imported in 'replace' mode keeps its ids, which need only be non-empty.
+    const graph = campaignGraph('a', { secondHero: what.includes('Linnet') ? { id: 'linnet.corbie' } : {}, campaign: { activeSessionId: null } });
+    const old = 'a-sess-1';
+    const id = what.includes('Linnet') ? old : 'a sess 1';
+    graph.sessions = graph.sessions.map((s) => ({ ...s, id: s.id === old ? id : s.id, status: 'ended', endedAt: s.endedAt ?? 1_700_002_000_000 }));
+    graph.transcript = graph.transcript.map((m) => (m.sessionId === old ? { ...m, sessionId: id } : m));
+    graph.log = graph.log.map((e) => (e.sessionId === old ? { ...e, sessionId: id } : e));
+    await writeCampaignData(graph);
+    await expect(shareCampaign(ID, REPO, 'a-char', SETTINGS)).rejects.toThrow(
+      `Nothing was sent to GitHub: ${what} isn't one a shared campaign can use (letters, digits, - and _, at most 100). Duplicate the ` +
+        'campaign on the Home page (the copy gets new ids), then share the copy.',
+    );
+    // Only the repository check reached GitHub.
+    expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual([`GET /repos/${REPO.owner}/${REPO.repo}`]);
+    expect(fake.head(BRANCH)).toBeNull();
+    expect(isSharedCampaign(ID)).toBe(false);
+  });
+
+  it('refuses a copy holding text from more than 64 books, in the share and in a commit, and sends nothing', async () => {
+    const tooMany =
+      'Nothing was sent to GitHub: the campaign holds text from more than 64 books, and a shared campaign can hold text from 64 at most.';
+    // 65 invented books, each 32-unit stretch of one naming its number.
+    const texts = Array.from({ length: 65 }, (_, n) => {
+      const tag = String(n).padStart(3, '0');
+      return `Tally ${tag}: lamp ${tag}, wharf ${tag}, tide ${tag}, bell ${tag}, reef ${tag}, keel ${tag}, mast ${tag}.`;
+    });
+    for (const [n, text] of texts.entries()) await addBook({ id: `book-ledger-${n}`, title: `Harbor Ledger ${n}`, texts: [text] });
+    const graph = await seedShareable();
+    const entry = graph.journal[0];
+    await db.journal.put({ ...entry, summary: texts.join('\n') });
+    await expect(shareCampaign(ID, REPO, 'a-char', SETTINGS)).rejects.toThrow(tooMany);
+    expect(writes()).toBe(0);
+    expect(isSharedCampaign(ID)).toBe(false);
+
+    // 64 is the most a head lists: shared.
+    await db.journal.put({ ...entry, summary: texts.slice(0, 64).join('\n') });
+    await shareCampaign(ID, REPO, 'a-char', SETTINGS);
+    expect(headAt().books).toHaveLength(64);
+    // An edit bringing in the 65th sends nothing.
+    await db.journal.put({ ...entry, summary: texts.join('\n') });
+    updateShare(ID, { dirty: 1 });
+    const before = writes();
+    await expect(publish({ kind: 'edit' })).rejects.toThrow(tooMany);
+    expect(writes()).toBe(before);
+    expect(readShare(ID)?.file.books).toHaveLength(64);
+  });
 });
 
 describe('book text', () => {
@@ -494,6 +545,20 @@ describe('commits', () => {
     const before = writes();
     await expect(publish({ kind: 'edit' })).rejects.toThrow(KEY_IN_FILE);
     expect(writes()).toBe(before);
+  });
+
+  it("refuses a move whose session uses a custom model id (the other device's check refuses it), and sends nothing", async () => {
+    const session = await startSession([{ role: 'user', content: 'Mira Voss lights the lamp.' }]);
+    // Settings accept a custom model id, and a shared session freezes it.
+    const request: Session['request'] = { model: 'custom-id-TEST-ONLY', effort: 'high', thinkingDisplay: 'omitted', cacheTtl: '5m', useFallbacks: false };
+    await db.sessions.put({ ...session, request });
+    const before = writes();
+    await expect(publish({ kind: 'release', next: null })).rejects.toThrow(
+      "Nothing was sent to GitHub: the session uses a custom model id (“custom-id-TEST-ONLY”), which a shared campaign can't use. " +
+        'Choose a model from the list in Settings.',
+    );
+    expect(writes()).toBe(before);
+    expect(headAt().live).toBeNull();
   });
 });
 

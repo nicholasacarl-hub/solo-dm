@@ -6,7 +6,7 @@
 import { heroIds, heroName } from '@/engine/party';
 import { APP_BUILD, compareBuilds } from '@/lib/build';
 import { nameKey } from '@/lib/id';
-import type { AppSettings, Campaign, Character, LogEntry, Session, SharedRepoSettings, TranscriptMessage } from '@/types';
+import { MODELS, type AppSettings, type Campaign, type Character, type LogEntry, type Session, type SharedRepoSettings, type TranscriptMessage } from '@/types';
 import { assertCampaignNotOpenElsewhere } from '../campaignLock';
 import { deleteCampaign, getCampaign } from '../campaigns';
 import { db } from '../db';
@@ -18,6 +18,8 @@ import { bookIndexes, BooksNeeded, checkBooks, decodeFile, encodeFile, firstCode
 import {
   branchFor,
   HEAD_PATH,
+  isShareId,
+  MAX_BOOKS,
   parseHead,
   sessionPath,
   STATE_PATH,
@@ -78,6 +80,15 @@ const MISSING_FILE = 'A file of the shared copy is missing on GitHub.';
 const SEAT_OUTSIDE = "The shared copy seats a hero it doesn't have.";
 const FILES_DISAGREE = "The shared copy's files don't agree about the live session.";
 const KEY_IN_FILE = "Nothing was sent to GitHub: the shared copy would have contained one of this device's keys.";
+const TOO_MANY_BOOKS =
+  `Nothing was sent to GitHub: the campaign holds text from more than ${MAX_BOOKS} books, and a shared campaign can hold ` +
+  `text from ${MAX_BOOKS} at most.`;
+const idWords = (what: string) =>
+  `Nothing was sent to GitHub: ${what} isn't one a shared campaign can use (letters, digits, - and _, at most 100). ` +
+  'Duplicate the campaign on the Home page (the copy gets new ids), then share the copy.';
+const customModelWords = (model: string) =>
+  `Nothing was sent to GitHub: the session uses a custom model id (“${model}”), which a shared campaign can't use. Choose ` +
+  'a model from the list in Settings.';
 const NEWER_BUILD = 'This campaign was shared from a newer Solo DM. Reload this page, then open the link again.';
 const SESSIONS_DIR = 'party/sessions/';
 
@@ -222,6 +233,44 @@ export function assertPublishable(files: readonly FileWrite[], secrets: readonly
   }
 }
 
+/**
+ * Check 5 (A8): the other device can read every file. head.json passes parseHead, and each data file its check in
+ * format.ts, read back as that device decodes it. Throws Error with words naming what is wrong.
+ */
+function assertReadable(head: HeadFile, data: readonly { path: string; value: unknown }[], campaignId: string): void {
+  try {
+    parseHead(JSON.stringify(head));
+  } catch (error) {
+    if (!(error instanceof UnreadableShare)) throw error;
+    throw new Error(headWords(head, error.message), { cause: error });
+  }
+  for (const { path, value } of data) {
+    const ended = path.startsWith(SESSIONS_DIR);
+    const session = path === STATE_PATH ? (value as LiveScope).session : ended ? (value as SessionFile).session : null;
+    const model = session?.request?.model;
+    if (model !== undefined && !MODELS.some((m) => m.id === model)) throw new Error(customModelWords(model));
+    const read = JSON.parse(JSON.stringify(value)) as unknown;
+    try {
+      if (path === STATE_PATH) validateScope(read, campaignId);
+      else if (ended) validateSessionFile(read, campaignId);
+      else validateTurns(read, (value as TurnsFile).sessionId);
+    } catch (error) {
+      if (!(error instanceof UnreadableShare)) throw error;
+      throw new Error(`Nothing was sent to GitHub: the other device couldn't read the shared copy. ${error.message}`, { cause: error });
+    }
+  }
+}
+
+/** Check 5's words for a head.json the other device would refuse. */
+function headWords(head: HeadFile, detail: string): string {
+  if (head.books.length > MAX_BOOKS) return TOO_MANY_BOOKS;
+  const hero = head.heroes.find((h) => !isShareId(h.id));
+  if (hero) return idWords(`the id of ${hero.name}`);
+  const sessions = [...head.sessions.map(sessionIdOf), ...(head.live ? [head.live.sessionId] : [])];
+  if (sessions.some((id) => !isShareId(id))) return idWords("a session's id");
+  return `Nothing was sent to GitHub: the other device couldn't read the shared copy. ${detail}`;
+}
+
 /** Encode each data file in order, growing the head's books; check 3 (the self-check) runs inside encodeFile. */
 async function encodeAll(data: readonly { path: string; value: unknown }[], books: SharedBook[], me: string): Promise<FileWrite[]> {
   const files: FileWrite[] = [];
@@ -363,6 +412,8 @@ export async function prepareCommit(ctx: ShareContext, intent: Intent): Promise<
   const files: FileWrite[] = [{ path: HEAD_PATH, content: JSON.stringify(head) }, ...encoded];
   // Check 4: no key of this device in any file.
   assertPublishable(files, ctx.secrets);
+  // Check 5: the other device can read every file.
+  assertReadable(head, data, ctx.campaignId);
   return { intent, files, file: head, sharedSeq, dirtyAt: record.dirty, message };
 }
 
@@ -663,6 +714,7 @@ async function shareFiles(campaignId: string, seat: string, secrets: readonly st
   };
   const files: FileWrite[] = [{ path: HEAD_PATH, content: JSON.stringify(head) }, ...encoded];
   assertPublishable(files, secrets);
+  assertReadable(head, data, campaignId);
   return { files, head, campaign, changed: campaign !== scope.campaign };
 }
 
