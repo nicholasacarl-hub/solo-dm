@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sampleCampaign, sampleCharacter } from '@/test/fixtures';
+import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero } from '@/test/fixtures';
 import type { InteractionRequest } from '@/types';
 import { clearRolls, queueRolls } from '@/ui/builder/testing/fakeEngine';
 import { installDialogPolyfill, resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
@@ -91,5 +91,21 @@ describe('ShortRestDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith({ spent: [] });
+  });
+});
+
+describe('ShortRestDialog (two heroes)', () => {
+  it("names the resting hero and shows that hero's hit points, with the other hero's sheet on screen", () => {
+    const linnet = sampleSecondHero({ hp: { max: 21, current: 15, temp: 0 } });
+    resetFakeGame({ campaign: samplePartyCampaign(), character: sampleCharacter(), party: [sampleCharacter(), linnet] });
+    render(<ShortRestDialog request={request({ characterId: 'char-2', hitDice: [{ die: 8, total: 3, spent: 0 }] })} onDone={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: "Linnet Corbie's short rest" })).toBeInTheDocument();
+    expect(screen.getByText('Hit points').nextElementSibling).toHaveTextContent('15 / 21');
+  });
+
+  it('is "Short rest" without a hero named, as before', () => {
+    render(<ShortRestDialog request={request()} onDone={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Short rest' })).toBeInTheDocument();
+    expect(screen.getByText('Hit points').nextElementSibling).toHaveTextContent('12 / 17');
   });
 });

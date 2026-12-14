@@ -8,17 +8,25 @@ import { Markdown } from '@/ui/components/Markdown';
 import { Button } from '@/ui/components/ui';
 import { isBusyPhase, runDm } from '../dmStatus';
 import { isOoc, isXCard } from '../format';
+import { useHeroName } from '../speaker';
 
 /**
  * The player's words. `pending`: the DM hasn't answered them (its reply was stopped before it said
- * anything, or failed); the DM gets them again with the next message.
+ * anything, or failed); the DM gets them again with the next message. Two heroes: the hero whose player sent them,
+ * by the hero's current name.
  */
 export function PlayerEntry({ entry, pending = false }: { entry: PlayerLogEntry; pending?: boolean }) {
+  const hero = useHeroName(entry.characterId);
   const ooc = isOoc(entry.text);
   const xcard = isXCard(entry.text);
   const text = ooc ? entry.text.replace(/^\s*ooc\s*:\s*/i, '') : entry.text;
   return (
     <div className="flex flex-col items-end">
+      {hero && (
+        <p className="text-xs font-medium text-muted" aria-hidden="true">
+          {hero}
+        </p>
+      )}
       <div
         className={cn(
           'max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words whitespace-pre-wrap',
@@ -35,7 +43,7 @@ export function PlayerEntry({ entry, pending = false }: { entry: PlayerLogEntry;
             {xcard ? 'X-card' : 'Out of character'}
           </span>
         )}
-        <span className="sr-only">You: </span>
+        <span className="sr-only">{hero ? `${hero}: ` : 'You: '}</span>
         {text}
       </div>
       {/* Rows loaded from IndexedDB aren't validated: only a string note is shown (an object would crash the log). */}
@@ -43,7 +51,9 @@ export function PlayerEntry({ entry, pending = false }: { entry: PlayerLogEntry;
       {pending && (
         <p className="mt-1.5 flex items-center gap-1.5 text-right text-xs text-muted">
           <Clock className="size-3.5 shrink-0" aria-hidden />
-          Not answered yet. It goes to the DM with your next message.
+          {hero
+            ? 'Not answered yet. It goes to the DM with the next message.'
+            : 'Not answered yet. It goes to the DM with your next message.'}
         </p>
       )}
     </div>

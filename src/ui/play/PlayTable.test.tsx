@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame, type GameStoreState } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
-import { sampleCampaign, sampleCompanions, sampleMappedCombat } from '@/test/fixtures';
+import { sampleCampaign, sampleCompanions, sampleMappedCombat, sampleParty, samplePartyCampaign } from '@/test/fixtures';
 import type { CampaignSettings, CombatState } from '@/types';
 import { PlayTable } from './PlayTable';
 import { resetDmMock } from './testing/dmMock';
@@ -424,5 +424,58 @@ describe('PlayTable — the Party section', () => {
     await user.click(within(screen.getByRole('tablist', { name: 'Table views' })).getByRole('tab', { name: /Journal/ }));
     expect(screen.getByRole('heading', { name: 'Saltmarsh Docks' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Party' })).not.toBeInTheDocument();
+  });
+});
+
+describe('PlayTable — two heroes', () => {
+  beforeEach(() => setMatchMedia(DESKTOP));
+
+  function renderTwo(state: Partial<GameStoreState> = {}) {
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null, ...state });
+    render(
+      <MemoryRouter>
+        <PlayTable />
+      </MemoryRouter>,
+    );
+    return { spies, user: userEvent.setup() };
+  }
+
+  it("brings a hero's sheet on screen with the switcher above the sheet", async () => {
+    const { spies, user } = renderTwo();
+    const right = screen.getByRole('complementary', { name: 'Character' });
+    const switcher = within(right).getByRole('group', { name: 'Hero sheets' });
+    expect(follows(switcher, within(right).getByText('Character sheet (full, editable)'))).toBe(true);
+    const mira = within(switcher).getByRole('button', { name: 'Mira Voss' });
+    const linnet = within(switcher).getByRole('button', { name: 'Linnet Corbie' });
+    expect(mira).toHaveAttribute('aria-pressed', 'true');
+    expect(linnet).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(linnet);
+    expect(spies.focusHero).toHaveBeenCalledWith('char-2');
+    expect(useGame.getState().character?.id).toBe('char-2');
+    expect(linnet).toHaveAttribute('aria-pressed', 'true');
+    expect(mira).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps an away hero selectable: a sheet can always be read', () => {
+    renderTwo({ campaign: samplePartyCampaign({ sessionCount: 2, party: [{ characterId: 'char-1' }, { characterId: 'char-2', away: true }] }) });
+    const switcher = screen.getByRole('group', { name: 'Hero sheets' });
+    expect(within(switcher).getByRole('button', { name: 'Linnet Corbie (away)' })).toBeEnabled();
+  });
+
+  it('offers no second-hero link with two heroes', () => {
+    renderTwo({ activeSession: null });
+    expect(screen.getByRole('button', { name: 'Start session 3' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add a second hero' })).not.toBeInTheDocument();
+  });
+
+  it('one hero: no switcher; between sessions and outside a fight, a link to add a second hero', () => {
+    renderTable();
+    expect(screen.queryByRole('group', { name: 'Hero sheets' })).not.toBeInTheDocument();
+    // A fight is on: no link.
+    act(() => useGame.setState({ activeSession: null }));
+    expect(screen.queryByRole('link', { name: 'Add a second hero' })).not.toBeInTheDocument();
+    act(() => useGame.setState({ combat: null }));
+    expect(screen.getByRole('link', { name: 'Add a second hero' })).toHaveAttribute('href', '/campaign/camp-1/character?seat=2');
   });
 });

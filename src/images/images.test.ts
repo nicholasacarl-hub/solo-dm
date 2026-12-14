@@ -202,6 +202,28 @@ describe('requestIllustration', () => {
     expect((await getImage(item.imageId))!.prompt).not.toContain('The hero in this picture');
   });
 
+  it('with two heroes, describes the heroes the picture shows, not the hero whose sheet is on screen', async () => {
+    game().unloadCampaign();
+    await whenPersisted();
+    await seedCampaign('b', { secondHero: {} });
+    await game().loadCampaign('b-camp');
+    expect(game().party.map((h) => h.name)).toEqual(['Mira Voss', 'Linnet Corbie']);
+    expect(game().character?.name).toBe('Mira Voss');
+    sdk.generate.mockResolvedValue(painted());
+    const linnet = await started({ campaignId: 'b-camp', title: 'The lantern raised', prompt: 'Linnet raises the lantern over the black water' });
+    const both = await started({ campaignId: 'b-camp', subject: 'battle', title: 'Ambush', prompt: 'Bandits pour over the dock rail' });
+    await vi.waitFor(async () => expect(await getImage(linnet.imageId)).toBeDefined());
+    await vi.waitFor(async () => expect(await getImage(both.imageId)).toBeDefined());
+
+    const ofLinnet = (await getImage(linnet.imageId))!.prompt;
+    expect(ofLinnet).toContain('The hero in this picture: Linnet Corbie (they/them), a human cleric (Life Domain).');
+    expect(ofLinnet).not.toContain('Mira');
+    expect(ofLinnet).not.toContain('Also in this picture');
+    const ofBoth = (await getImage(both.imageId))!.prompt;
+    expect(ofBoth).toContain('The hero in this picture: Mira Voss (she/her), an elf (High Elf lineage) wizard (Evoker).');
+    expect(ofBoth).toContain('Also in this picture: Linnet Corbie (they/them), a human cleric (Life Domain).');
+  });
+
   it('marks the card failed with a friendly reason, and stores nothing', async () => {
     sdk.generate.mockRejectedValueOnce(new sdk.APIError(400, { message: 'Rejected by the safety system', code: 'moderation_blocked' }));
     const declined = await started();

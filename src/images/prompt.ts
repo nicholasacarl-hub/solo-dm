@@ -102,6 +102,8 @@ export interface ImagePromptInput {
   artStyle?: string;
   /** The hero's appearance, when the hero is in frame. */
   heroAppearance?: string;
+  /** Two heroes: the other hero's appearance, when both are in frame. */
+  otherHeroAppearance?: string;
   /** Topics the picture must not show (the campaign's lines and veils). */
   avoid?: readonly string[];
 }
@@ -110,12 +112,14 @@ export interface ImagePromptInput {
 export function buildImagePrompt(input: ImagePromptInput): string {
   const style = clip(input.artStyle ?? '', MAX_STYLE) || DEFAULT_ART_STYLE;
   const hero = clip(input.heroAppearance ?? '', MAX_HERO);
+  const other = clip(input.otherHeroAppearance ?? '', MAX_HERO);
   const avoid = clip((input.avoid ?? []).map((t) => t.trim()).filter(Boolean).join(', '), MAX_AVOID);
   return [
     `Art style: ${sentence(style)}`,
     SUBJECT_FRAMING[input.subject],
     sentence(clip(input.prompt, MAX_DESCRIPTION)),
     hero && `The hero in this picture: ${sentence(hero)}`,
+    other && `Also in this picture: ${sentence(other)}`,
     avoid && `Never show: ${sentence(avoid)}`,
     IMAGE_GUARDRAILS,
   ]
@@ -210,6 +214,20 @@ export function heroInFrame(
   if (request.heroInFrame !== undefined) return request.heroInFrame;
   if (request.subject === 'character' || request.subject === 'battle') return true;
   return mentionsHero(`${request.title}\n${request.prompt}`, character);
+}
+
+/**
+ * Two heroes: the heroes in the picture, in seat order. hero_in_frame false: none. Else the heroes the title or
+ * description names; when it names neither, both in a battle or with hero_in_frame true, else none.
+ */
+export function heroesInFrame<T extends Pick<Character, 'name'>>(
+  request: { subject: ImageSubject; title: string; prompt: string; heroInFrame?: boolean },
+  heroes: readonly T[],
+): T[] {
+  if (request.heroInFrame === false) return [];
+  const named = heroes.filter((h) => mentionsHero(`${request.title}\n${request.prompt}`, h));
+  if (named.length > 0) return named;
+  return request.subject === 'battle' || request.heroInFrame === true ? [...heroes] : [];
 }
 
 /** The DM-style description of a portrait of the hero, built from the sheet. */

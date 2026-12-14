@@ -5,8 +5,8 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame } from '@/state/gameStore';
-import { sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
-import type { CombatState, GridPoint, TranscriptMessage, TurnMove } from '@/types';
+import { sampleMappedCombat, sampleParty, samplePartyCampaign, samplePartyCombat, sampleStopCombat } from '@/test/fixtures';
+import type { CombatState, DmLogEntry, GridPoint, TranscriptMessage, TurnMove } from '@/types';
 import { usePlayView } from '../playView';
 import { resetDmMock } from '../testing/dmMock';
 import { resetEngineMock } from '../testing/engineMock';
@@ -380,5 +380,103 @@ describe('End turn', () => {
     await act(() => endTurn());
     expect(dm.sendPlayerMessage).not.toHaveBeenCalled();
     expect(usePlayView.getState().draft).toBe('I end my turn.');
+  });
+});
+
+describe('Speaking as (two heroes)', () => {
+  const said = (next?: string): DmLogEntry => ({
+    id: 'log-1',
+    campaignId: 'camp-1',
+    sessionId: 'sess-1',
+    seq: 1,
+    createdAt: 1_700_000_000_000,
+    kind: 'dm',
+    text: 'The door groans open.',
+    ...(next ? { next } : {}),
+  });
+
+  function setupTwo(state: Parameters<typeof seedGame>[0] = {}) {
+    const user = userEvent.setup();
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null, log: [said()], ...state });
+    render(
+      <MemoryRouter>
+        <Composer />
+      </MemoryRouter>,
+    );
+    return { user, spies, group: screen.getByRole('group', { name: 'Speaking as' }) };
+  }
+
+  it("shows a pressed-state button per hero and whose move it is, and the textbox asks for that hero's words", () => {
+    const { group } = setupTwo({ log: [said('Linnet')] });
+    expect(within(group).getByRole('button', { name: 'Mira Voss' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(group).getByRole('button', { name: 'Linnet Corbie' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent("Linnet Corbie's move");
+    const box = screen.getByRole('textbox', { name: 'What does Linnet Corbie do?' });
+    expect(box).toHaveAttribute('placeholder', 'What does Linnet Corbie do?');
+  });
+
+  it('says either may act when nobody has the move, and the words go as the hero on screen', () => {
+    setupTwo();
+    expect(screen.getByRole('status')).toHaveTextContent('Either of you');
+    expect(screen.getByRole('textbox', { name: 'What does Mira Voss do?' })).toBeInTheDocument();
+  });
+
+  it("names the hero whose turn it is in a fight, and says nothing while the DM is busy", () => {
+    setupTwo({ combat: { ...samplePartyCombat(), turnIndex: 1 } });
+    expect(screen.getByRole('status')).toHaveTextContent("Linnet Corbie's turn");
+    act(() => useGame.setState({ dm: { phase: 'streaming', activity: null, error: null, retryable: false } }));
+    expect(screen.getByRole('status')).toHaveTextContent(/^$/);
+  });
+
+  it("disables an away hero's button, and the move goes to the hero at the table", () => {
+    const campaign = samplePartyCampaign({ sessionCount: 2, party: [{ characterId: 'char-1' }, { characterId: 'char-2', away: true }] });
+    const { group } = setupTwo({ campaign, log: [said('Linnet')] });
+    expect(within(group).getByRole('button', { name: 'Linnet Corbie (away)' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent("Mira Voss's move");
+  });
+
+  it('picking a hero puts the focus in the textarea and sends the next words as that hero, once', async () => {
+    const { user, group } = setupTwo();
+    await user.click(within(group).getByRole('button', { name: 'Linnet Corbie' }));
+    const box = screen.getByRole('textbox', { name: 'What does Linnet Corbie do?' });
+    expect(box).toHaveFocus();
+    expect(useGame.getState().character?.id).toBe('char-1');
+
+    await user.type(box, 'I duck behind the crates.{Enter}');
+    expect(dm.sendPlayerMessage).toHaveBeenCalledWith('I duck behind the crates.', 'char-2');
+    await waitFor(() => expect(within(group).getByRole('button', { name: 'Mira Voss' })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('rolls dice for the hero who speaks: the title, the log entry and the notice name that hero', async () => {
+    const { user, spies } = setupTwo({ log: [said('Linnet')] });
+    await user.click(screen.getByRole('button', { name: 'Quick actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Roll dice…' }));
+    const dialog = screen.getByRole('heading', { name: 'Roll dice for Linnet Corbie' }).closest('dialog')!;
+    const dice = within(dialog).getByLabelText('Dice');
+    await user.clear(dice);
+    await user.type(dice, '2d6+1');
+    await user.click(within(dialog).getByRole('button', { name: 'Roll' }));
+
+    await waitFor(() => expect(spies.appendLog).toHaveBeenCalledTimes(1));
+    expect(spies.appendLog).toHaveBeenCalledWith(expect.objectContaining({ kind: 'roll', actor: 'player', characterId: 'char-2' }));
+    expect(spies.queueDmNotice).toHaveBeenCalledWith('The player rolled 2d6+1 on their own: 2d6+1 = 7.', 'char-2');
+    expect(useGame.getState().pendingDmNotices).toEqual(["Linnet Corbie's player rolled 2d6+1 on their own: 2d6+1 = 7."]);
+  });
+
+  it('levels up the hero who speaks: that hero comes on screen first', async () => {
+    const { user, spies } = setupTwo({ log: [said('Linnet')] });
+    await user.click(screen.getByRole('button', { name: 'Quick actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Level up…' }));
+    expect(spies.focusHero).toHaveBeenCalledWith('char-2');
+    expect(useGame.getState().character?.id).toBe('char-2');
+  });
+
+  it('one hero: no Speaking as group, the textbox asks "What do you do?", and Level up changes no focus', async () => {
+    const { user, spies } = setup();
+    expect(screen.queryByRole('group', { name: 'Speaking as' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'What do you do?' })).toHaveAttribute('placeholder', 'What do you do?');
+    await user.click(screen.getByRole('button', { name: 'Quick actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Level up…' }));
+    expect(spies.focusHero).not.toHaveBeenCalled();
   });
 });

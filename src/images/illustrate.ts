@@ -10,7 +10,7 @@ import { getSettings } from '@/state/settingsStore';
 import { IMAGE_CAMPAIGN_MISSING, markImageLogEntry, saveImage, type ImageLogPatch } from '@/storage';
 import { IMAGE_DECLINED } from './errors';
 import { explainPaintError, IMAGE_SIZES, paint, type ImageAspect } from './openai';
-import { buildImagePrompt, campaignArtStyle, describeHero, heroInFrame, SUBJECT_FRAMING } from './prompt';
+import { buildImagePrompt, campaignArtStyle, describeHero, heroesInFrame, heroInFrame, SUBJECT_FRAMING } from './prompt';
 import { TaskQueue } from './queue';
 
 export interface IllustrationRequest {
@@ -199,11 +199,15 @@ export async function requestIllustration(req: IllustrationRequest): Promise<Ill
   const aspect: ImageAspect = req.aspect && Object.hasOwn(IMAGE_SIZES, req.aspect) ? req.aspect : DEFAULT_ASPECT[subject];
   const title = cleanTitle(req.title ?? '', subject);
   const hero = game.character;
+  const frame = { ...req, subject, title, prompt: description };
+  // Two heroes: each hero the picture shows; one hero: as before.
+  const shown = game.party.length > 1 ? heroesInFrame(frame, game.party) : hero && heroInFrame(frame, hero) ? [hero] : [];
   const prompt = buildImagePrompt({
     prompt: description,
     subject,
     artStyle: campaignArtStyle(campaign),
-    heroAppearance: hero && heroInFrame({ ...req, subject, title, prompt: description }, hero) ? describeHero(hero) : undefined,
+    heroAppearance: shown[0] ? describeHero(shown[0]) : undefined,
+    otherHeroAppearance: shown[1] ? describeHero(shown[1]) : undefined,
     avoid: [...campaign.settings.lines, ...campaign.settings.veils],
   });
 

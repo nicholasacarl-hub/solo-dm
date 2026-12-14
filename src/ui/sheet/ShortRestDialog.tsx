@@ -7,6 +7,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { Coffee, Dices, HeartPulse, Undo2 } from 'lucide-react';
 import { manualRollResult, rollDice } from '@/engine';
 import { useGame } from '@/state/gameStore';
+import { heroById } from '@/state/heroes';
 import type { HitDie, InteractionRequest, RollResult, ShortRestResponse } from '@/types';
 import { Badge, Button, Dialog, Input } from '@/ui/components/ui';
 
@@ -79,7 +80,9 @@ function PhysicalEntry({ die, onRoll }: { die: number; onRoll: (face: number) =>
 
 export function ShortRestDialog({ request, onDone, onCancel }: ShortRestDialogProps) {
   const mode = useGame((s) => s.campaign?.settings.playerRollMode ?? 'prompt');
-  const hp = useGame((s) => s.character?.hp ?? null);
+  // Two heroes: the request names the resting hero (that hero's HP and name); one hero: the sheet as before.
+  const hp = useGame((s) => heroById(s, request.characterId)?.hp ?? null);
+  const name = useGame((s) => (request.characterId === undefined ? undefined : heroById(s, request.characterId)?.name.trim()));
   const [spent, setSpent] = useState<Spent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const physical = mode === 'physical';
@@ -120,7 +123,7 @@ export function ShortRestDialog({ request, onDone, onCancel }: ShortRestDialogPr
       open
       onClose={onCancel}
       dismissible={false}
-      title="Short rest"
+      title={name ? `${name}'s short rest` : 'Short rest'}
       description={request.reason ?? 'Spend Hit Point Dice to recover. Each die heals its roll plus your Constitution modifier (at least 1).'}
       footer={
         <>

@@ -4,6 +4,9 @@
 import { vi } from 'vitest';
 import type { DmController } from '@/dm';
 
+// The DM's own reading of out-of-character words (pure): the composer's whose-move reads it.
+export { isOoc } from '@/dm/narration';
+
 export const dm = {
   beginOrResume: vi.fn<DmController['beginOrResume']>(async () => {}),
   sendPlayerMessage: vi.fn<DmController['sendPlayerMessage']>(async () => {}),

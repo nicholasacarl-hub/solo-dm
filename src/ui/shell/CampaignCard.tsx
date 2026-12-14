@@ -1,6 +1,8 @@
 /** A save-slot card on the Home screen. */
 import { useId, useState } from 'react';
-import { Clock, Copy, Download, Loader2, Play, ScrollText, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { Clock, Copy, Download, Loader2, Play, ScrollText, Trash2, UserPlus } from 'lucide-react';
+import { awaitingSecondHero } from '@/engine/party';
 import { downloadCampaign, duplicateCampaign, type CampaignSummary, type ExportReport } from '@/storage';
 import { Badge, IconButton } from '@/ui/components/ui';
 import { ButtonLink } from '@/ui/components/ButtonLink';
@@ -42,9 +44,13 @@ function Portrait({ portrait }: { portrait?: string }) {
 
 export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; onDelete: () => void }) {
   const titleId = useId();
+  const navigate = useNavigate();
   const { campaign, character } = summary;
   const [working, setWorking] = useState<'duplicate' | 'export' | null>(null);
   const color = campaign.coverColor || DEFAULT_COVER_COLOR;
+  const others = summary.otherHeroes ?? [];
+  // A campaign made for two heroes whose second hero isn't built yet.
+  const waiting = awaitingSecondHero(campaign);
 
   const run = async (kind: 'duplicate' | 'export') => {
     setWorking(kind);
@@ -92,6 +98,17 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
             {character && <Portrait portrait={character.portrait} />}
             <span className="line-clamp-2 min-w-0">{character ? characterLine(character) : 'No character yet'}</span>
           </p>
+          {others.map((hero) => (
+            <p key={hero.id} className="mt-1 flex min-w-0 items-start gap-1.5 text-sm text-muted">
+              <Portrait portrait={hero.portrait} />
+              <span className="line-clamp-2 min-w-0">{characterLine(hero)}</span>
+            </p>
+          ))}
+          {character && waiting && (
+            <p className="mt-1 flex min-w-0 items-start gap-1.5 text-sm text-muted">
+              <span className="line-clamp-2 min-w-0">Second hero not built yet</span>
+            </p>
+          )}
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
               <Clock className="size-3.5" aria-hidden />
@@ -116,6 +133,17 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
           Continue
         </ButtonLink>
         <div className="ml-auto flex items-center gap-0.5">
+          {/* Shown for every one-hero campaign: with a session in progress, the builder says to end it first. */}
+          {character && others.length === 0 && !waiting && (
+            <IconButton
+              label={`Add a second hero to ${campaign.name}`}
+              size="sm"
+              disabled={working !== null}
+              onClick={() => navigate(`/campaign/${campaign.id}/character?seat=2`)}
+            >
+              <UserPlus className="size-4" aria-hidden />
+            </IconButton>
+          )}
           <IconButton
             label={`Duplicate ${campaign.name}`}
             size="sm"

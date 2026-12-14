@@ -11,6 +11,7 @@ import type { CampaignSettings } from '@/types';
 import { cn } from '@/lib/cn';
 import { Button, Card, Dialog, Field, Input, Textarea } from '@/ui/components/ui';
 import { ButtonLink } from '@/ui/components/ButtonLink';
+import { SegmentedField } from '@/ui/components/OptionCards';
 import { toast } from '@/ui/components/toast';
 import { CampaignSettingsForm } from '@/ui/shell/CampaignSettingsForm';
 import {
@@ -48,6 +49,8 @@ export interface CampaignDraft {
   coverEmoji: string;
   coverColor: string;
   settings: CampaignSettings;
+  /** Two players at this device, each with a hero (NewCampaignInput.twoHeroes). */
+  twoHeroes?: boolean;
 }
 
 export interface CampaignDraftErrors {
@@ -90,6 +93,8 @@ export function toCampaignInput(draft: CampaignDraft): NewCampaignInput {
       // Fixed at creation (from the tone unless the player chose one), so every picture matches.
       artStyle: s.artStyle?.trim() || defaultArtStyle(tone),
     },
+    // One hero: no key, so the input is as before.
+    ...(draft.twoHeroes ? { twoHeroes: true as const } : {}),
   };
 }
 
@@ -179,7 +184,7 @@ export function NewCampaignScreen() {
     try {
       const campaign = await createCampaign(toCampaignInput(draft));
       askToKeepSaves();
-      toast.success(`“${campaign.name}” is ready. Now, your hero.`);
+      toast.success(draft.twoHeroes ? `“${campaign.name}” is ready. Now, the first hero.` : `“${campaign.name}” is ready. Now, your hero.`);
       leaving.current = true;
       navigate(`/campaign/${campaign.id}/character`);
     } catch (error) {
@@ -409,6 +414,17 @@ function PremiseStep({
         color={draft.coverColor}
         onChange={(patch) => onDraft(patch)}
       />
+
+      <SegmentedField
+        legend="One hero or two?"
+        hint="Two players take turns at this device, each playing a hero of their own."
+        value={draft.twoHeroes ? 'two' : 'one'}
+        onChange={(v) => onDraft({ twoHeroes: v === 'two' })}
+        options={[
+          { value: 'one', label: 'One hero' },
+          { value: 'two', label: 'Two heroes' },
+        ]}
+      />
     </div>
   );
 }
@@ -519,6 +535,7 @@ function ReadySummary({ draft }: { draft: CampaignDraft }) {
   const s = draft.settings;
   const rows: [string, string][] = [
     ['Campaign', `${draft.coverEmoji} ${draft.name.trim()}`],
+    ['Heroes', draft.twoHeroes ? 'Two, taking turns at this device' : 'One'],
     ['Tone', toneLabel(s.tone)],
     [
       'Rules',
@@ -529,7 +546,8 @@ function ReadySummary({ draft }: { draft: CampaignDraft }) {
       `${labelOf(ROLL_MODE_OPTIONS, s.playerRollMode)} · DM rolls ${s.showDmRolls ? 'shown' : 'hidden'} · ${s.milestoneLeveling ? 'milestones' : 'XP'}`,
     ],
     ['Transformations', capitalize(TRANSFORMATION_SHORT[transformationsMode(s)])],
-    ['Battle maps', capitalize(BATTLE_MAPS_SHORT[battleMapsMode(s)])],
+    // Battle maps are for one hero for now.
+    ['Battle maps', draft.twoHeroes ? 'Off with two heroes (for now)' : capitalize(BATTLE_MAPS_SHORT[battleMapsMode(s)])],
     ['Safety', `${plural(s.lines.length, 'line')}, ${plural(s.veils.length, 'veil')}`],
   ];
   return (
@@ -543,7 +561,9 @@ function ReadySummary({ draft }: { draft: CampaignDraft }) {
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-xs text-muted">Next you’ll create your character.</p>
+      <p className="mt-3 text-xs text-muted">
+        {draft.twoHeroes ? 'Next you’ll create the first hero, then the second.' : 'Next you’ll create your character.'}
+      </p>
     </section>
   );
 }

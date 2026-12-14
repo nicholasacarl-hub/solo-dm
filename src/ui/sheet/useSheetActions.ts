@@ -2,12 +2,15 @@
  * Player edits and unprompted rolls from the character sheet.
  *
  * Every edit goes through useGame().updateCharacter (write-through to storage) and queues a short
- * DM notice ("Player changed HP 12 → 15") so the DM hears about it on the next turn.
+ * DM notice ("Player changed HP 12 → 15") so the DM hears about it on the next turn. Each hook takes the sheet's
+ * own hero id: with two heroes the store acts on that hero and names that hero's player in the notice (heroArgs);
+ * with one hero the calls are as before.
  */
 import { useCallback } from 'react';
 import { manualD20Result, manualDamageResult, manualRollResult, rollD20Test, rollDamage, rollDice, rollRequestModifier } from '@/engine';
 import { formatSigned } from '@/engine/dice';
 import { useGame } from '@/state/gameStore';
+import { heroArgs } from '@/state/heroes';
 import type { AdvantageState, Character, D20TestResult, PlayerRollRequest } from '@/types';
 import { toast } from '@/ui/components/toast';
 
@@ -23,12 +26,13 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Apply a sheet edit. Resolves to the saved character, or null if saving failed. */
-export function useSheetEdit(): (change: (c: Character) => SheetChange) => Promise<Character | null> {
+/** Apply a sheet edit to the hero `characterId` names. Resolves to the saved character, or null if saving failed. */
+export function useSheetEdit(characterId?: string): (change: (c: Character) => SheetChange) => Promise<Character | null> {
   const updateCharacter = useGame((s) => s.updateCharacter);
   const queueDmNotice = useGame((s) => s.queueDmNotice);
   return useCallback(
     async (change) => {
+      const args = heroArgs(useGame.getState(), characterId);
       // Filled in by the update function, which runs against the store's latest character.
       const outcome: { notice: string | null; warning: string | null } = { notice: null, warning: null };
       try {
@@ -37,16 +41,16 @@ export function useSheetEdit(): (change: (c: Character) => SheetChange) => Promi
           outcome.notice = result.notice;
           outcome.warning = result.warning ?? null;
           return result.character;
-        });
+        }, ...args);
         if (outcome.warning) toast.info(outcome.warning);
-        if (outcome.notice) queueDmNotice(outcome.notice);
+        if (outcome.notice) queueDmNotice(outcome.notice, ...args);
         return saved;
       } catch (err) {
         toast.error(`Couldn't save that change: ${errorText(err)}`);
         return null;
       }
     },
-    [updateCharacter, queueDmNotice],
+    [updateCharacter, queueDmNotice, characterId],
   );
 }
 
@@ -95,15 +99,18 @@ export function plainBreakdown(text: string): string {
  * Log an unprompted player roll, show the result briefly, and tell the DM: the DM reads the
  * transcript, not the story log, so without a notice it never hears about the roll.
  */
-export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: boolean, opts?: LogRollOptions) => Promise<void> {
+export function useLogRoll(characterId?: string): (roll: SheetRoll, result: D20TestResult, manual: boolean, opts?: LogRollOptions) => Promise<void> {
   const appendLog = useGame((s) => s.appendLog);
   const queueDmNotice = useGame((s) => s.queueDmNotice);
   return useCallback(
     async (roll, result, manual, opts = {}) => {
+      const args = heroArgs(useGame.getState(), characterId);
       try {
         // The roll card reads its kind: an attack's Critical Hit from a wider range is called one.
         const rollType = roll.request ? { rollType: roll.request.rollType } : {};
-        await appendLog({ kind: 'roll', actor: 'player', purpose: `${roll.label} (unprompted)`, roll: result, secret: false, ...rollType, ...(manual ? { manual } : {}) });
+        // Two heroes: the card names the hero who rolled.
+        const hero = args.length ? { characterId: args[0] } : {};
+        await appendLog({ kind: 'roll', actor: 'player', purpose: `${roll.label} (unprompted)`, roll: result, secret: false, ...rollType, ...(manual ? { manual } : {}), ...hero });
         const total = formatSigned(result.total);
         // A fixed amount (a Blowgun's 1) is its own breakdown: the total once.
         const shown = result.breakdown === total ? total : `${total} (${result.breakdown})`;
@@ -112,14 +119,14 @@ export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: b
           // Physical dice are named once: a total's breakdown says so already, a d20's doesn't.
           const physical = manual && !result.breakdown.includes('physical dice') ? ', on physical dice' : '';
           const notes = opts.notes?.length ? ` ${opts.notes.join(' ')}` : '';
-          queueDmNotice(`The player rolled ${roll.label} on their own: ${shown}${physical}${words ? `, ${words}` : ''}.${notes}`);
+          queueDmNotice(`The player rolled ${roll.label} on their own: ${shown}${physical}${words ? `, ${words}` : ''}.${notes}`, ...args);
         }
         toast.info(`${roll.label}: ${plainBreakdown(shown)}${words ? ` — ${words}` : ''}`);
       } catch (err) {
         toast.error(`Couldn't log the roll: ${errorText(err)}`);
       }
     },
-    [appendLog, queueDmNotice],
+    [appendLog, queueDmNotice, characterId],
   );
 }
 
@@ -127,14 +134,14 @@ export function useLogRoll(): (roll: SheetRoll, result: D20TestResult, manual: b
  * A d20 test the sheet's rules fail without a roll (a Stunned hero's Dexterity save): nothing is rolled or logged; the
  * player sees why, and the DM hears of the try. `why` ends with a full stop.
  */
-export function useAutoFail(): (roll: SheetRoll, why: string) => void {
+export function useAutoFail(characterId?: string): (roll: SheetRoll, why: string) => void {
   const queueDmNotice = useGame((s) => s.queueDmNotice);
   return useCallback(
     (roll, why) => {
       toast.error(`${roll.label}: automatic failure — ${why}`);
-      queueDmNotice(`The player tried ${roll.label} on their own: automatic failure, not rolled — ${why}`);
+      queueDmNotice(`The player tried ${roll.label} on their own: automatic failure, not rolled — ${why}`, ...heroArgs(useGame.getState(), characterId));
     },
-    [queueDmNotice],
+    [queueDmNotice, characterId],
   );
 }
 
