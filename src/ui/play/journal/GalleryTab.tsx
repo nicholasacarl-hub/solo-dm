@@ -5,7 +5,7 @@ import { useSettings } from '@/state/settingsStore';
 import { useImageList, useImageUrl, type StoredImageMeta } from '@/storage';
 import { ButtonLink } from '@/ui/components/ButtonLink';
 import { EmptyState, Spinner } from '@/ui/components/ui';
-import { IMAGE_SETTINGS_LINK, useImagesAvailability } from '../images/availability';
+import { IMAGE_SETTINGS_LINK, useImagesAvailability, useLoadedCampaignShared } from '../images/availability';
 import { ImageLightbox } from '../images/ImageLightbox';
 
 /** Every picture painted for this campaign, newest first. They live only in this browser. */
@@ -76,6 +76,8 @@ function Thumbnail({ image, onOpen }: { image: StoredImageMeta; onOpen: () => vo
 /** How pictures come to be, and how to turn them on when they can't be made yet. */
 function EmptyGallery() {
   const availability = useImagesAvailability();
+  // A shared campaign: Settings can't turn pictures on there, so no button.
+  const shared = useLoadedCampaignShared();
   const moments = useSettings((s) => s.images.frequency === 'moments');
   if (!availability.ok) {
     return (
@@ -84,14 +86,16 @@ function EmptyGallery() {
         title="No pictures yet"
         className="py-8!"
         action={
-          <ButtonLink
-            to={IMAGE_SETTINGS_LINK}
-            size="sm"
-            icon={<Settings className="size-4" aria-hidden />}
-            className="whitespace-nowrap"
-          >
-            Open Settings
-          </ButtonLink>
+          shared ? undefined : (
+            <ButtonLink
+              to={IMAGE_SETTINGS_LINK}
+              size="sm"
+              icon={<Settings className="size-4" aria-hidden />}
+              className="whitespace-nowrap"
+            >
+              Open Settings
+            </ButtonLink>
+          )
         }
       >
         <p>The DM can paint scenes, people and creatures for you.</p>

@@ -6,6 +6,8 @@ import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import { formatTokens, formatUsd, modelLabel } from '../format';
+import { MoveCache } from './MoveCache';
+import type { MoveCacheReading } from './useMoveCache';
 
 /** Who is running the table: the demo DM in demo mode, else this session's model (or the Settings choice). */
 function useModelName(): string {
@@ -91,9 +93,9 @@ export function ModelReadout({ className }: { className?: string }) {
 
 /**
  * Desktop header: one compact pill (context meter, session cost, model) that opens the full
- * breakdown, including the campaign total.
+ * breakdown, including the campaign total (and, in a shared campaign, the cache readout of the last move here).
  */
-export function UsagePill() {
+export function UsagePill({ moveCache = null }: { moveCache?: MoveCacheReading | null }) {
   const used = useGame((s) => s.activeSession?.contextTokens ?? 0);
   const sessionCost = useGame((s) => s.activeSession?.usage.estimatedCostUsd ?? null);
   const campaignCost = useGame((s) => s.campaign?.usage.estimatedCostUsd ?? 0);
@@ -139,6 +141,7 @@ export function UsagePill() {
       <div className="flex flex-col gap-3">
         <ContextMeter />
         <CostReadout />
+        <MoveCache reading={moveCache} />
         <ModelReadout />
         <p className="text-xs text-faint">
           Costs are estimated from published prices, not a bill. When the context passes the soft limit, end the

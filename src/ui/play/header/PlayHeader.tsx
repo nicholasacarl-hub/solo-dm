@@ -11,7 +11,9 @@ import { isBusyPhase } from '../dmStatus';
 import { sceneSummary } from '../format';
 import { usePlayView } from '../playView';
 import { EndSessionDialog, RulesDialog, TableRulesDialog } from './SessionDialogs';
+import { MoveCache } from './MoveCache';
 import { ContextMeter, CostReadout, ModelReadout, UsagePill } from './UsageMeters';
+import { useMoveCache, type MoveCacheReading } from './useMoveCache';
 
 type OpenDialog = 'end' | 'rules' | 'table' | null;
 
@@ -37,6 +39,8 @@ export function PlayHeader({ isDesktop }: { isDesktop: boolean }) {
   const setRevealAll = usePlayView((s) => s.setRevealAllDmRolls);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const close = () => setDialog(null);
+  // A shared campaign: the cache numbers of this device's last move (C13); kept here, where the header always is.
+  const moveCache = useMoveCache();
 
   const sessionText = sessionNumber
     ? `Session ${sessionNumber}`
@@ -89,7 +93,7 @@ export function PlayHeader({ isDesktop }: { isDesktop: boolean }) {
           {isDesktop ? (
             <>
               <div className="mr-1">
-                <UsagePill />
+                <UsagePill moveCache={moveCache} />
               </div>
               {!showDmRolls && (
                 <button
@@ -138,6 +142,7 @@ export function PlayHeader({ isDesktop }: { isDesktop: boolean }) {
             </>
           ) : (
             <MobileMenu
+              moveCache={moveCache}
               showRevealToggle={!showDmRolls}
               revealAll={revealAll}
               onRevealAll={setRevealAll}
@@ -155,12 +160,14 @@ export function PlayHeader({ isDesktop }: { isDesktop: boolean }) {
 }
 
 function MobileMenu({
+  moveCache,
   showRevealToggle,
   revealAll,
   onRevealAll,
   endDisabled,
   onOpen,
 }: {
+  moveCache: MoveCacheReading | null;
   showRevealToggle: boolean;
   revealAll: boolean;
   onRevealAll: (value: boolean) => void;
@@ -189,6 +196,7 @@ function MobileMenu({
         <div className="flex flex-col gap-2 rounded-xl bg-surface-2 p-3">
           <ContextMeter />
           <CostReadout />
+          <MoveCache reading={moveCache} />
           <ModelReadout />
         </div>
         {showRevealToggle && (

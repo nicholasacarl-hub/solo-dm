@@ -1,7 +1,8 @@
 /**
  * Route #/campaign/:id/character — build the campaign's character (2024 rules), or, when it already
  * has one, edit their details (with an explicit "Rebuild from scratch"). With ?seat=2, build a second hero for the
- * second player (two heroes at one device).
+ * second player (two heroes at one device). A shared campaign's heroes change at the table: this route builds only
+ * Join's new hero (?seat=2&join=1, Join mode), which takes this device's seat.
  */
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -11,6 +12,8 @@ import { useBuilderData } from '@/data';
 import { heroIds } from '@/engine/party';
 import { useGame } from '@/state/gameStore';
 import { addHeroRefusal, heroArgs } from '@/state/heroes';
+import { claimSeat } from '@/state/shareStore';
+import { isSharedCampaign, readShare } from '@/storage';
 import type { Character } from '@/types';
 import { CharacterBuilder } from '@/ui/builder/CharacterBuilder';
 import { EditCharacterDetails } from '@/ui/builder/EditCharacterDetails';
@@ -26,6 +29,15 @@ function Loading({ label }: { label: string }) {
       <span aria-hidden>{label}</span>
     </div>
   );
+}
+
+/** This device's seat in a shared campaign: a character id, null without one, undefined for a damaged record. */
+function seatOf(campaignId: string): string | null | undefined {
+  try {
+    return readShare(campaignId)?.seat ?? null;
+  } catch {
+    return undefined;
+  }
 }
 
 function Problem({ title, back, children }: { title: string; back?: { to: string; label: string }; children: string }) {
@@ -59,19 +71,29 @@ export function CharacterBuilderScreen() {
   const refusal = useGame((s) => addHeroRefusal(s));
   // Set while the second hero is saved: the refusal it brings ("already has two heroes") must not replace the builder.
   const [adding, setAdding] = useState(false);
+  // A shared campaign: only Join's new hero is built here, while this device has no seat and the campaign one hero.
+  const shared = id ? isSharedCampaign(id) : false;
+  // Set once Join mode saves: the hero it adds (or the seat it takes) must not replace the builder.
+  const [joining, setJoining] = useState(false);
+  const joinMode =
+    shared &&
+    search.get('join') === '1' &&
+    (joining || (campaign !== null && id !== undefined && seatOf(id) === null && heroIds(campaign).length === 1));
   const builder = useBuilderData();
   // This campaign's homebrew and shared homebrew, never another campaign's.
   const spells = useSpellOptions(id ?? null);
   // A campaign made for two heroes, before its first hero.
   const firstOfTwo = !character && campaign?.party !== undefined;
   useDocumentTitle(
-    seat2
-      ? 'Create the second hero'
-      : character && !rebuilding
-        ? `Edit ${character.name}`
-        : firstOfTwo
-          ? 'Create the first hero'
-          : 'Create your hero',
+    joinMode
+      ? 'Create your hero'
+      : seat2
+        ? 'Create the second hero'
+        : character && !rebuilding
+          ? `Edit ${character.name}`
+          : firstOfTwo
+            ? 'Create the first hero'
+            : 'Create your hero',
   );
 
   useEffect(() => {
@@ -94,7 +116,23 @@ export function CharacterBuilderScreen() {
     </Link>
   );
 
-  if (seat2 && refusal && !adding) {
+  if (shared && !joinMode) {
+    return (
+      <Page width="narrow">
+        <EmptyState
+          title="Heroes of a shared campaign change at the table."
+          action={
+            <Link to={`/play/${id}`} className="text-sm font-medium text-accent underline-offset-2 hover:underline">
+              Back to the table
+            </Link>
+          }
+        />
+      </Page>
+    );
+  }
+
+  // (Join mode's save gives addHero's refusal as its failure.)
+  if (seat2 && refusal && !adding && !joinMode) {
     return (
       <Problem title="You can't add a hero right now" back={character ? { to: `/play/${id}`, label: 'Back to the table' } : undefined}>
         {refusal}
@@ -119,6 +157,35 @@ export function CharacterBuilderScreen() {
   if (builder.loading) return <Loading label="Unrolling a fresh character sheet…" />;
   if (builder.error || !builder.data) {
     return <Problem title="The character builder couldn't load">{builder.error ?? 'The rules data is missing.'}</Problem>;
+  }
+
+  if (joinMode) {
+    // Join mode: the new hero takes this device's seat in the shared campaign (claimSeat adds it to the party).
+    const saveJoined = async (built: Character) => {
+      setJoining(true);
+      try {
+        await claimSeat(id, { build: built });
+      } catch (err) {
+        // An earlier try's seat commit, undecided then, can turn out to have landed: this device plays its hero.
+        if (!seatOf(id)) throw err;
+      }
+      navigate(`/play/${id}`);
+    };
+    return (
+      <Page>
+        <PageHeader
+          eyebrow={
+            // The table has no seat for this device yet: back goes Home.
+            <Link to="/" className="inline-flex items-center gap-1 text-sm text-muted hover:text-text">
+              <ArrowLeft className="size-4" aria-hidden /> Campaigns
+            </Link>
+          }
+          title="Create your hero"
+          description={`For ${campaign.name}. Fifth-edition 2024 rules (SRD 5.2.1) — every choice can be left to the DM.`}
+        />
+        <CharacterBuilder key={`${id}:2`} campaign={campaign} data={builder.data} spells={spells} draftFor={`${id}:2`} onSave={saveJoined} />
+      </Page>
+    );
   }
 
   if (seat2) {

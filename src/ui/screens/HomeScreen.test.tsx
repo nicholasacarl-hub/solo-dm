@@ -67,6 +67,19 @@ describe('HomeScreen', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/new');
   });
 
+  it('offers to join a shared campaign, on the welcome card and in the header', () => {
+    vi.mocked(storage.useCampaignList).mockReturnValue([]);
+    const { unmount } = renderHome();
+    expect(screen.getAllByRole('link', { name: 'Join a shared campaign' }).map((link) => link.getAttribute('href'))).toEqual([
+      '/join',
+      '/join',
+    ]);
+    unmount();
+    vi.mocked(storage.useCampaignList).mockReturnValue([summary()]);
+    renderHome();
+    expect(screen.getByRole('link', { name: 'Join a shared campaign' })).toHaveAttribute('href', '/join');
+  });
+
   it('shows a save-slot card per campaign', () => {
     vi.mocked(storage.useCampaignList).mockReturnValue([
       summary(),
