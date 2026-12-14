@@ -21,8 +21,8 @@ import type { DmPhase } from '@/state/gameStore';
 import { MODELS, type PendingToolResult } from '@/types';
 import { contextTokensOf, longContextThreshold, usageDelta } from './cost';
 import type { DmClient, DmDeps, DmMessageStream } from './deps';
-import { DmError, isAbortError, isUnparseableStreamError } from './errors';
-import { buildMessageRequest } from './request';
+import { DmError, isAbortError, isUnparseableStreamError, TURN_TAKEN } from './errors';
+import { buildMessageRequest, effectiveSettings } from './request';
 import { flushLeftoverReasoning, StreamConsumer, TurnLog } from './stream';
 import { twoHeroes, type ToolContext, type ToolOutcome } from './tools/context';
 import { namesHiddenCreature } from './mapText';
@@ -227,8 +227,9 @@ async function recordUsage(d: DmDeps, message: BetaMessage): Promise<void> {
   const u = message.usage;
   const total = u.input_tokens + u.output_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
   if (total === 0 && !u.iterations?.length) return; // the offline demo DM reports no usage
-  const settings = d.settings();
   const store = d.store();
+  // A shared session's frozen model and cache TTL price its requests on both devices (B1).
+  const settings = effectiveSettings(d.settings(), store.activeSession ?? {});
   // Priced per attempt at the model that ran it (a server-side fallback bills at its own rates).
   await store.addUsage(usageDelta(u, message.model, settings.cacheTtl, settings.model));
   const contextTokens = contextTokensOf(u);
@@ -256,7 +257,7 @@ async function requestOnce(d: DmDeps, opts: LoopOptions, turn: TurnLog): Promise
       deps: d,
       turn,
       narrate: opts.mode === 'play',
-      display: settings.thinkingDisplay,
+      display: effectiveSettings(settings, session).thinkingDisplay,
       streamingPhase: opts.mode === 'ending' ? 'ending-session' : 'streaming',
     });
     let stream: DmMessageStream | null = null;
@@ -293,6 +294,8 @@ async function requestOnce(d: DmDeps, opts: LoopOptions, turn: TurnLog): Promise
  * turn (see NOTES.stoppedNotice).
  */
 async function keepStoppedNarration(d: DmDeps, opts: LoopOptions, consumer: StreamConsumer): Promise<void> {
+  // Another device took the turn: nothing of this run is kept (the move there replaces it).
+  if (opts.signal.reason === TURN_TAKEN) return;
   if (opts.mode !== 'play') return;
   const text = consumer.visibleText();
   if (!text) return;

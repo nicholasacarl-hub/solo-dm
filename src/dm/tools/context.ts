@@ -13,6 +13,7 @@ import {
   type HeroSheets,
 } from '@/engine';
 import type { DmPhase, GameStore } from '@/state/gameStore';
+import type { SharedTable } from '@/state/shareStore';
 import type {
   ActiveCondition,
   Campaign,
@@ -135,13 +136,39 @@ export function forHero(ctx: ToolContext, characterId: string): ToolContext {
   return { ...ctx, deps: { ...ctx.deps, store } };
 }
 
-/** The line for a hero who can level up: today's words with one hero; with two, by name (an away hero's waits). */
-export function levelUpReadyLine(store: Pick<GameStore, 'party' | 'campaign'>, hero: Character): string {
+/** Shared campaigns: the hero's player isn't at the device running the DM (the app rolls; saves, level-ups wait). */
+export function playedElsewhere(ctx: Pick<ToolContext, 'deps'>, hero: Pick<Character, 'id'>): boolean {
+  const table = ctx.deps.shared?.();
+  return table !== undefined && table !== null && !table.playsHere(hero.id);
+}
+
+/** What the DM is told about a hero played on the other device (B5), by the hero's name. */
+export const PLAYED_ELSEWHERE = {
+  /** T1: a roll the app made for the hero (performPlayerRoll, any roll mode but 'auto'). */
+  rolled: (name: string): string => `Rolled by the app: ${name}'s player isn't at this device.`,
+  /** T2: Hit Point Dice the app spent in a Short Rest (any roll mode but 'auto'). */
+  hitDice: (name: string): string => `Hit Point Dice spent by the app: ${name}'s player isn't at this device.`,
+  /** T3: a death saving throw waits for a message from the hero's player (every roll mode). */
+  deathSave: (name: string): string =>
+    `${name}'s player isn't at this device, so ${name}'s death saving throw waits: end your response at ${name}'s turn (choices ${name}), and call request_player_roll for it in reply to a message from ${name}'s player.`,
+  /** T4: level_up waits for a message from the hero's player (every roll mode). */
+  levelUp: (name: string): string =>
+    `${name}'s player isn't at this device, so ${name}'s level-up waits: tell the players it's ready, and call level_up with hero "${name}" in reply to a message from ${name}'s player. If ${name}'s player levels ${name} up on the sheet instead, the app tells you.`,
+  /** T5: levelUpReadyLine for a present hero played on the other device. */
+  levelUpReady: (name: string): string =>
+    `${name} has enough XP to level up. ${name}'s player isn't at this device: tell the players it's ready, and call level_up with hero "${name}" in reply to a message from ${name}'s player.`,
+} as const;
+
+/**
+ * The line for a hero who can level up: today's words with one hero; with two, by name (an away hero's waits). A
+ * shared campaign's hero played on the other device gets T5 (`shared`: the DM's deps().shared).
+ */
+export function levelUpReadyLine(store: Pick<GameStore, 'party' | 'campaign'>, hero: Character, shared?: SharedTable | null): string {
   if (!twoHeroes(store)) return 'The hero has enough XP to level up: call level_up at a fitting moment.';
   const name = heroName(hero);
-  return isAway(store.campaign, hero.id)
-    ? `${name} has enough XP to level up; the level-up waits until ${name}'s player is back.`
-    : `${name} has enough XP to level up: call level_up with hero "${name}" at a fitting moment.`;
+  if (isAway(store.campaign, hero.id)) return `${name} has enough XP to level up; the level-up waits until ${name}'s player is back.`;
+  if (shared && !shared.playsHere(hero.id)) return PLAYED_ELSEWHERE.levelUpReady(name);
+  return `${name} has enough XP to level up: call level_up with hero "${name}" at a fitting moment.`;
 }
 
 /** Result shape of the engine's pure character functions. */

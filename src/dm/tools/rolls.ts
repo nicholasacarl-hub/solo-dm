@@ -43,6 +43,8 @@ import {
   logTool,
   mutateCharacter,
   ok,
+  PLAYED_ELSEWHERE,
+  playedElsewhere,
   requireCampaign,
   requireCharacter,
   ToolInputError,
@@ -277,12 +279,15 @@ function magicWeaponNote(c: Character, input: PlayerRollRequest, request: Player
 /**
  * Roll for the hero per the campaign's roll mode, log the roll card, and return the result.
  * Applies the sheet first (conditions, armor, traits, Luck, critical range — engine rollSituation).
+ * Shared campaigns: the app rolls for a hero played on the other device (T1), whose death saving throw waits (T3).
  */
 export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollRequest): Promise<PlayerRollOutcome> {
   const store = ctx.deps.store();
   const campaign = requireCampaign(store);
   const character = requireCharacter(store);
   const prepared = prepareRequest(character, input);
+  const elsewhere = playedElsewhere(ctx, character);
+  if (elsewhere && prepared.rollType === 'death-save') throw new ToolInputError(PLAYED_ELSEWHERE.deathSave(heroName(character)));
   const d20 = D20_TYPES.has(prepared.rollType);
   const situation = rollSituation(character, prepared);
   const request: PlayerRollRequest = d20 ? { ...prepared, advantage: combineAdvantage(prepared.advantage, situation) } : prepared;
@@ -304,9 +309,12 @@ export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollReque
   }
 
   // A roll without dice (an Unarmed Strike's flat 1 + STR) has nothing to roll and no die for Heroic Inspiration.
-  const auto = campaign.settings.playerRollMode === 'auto' || (!d20 && !rollsADie(request.expression ?? '1d20'));
+  // The hero's player isn't at this device: the app rolls instead of the dialog (with 'auto' it rolls anyway).
+  const byApp = elsewhere && campaign.settings.playerRollMode !== 'auto';
+  const auto = campaign.settings.playerRollMode === 'auto' || byApp || (!d20 && !rollsADie(request.expression ?? '1d20'));
   const rolled = auto ? { result: rollLocally(ctx, request, modifier), manual: false } : await rollWithPlayer(ctx, request, modifier, label);
   let result = rolled.result;
+  if (byApp) notes.unshift(PLAYED_ELSEWHERE.rolled(heroName(character)));
 
   if (d20 && situation.luck && result.natural === 1 && !/\bLuck\b/.test(result.breakdown)) {
     if (rolled.manual) {
@@ -337,7 +345,7 @@ export async function performPlayerRoll(ctx: ToolContext, input: PlayerRollReque
   if (request.rollType === 'attack' && result.isCritical && (result.natural ?? 20) < 20) {
     notes.push(`A natural ${result.natural} is a Critical Hit for this hero (wider critical range).`);
   }
-  const purpose = request.reason ? `${label} — ${truncate(request.reason, 60)}` : label;
+  const purpose = `${request.reason ? `${label} — ${truncate(request.reason, 60)}` : label}${byApp ? ' (rolled by the app)' : ''}`;
   await logRoll(ctx, { actor: 'player', purpose, result: forLog(result, request.revealDc), manual: rolled.manual, rollType: request.rollType });
   return { request, label, modifier, result, manual: rolled.manual, notes };
 }

@@ -15,16 +15,21 @@ import { APIConnectionError } from '@anthropic-ai/sdk';
 import { isToldAndAnswered } from '@/engine';
 import { isSeqAnswered } from '@/lib/answered';
 import { heroMoveBlock, pendingPlayerStop } from '@/state/heroMove';
-import { sampleCharacter, sampleMappedCombat, sampleParty, samplePartyCampaign, sampleStopCombat } from '@/test/fixtures';
+import { TurnRefusal, type TurnRequest } from '@/state/shareStore';
+import { sampleCharacter, sampleMappedCombat, sampleParty, samplePartyCampaign, samplePartyCombat, sampleStopCombat } from '@/test/fixtures';
+import { DEFAULT_IMAGE_SETTINGS, DEFAULT_SETTINGS, MODELS } from '@/types';
 import type { BattleMap, CombatState, DmLogEntry, PlayerLogEntry, TranscriptMessage, TurnMove } from '@/types';
 import { MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES } from './agent';
 import { resetDmDeps } from './deps';
-import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS } from './prompts';
+import { describeError } from './errors';
+import { illustrationsSection } from './modes';
+import { DM_INSTRUCTIONS, MAGIC_WEAPON_RULE, PARTY_INSTRUCTIONS, SHARED_INSTRUCTIONS } from './prompts';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { canRegenerate } from './index';
 import { DmSessionController, isMagicWeaponsNote, LATE_MOVES_NOTE, magicWeaponsNote, MAGIC_WEAPONS_NOTE, openingRequest, parseNotices, WRAP_UP_REQUEST } from './session';
 import { systemNotes } from './transcript';
 import { fakeDice } from './testing/fakeEngine';
+import { fakeSharedTable, type FakeSharedOptions } from './testing/fakeShared';
 import { autoRespond } from './testing/fakeStore';
 import { answerRolls, NO_IMAGE_KEY, setupHarness, type Harness, type HarnessOptions } from './testing/harness';
 
@@ -1232,5 +1237,367 @@ describe('two heroes: whose words, whose move (party batch 1)', () => {
     const dm = h.s().log.at(-1) as DmLogEntry;
     expect(dm).toMatchObject({ kind: 'dm', text: 'The fog thickens.', choices: ['Wait'] });
     expect(dm).not.toHaveProperty('next');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Two devices (party batch 2): the turn inside a run, recovery on arrival, the heroes played here
+// ---------------------------------------------------------------------------
+
+describe('two devices: the turn inside a run (party batch 2, B1 to B4)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  const MIRA = 'char-1';
+  const LINNET = 'char-2';
+  const OTHER_TURN: TurnRequest = { kind: 'other', hero: null, words: '' };
+  const S8 = 'Add your Anthropic API key in Settings first: in a shared campaign, the device that sends runs the DM with its own key.';
+  const offline = () => ({ error: new APIConnectionError({ message: 'offline' }) });
+
+  /** Mira Voss seated on this device, Linnet Corbie on the other; `table` sets the fake's options (read when used). */
+  function shared(opts: HarnessOptions & { table?: FakeSharedOptions } = {}) {
+    const { table: tableOptions, ...rest } = opts;
+    const options: FakeSharedOptions = { seat: MIRA, playsHere: (id) => id === MIRA, ...tableOptions };
+    const fake = fakeSharedTable(options);
+    const h = setupHarness({
+      withSession: true,
+      ...rest,
+      campaign: { party: SEATS, ...rest.campaign },
+      state: { party: sampleParty(), ...rest.state },
+      shared: fake.table,
+    });
+    return { ...h, table: fake.table, calls: fake.calls, options };
+  }
+  const forget = (calls: { take: TurnRequest[]; finish: (string | null)[] }) => {
+    calls.take.length = 0;
+    calls.finish.length = 0;
+  };
+  const errors = (h: Harness) => h.s().log.filter((e) => e.kind === 'error');
+  /** The last player turn's words as sent. */
+  const lastWords = (h: Harness) => {
+    const turn = h.s().transcript.findLast((m) => m.param.role === 'user');
+    const texts = turn ? blocksOf(turn.param).flatMap((b) => (b.type === 'text' ? [b.text] : [])) : [];
+    return texts.at(-1);
+  };
+
+  it("refuses a run this device can't start before anything changes: not busy, no status, no turn taken", async () => {
+    const h = shared({ table: { cannotRun: S8 } });
+    const before = h.s().dm;
+    let busy = false;
+    const unsubscribe = h.store.subscribe(() => {
+      busy ||= h.controller.isBusy();
+    });
+    const sending = h.controller.sendPlayerMessage('I wave.', MIRA);
+    await expect(sending).rejects.toBeInstanceOf(TurnRefusal);
+    await expect(sending).rejects.toThrow(S8);
+    await expect(h.controller.retry()).rejects.toThrow(S8);
+    await expect(h.controller.endSession()).rejects.toThrow(S8);
+    unsubscribe();
+    expect(h.s().dm).toBe(before);
+    expect(busy).toBe(false);
+    expect(h.calls).toEqual({ take: [], finish: [] });
+    expect(h.s().log).toEqual([]);
+    expect(h.s().transcript).toEqual([]);
+    expect(h.client.requests).toEqual([]);
+  });
+
+  it('takes the turn once busy, with the status saying so, before anything is written; the X-card asks with xCard', async () => {
+    const h = shared({ steps: [end('The lantern steadies.')] });
+    const seen: unknown[] = [];
+    h.options.take = async () => {
+      const s = h.s();
+      seen.push({ phase: s.dm.phase, activity: s.dm.activity, busy: h.controller.isBusy(), log: s.log.length, transcript: s.transcript.length });
+    };
+    const cannotRun = vi.spyOn(h.table, 'cannotRun');
+    await h.controller.sendPlayerMessage('I steady the lantern.', MIRA);
+    expect(seen).toEqual([{ phase: 'thinking', activity: 'Checking GitHub for the latest move…', busy: true, log: 0, transcript: 0 }]);
+    expect(h.calls.take).toEqual([{ kind: 'message', hero: MIRA, words: 'I steady the lantern.' }]);
+    expect(cannotRun).toHaveBeenLastCalledWith({ xCard: false });
+    expect(h.s().log.map((e) => e.kind)).toEqual(['player', 'dm']);
+    expect(h.s().dm).toMatchObject({ phase: 'idle', activity: null });
+
+    // The X-card speaks for the table: no hero, no words in the turn, and its veil (`first`) runs after the take.
+    const order: string[] = [];
+    h.options.take = async (turn) => {
+      order.push(`take ${turn.kind}`);
+    };
+    h.client.push(end('The scene moves on.'));
+    await h.controller.sendPlayerMessage('[X-card] Skip that scene.', LINNET, {
+      first: async () => {
+        order.push('first');
+      },
+    });
+    expect(order).toEqual(['take xcard', 'first']);
+    expect(h.calls.take.at(-1)).toEqual({ kind: 'xcard', hero: null, words: '' });
+    expect(cannotRun).toHaveBeenLastCalledWith({ xCard: true });
+  });
+
+  it("publishes the move as the run ends, with whose move is next: the log's, the fight's turn first, never an away hero", async () => {
+    const h = shared({ steps: [end('The door gives.\n\n```choices Linnet Corbie\nGo in\n```')] });
+    await h.controller.sendPlayerMessage('I push the door.', MIRA);
+    expect(h.calls.finish).toEqual([LINNET]);
+
+    // Either hero may act: nobody named.
+    h.client.push(end('The hall is quiet.\n\n```choices\nListen\n```'));
+    await h.controller.sendPlayerMessage('We wait.', MIRA);
+    expect(h.calls.finish).toEqual([LINNET, null]);
+
+    // Linnet Corbie's turn in the fight wins over the DM naming Mira Voss.
+    const fight = shared({ state: { party: sampleParty(), combat: { ...samplePartyCombat(), turnIndex: 1 } }, steps: [end('Steel rings.\n\n```choices Mira Voss\n```')] });
+    await fight.controller.sendPlayerMessage('I parry.', MIRA);
+    expect(fight.calls.finish).toEqual([LINNET]);
+
+    // An away hero never has the move.
+    const away = shared({ campaign: { party: [SEATS[0], { ...SEATS[1], away: true }] }, steps: [end('The tide turns.\n\n```choices Linnet Corbie\n```')] });
+    await away.controller.sendPlayerMessage('I wait for the tide.', MIRA);
+    expect(away.calls.finish).toEqual([MIRA]);
+
+    // Nothing loaded: null.
+    const empty = shared({ withSession: false, state: { campaign: null } });
+    await empty.controller.retry();
+    expect(empty.calls).toEqual({ take: [OTHER_TURN], finish: [null] });
+  });
+
+  it("publishes after a failure too, its error entry naming whose device failed (S15); this device's status shows the error alone", async () => {
+    const h = shared({ steps: [offline()] });
+    await h.controller.sendPlayerMessage('I push the door.', MIRA);
+    const friendly = describeError(new APIConnectionError({ message: 'offline' }));
+    expect(errors(h)).toEqual([expect.objectContaining({ text: `On Mira Voss's device: ${friendly.text}`, retryable: friendly.retryable })]);
+    expect(h.s().dm).toMatchObject({ phase: 'error', error: friendly.text, retryable: friendly.retryable });
+    // The unanswered words are the move: Mira Voss's.
+    expect(h.calls.finish).toEqual([MIRA]);
+
+    // Not shared: the entry is the error alone, as before.
+    const solo = setupHarness({ withSession: true, steps: [offline()] });
+    await solo.controller.sendPlayerMessage('I push the door.');
+    expect(errors(solo)).toEqual([expect.objectContaining({ text: friendly.text })]);
+  });
+
+  it('publishes after Stop once the turn was taken, and nothing at all after another device took it', async () => {
+    const long = 'A hooded figure waits beyond the door, a knife in one hand and something worse in the other.';
+    const stopped = shared();
+    stopped.client.push({
+      message: end(long),
+      stream: {
+        chunkSize: 6,
+        beforeEvent: (index) => {
+          if (index === 4) stopped.controller.cancel();
+        },
+      },
+    });
+    await stopped.controller.sendPlayerMessage('I open the door.', MIRA);
+    expect(stopped.calls.finish).toHaveLength(1);
+    expect(stopped.s().log.some((e) => e.kind === 'system' && e.text === NOTES.stopped)).toBe(true);
+
+    const taken = shared();
+    taken.client.push({
+      message: end(long),
+      stream: {
+        chunkSize: 6,
+        beforeEvent: (index) => {
+          if (index === 4) taken.controller.abandonTurn();
+        },
+      },
+    });
+    await taken.controller.sendPlayerMessage('I open the door.', MIRA);
+    expect(taken.calls.finish).toEqual([]);
+    expect(taken.s().dm).toMatchObject({ phase: 'idle', activity: null, error: null });
+    expect(taken.controller.isBusy()).toBe(false);
+    // Nothing of the stopped reply is kept for the DM: no text-only answer, no stop note.
+    expect(taken.s().transcript.map((m) => m.param.role)).toEqual(['user']);
+    expect(taken.s().log.some((e) => e.kind === 'system' && e.text === NOTES.stopped)).toBe(false);
+  });
+
+  it("abandonTurn() also closes a dialog waiting for this device's player", async () => {
+    const h = shared({
+      campaignSettings: { playerRollMode: 'prompt' },
+      steps: [makeMessage([toolUseBlock('toolu_roll', 'request_player_roll', { hero: 'Mira Voss', roll_type: 'skill', skill: 'perception', reason: 'Listen' })], 'tool_use')],
+    });
+    autoRespond(h.store, () => {
+      queueMicrotask(() => h.controller.abandonTurn());
+      return null;
+    });
+    await h.controller.sendPlayerMessage('I listen at the door.', MIRA);
+    expect(h.s().interaction).toBeNull();
+    expect(h.calls.finish).toEqual([]);
+    expect(h.s().dm.phase).toBe('idle');
+    expect(h.client.requests).toHaveLength(1);
+  });
+
+  it('hands a refused take to the caller: no error entry, idle again, nothing published', async () => {
+    const HELD = 'The DM is answering right now. Try again when that answer arrives.';
+    const h = shared({
+      table: {
+        take: async () => {
+          throw new TurnRefusal(HELD);
+        },
+      },
+    });
+    const sending = h.controller.sendPlayerMessage('I wave.', MIRA);
+    await expect(sending).rejects.toBeInstanceOf(TurnRefusal);
+    await expect(sending).rejects.toThrow(HELD);
+    expect(h.s().log).toEqual([]);
+    expect(h.s().dm).toMatchObject({ phase: 'idle', activity: null, error: null, retryable: false });
+    expect(h.calls.finish).toEqual([]);
+    expect(h.client.requests).toEqual([]);
+    expect(h.controller.isBusy()).toBe(false);
+  });
+
+  it("starts a session with this device's request settings frozen on it, the two-device instructions and pictures off", async () => {
+    const other = MODELS.find((m) => m.id !== DEFAULT_SETTINGS.model)!.id;
+    const h = shared({
+      withSession: false,
+      settings: {
+        model: other,
+        effort: 'high',
+        thinkingDisplay: 'updates',
+        cacheTtl: '5m',
+        useFallbacks: false,
+        maxTokens: 9000,
+        images: { ...DEFAULT_IMAGE_SETTINGS, openaiApiKey: 'sk-openai-TEST-ONLY', frequency: 'moments' },
+      },
+      images: { available: () => ({ ok: true }) },
+      steps: [end('Two lanterns flicker on the pier.'), end('The tide rises.')],
+    });
+    await h.controller.beginOrResume();
+    const session = h.s().activeSession!;
+    expect(session.request).toEqual({ model: other, effort: 'high', thinkingDisplay: 'updates', cacheTtl: '5m', useFallbacks: false });
+    expect(session.model).toBe(other);
+    expect(session.systemPrompt.startsWith(SHARED_INSTRUCTIONS)).toBe(true);
+    expect(session.systemPrompt).toContain(`\n${illustrationsSection('shared')}\n`);
+    expect(h.calls.take).toEqual([OTHER_TURN]);
+
+    // This device's settings change; the session's requests don't, except max tokens, and no pictures note is sent.
+    Object.assign(h.settings, { model: DEFAULT_SETTINGS.model, effort: 'low', thinkingDisplay: 'omitted', cacheTtl: '1h', useFallbacks: true, maxTokens: 7000 });
+    h.settings.images = { ...DEFAULT_IMAGE_SETTINGS, frequency: 'off' };
+    await h.controller.sendPlayerMessage('I look around.', MIRA);
+    const [first, second] = h.client.requests;
+    expect(second.model).toBe(other);
+    expect([first.max_tokens, second.max_tokens]).toEqual([9000, 7000]);
+    expect({ ...second, messages: [], max_tokens: 0 }).toEqual({ ...first, messages: [], max_tokens: 0 });
+    expect(JSON.stringify(h.s().transcript)).not.toContain('Setting update — Illustrations');
+
+    // Not shared: no frozen settings, the one-hero instructions, as before.
+    const solo = setupHarness({ steps: [end('The fog parts.')] });
+    await solo.controller.beginOrResume();
+    expect(solo.s().activeSession).not.toHaveProperty('request');
+    expect(solo.s().activeSession?.systemPrompt.startsWith(DM_INSTRUCTIONS)).toBe(true);
+  });
+
+  it("refuses a hero played on the other device (S1); the fallbacks speak only as a hero played here", async () => {
+    const h = shared({ steps: [end('The fog thickens.')] });
+    const sending = h.controller.sendPlayerMessage('I wave.', LINNET);
+    await expect(sending).rejects.toBeInstanceOf(TurnRefusal);
+    await expect(sending).rejects.toThrow('Linnet Corbie is played on the other device. Speak as Mira Voss, or turn on Both here.');
+    expect(h.calls).toEqual({ take: [], finish: [] });
+    expect(h.s().log).toEqual([]);
+
+    // No hero named, with Linnet Corbie in focus: Mira Voss speaks.
+    h.s().focusHero(LINNET);
+    await h.controller.sendPlayerMessage('I wave.');
+    expect(h.calls.take).toEqual([{ kind: 'message', hero: MIRA, words: 'I wave.' }]);
+    expect(lastWords(h)).toBe('<player hero="Mira Voss">I wave.</player>');
+
+    // Both here: this device plays either hero.
+    h.options.playsHere = () => true;
+    h.client.push(end('The fog lifts.'));
+    await h.controller.sendPlayerMessage('I wave back.', LINNET);
+    expect(h.calls.take.at(-1)).toEqual({ kind: 'message', hero: LINNET, words: 'I wave back.' });
+    expect(lastWords(h)).toBe('<player hero="Linnet Corbie">I wave back.</player>');
+  });
+
+  it('Retry takes the turn first, then removes the failed attempt and answers', async () => {
+    const h = shared({ steps: [offline(), end('The door gives.')] });
+    await h.controller.sendPlayerMessage('I push the door.', MIRA);
+    expect(errors(h)).toHaveLength(1);
+    forget(h.calls);
+    const atTake: number[] = [];
+    h.options.take = async () => {
+      atTake.push(errors(h).length);
+    };
+    await h.controller.retry();
+    expect(atTake).toEqual([1]);
+    expect(h.calls.take).toEqual([OTHER_TURN]);
+    expect(errors(h)).toHaveLength(0);
+    expect(h.client.requests).toHaveLength(2);
+    expect(h.calls.finish).toHaveLength(1);
+    expect(h.s().dm.phase).toBe('idle');
+  });
+
+  it('Retry drops a failure that is no longer the newest entry: the other device moved since', async () => {
+    const h = shared({ steps: [offline()] });
+    await h.controller.sendPlayerMessage('I push the door.', MIRA);
+    // As an applied move from the other device leaves it: the reply, and its narration after the error.
+    await h.s().appendTranscript([{ role: 'assistant', content: [{ type: 'text', text: 'Linnet Corbie holds the door open.' }] }]);
+    await h.s().appendLog({ kind: 'dm', text: 'Linnet Corbie holds the door open.' });
+    forget(h.calls);
+    await h.controller.retry();
+    expect(h.calls.take).toEqual([OTHER_TURN]);
+    expect(h.client.requests).toHaveLength(1);
+    expect(errors(h)).toHaveLength(1);
+    expect(h.s().dm.phase).toBe('idle');
+  });
+
+  it('never runs the demo DM at a shared table, even with the demo on: the client is asked for', async () => {
+    const h = shared({ settings: { mockMode: true }, steps: [end('The fog parts.')] });
+    await h.controller.sendPlayerMessage('I look around.', MIRA);
+    expect(h.client.requests).toHaveLength(1);
+    // Not shared: the demo DM answers, as before.
+    const solo = setupHarness({ withSession: true, settings: { mockMode: true }, campaignSettings: { playerRollMode: 'auto' } });
+    await solo.controller.sendPlayerMessage('I look around.');
+    expect(solo.client.requests).toHaveLength(0);
+    expect(solo.s().log.some((e) => e.kind === 'dm')).toBe(true);
+  });
+
+  describe('arriving at the table: beginOrResume({ arrival: true }) (B3)', () => {
+    /** A shared table whose last turn failed on this device (as a closed tab leaves it): the DM owes a reply. */
+    async function owed(table: FakeSharedOptions = {}) {
+      const h = shared({ table, steps: [offline()] });
+      await h.controller.sendPlayerMessage('I push the door.', MIRA);
+      forget(h.calls);
+      return h;
+    }
+
+    it("does nothing unless this device holds the turn: no session start, no answer", async () => {
+      const h = await owed();
+      await new DmSessionController().beginOrResume({ arrival: true });
+      expect(h.calls).toEqual({ take: [], finish: [] });
+      expect(h.client.requests).toHaveLength(1);
+
+      const fresh = shared({ withSession: false });
+      await new DmSessionController().beginOrResume({ arrival: true });
+      expect(fresh.s().activeSession).toBeNull();
+      expect(fresh.calls).toEqual({ take: [], finish: [] });
+    });
+
+    it('answers the reply it owes when it holds the turn, then publishes', async () => {
+      const h = await owed({ holds: true });
+      h.client.push(end('The door gives.\n\n```choices Linnet Corbie\n```'));
+      await new DmSessionController().beginOrResume({ arrival: true });
+      expect(h.calls).toEqual({ take: [OTHER_TURN], finish: [LINNET] });
+      expect(h.client.requests).toHaveLength(2);
+      expect(h.s().transcript.at(-1)?.param.role).toBe('assistant');
+    });
+
+    it("only releases the turn when it can't run here or nothing is owed", async () => {
+      const blocked = await owed({ holds: true });
+      blocked.options.cannotRun = S8;
+      await new DmSessionController().beginOrResume({ arrival: true });
+      expect(blocked.calls).toEqual({ take: [], finish: [MIRA] });
+      expect(blocked.client.requests).toHaveLength(1);
+
+      const answered = shared({ steps: [end('The door gives.')] });
+      await answered.controller.sendPlayerMessage('I push the door.', MIRA);
+      forget(answered.calls);
+      answered.options.holds = true;
+      await new DmSessionController().beginOrResume({ arrival: true });
+      expect(answered.calls).toEqual({ take: [], finish: [null] });
+      expect(answered.client.requests).toHaveLength(1);
+    });
+
+    it('without a table, arrival is beginOrResume as before', async () => {
+      const h = setupHarness({ steps: [end('The fog parts.')] });
+      await h.controller.beginOrResume({ arrival: true });
+      expect(h.s().activeSession?.number).toBe(1);
+      expect(h.client.requests).toHaveLength(1);
+    });
   });
 });

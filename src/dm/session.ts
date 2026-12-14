@@ -11,15 +11,17 @@
 import type { BetaMessageParam, BetaTextBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import type { DmStatus, GameStore } from '@/state/gameStore';
 import { heroName, isAway, magicWeaponAttackLines, stampMapTold } from '@/engine';
+import { loggedMoveId, turnHeroId, whoseMove } from '@/engine/whoseMove';
 import { freezeAnswered, isSeqAnswered, SEEN_SEQ } from '@/lib/answered';
-import type { Campaign, Character, Session, TranscriptMessage, UsageTotals } from '@/types';
+import { TurnRefusal, type SharedTable, type TurnRequest } from '@/state/shareStore';
+import type { AppSettings, Campaign, Character, Session, SessionRequest, TranscriptMessage, UsageTotals } from '@/types';
 import { AgentFailure, answerUnfinishedToolCalls, MAX_ITERATIONS, MAX_MAPPED_ITERATIONS, NOTES, runAgentLoop, type LoopResult } from './agent';
 import { deps as currentDeps, type DmDeps } from './deps';
-import { describeError, isAbortError } from './errors';
+import { describeError, isAbortError, TURN_TAKEN } from './errors';
 import { mapNote, mapStateLines, newSinceText } from './mapText';
 import { createMockClient } from './mock';
 import { battleMapsMode, illustrationMode, isModeNotice, modeNotices, modesTold, transformationsMode, type TableModes } from './modes';
-import { isXCard, parseWrapUp, partyTurnText, playerTextForModel } from './narration';
+import { isOoc, isXCard, parseWrapUp, partyTurnText, playerTextForModel } from './narration';
 import { buildSystemPrompt, MAGIC_WEAPON_RULE } from './prompts';
 import { buildGameState } from './state';
 import { READ_ONLY_TOOLS } from './tools/definitions';
@@ -143,9 +145,22 @@ const zeroUsage = (): UsageTotals => ({
   estimatedCostUsd: 0,
 });
 
+/** A shared campaign's request settings, frozen on its session when it starts: this device's at that moment (B1). */
+function frozenRequest(settings: AppSettings): SessionRequest {
+  const { model, effort, thinkingDisplay, cacheTtl, useFallbacks } = settings;
+  return { model, effort, thinkingDisplay, cacheTtl, useFallbacks };
+}
+
 const BUSY = 'The DM is still working on the last turn. Wait for it to finish, or press Stop.';
 
 const IDLE: Partial<DmStatus> = { phase: 'idle', activity: null, error: null, retryable: false };
+
+/** Shared campaigns (S16): the status while the turn is taken, and while the move is published. */
+const TAKING_TURN = 'Checking GitHub for the latest move…';
+const SAVING_FOR_BOTH = 'Saving for both players…';
+
+/** The turn of a run that isn't a player's message or the X-card (a session start, Retry, Regenerate, the recap). */
+const OTHER_TURN: TurnRequest = { kind: 'other', hero: null, words: '' };
 
 /** How long a new request waits for a stopped run to unwind before reporting BUSY. */
 const SETTLE_TIMEOUT_MS = 10_000;
@@ -184,14 +199,34 @@ async function libraryImports(d: DmDeps): Promise<{ id: string; name: string }[]
 
 /**
  * Two heroes: the hero whose player sends `words` (by id, else the hero in focus, else the first); null with one hero
- * and for the X-card, which speaks for the table. An away hero can't speak.
+ * and for the X-card, which speaks for the table. An away hero can't speak. Shared campaigns: only a hero played on
+ * this device speaks (another's id is refused with S1, and the fallbacks skip it); with none, the words speak for the
+ * table.
  */
-function speakingHero(store: GameStore, heroId: string | undefined, words: string): Character | null {
+function speakingHero(store: GameStore, heroId: string | undefined, words: string, table: SharedTable | null): Character | null {
   if (store.party.length < 2 || isXCard(words)) return null;
-  const hero = store.party.find((h) => h.id === heroId) ?? store.party.find((h) => h.id === store.character?.id) ?? store.party[0];
+  const here = (h: Character) => table === null || table.playsHere(h.id);
+  const asked = store.party.find((h) => h.id === heroId);
+  if (asked && table && !here(asked)) throw new TurnRefusal(playedOnOtherDevice(store, asked, table));
+  const hero = asked ?? store.party.find((h) => h.id === store.character?.id && here(h)) ?? store.party.find(here);
+  if (!hero) return null;
   const name = heroName(hero);
   if (isAway(store.campaign, hero.id)) throw new Error(`${name} is away: bring ${name} back in the Party section first.`);
   return hero;
+}
+
+/** S1: "Rook is played on the other device. Speak as Ash, or turn on Both here." (Ash: this device's seat). */
+function playedOnOtherDevice(store: GameStore, hero: Character, table: SharedTable): string {
+  const mine = store.party.find((h) => h.id === table.seat) ?? store.party.find((h) => table.playsHere(h.id));
+  const lead = `${heroName(hero)} is played on the other device.`;
+  return mine ? `${lead} Speak as ${heroName(mine)}, or turn on Both here.` : lead;
+}
+
+/** Whose move after this one (head.next): the fight's turn, else the log's, never an away or dead hero (A9). */
+function nextMove(s: GameStore): string | null {
+  if (!s.campaign) return null;
+  const logged = loggedMoveId(s.log, s.party, isOoc);
+  return whoseMove(s.party, s.campaign.party, turnHeroId(s.combat), logged)?.hero.id ?? null;
 }
 
 /** The run in progress: its abort switch, and a promise that settles once it has fully unwound. */
@@ -222,10 +257,17 @@ export class DmSessionController {
    * ('idle' or 'error') is published only after the run has fully unwound and `busy` is false, so a
    * caller that waits for the DM to go idle (the X-card, Send right after Stop) can always start
    * the next turn.
+   *
+   * Shared campaigns (B2): a run this device can't start is refused before anything changes; the run takes the turn
+   * first and, once it holds it, publishes the move and releases the turn as it ends, failed or stopped too, unless
+   * another device took the turn (TURN_TAKEN: nothing of the run is kept or published). A refusal reaches the caller.
    */
-  private async run(op: Operation, retry: Operation): Promise<void> {
+  private async run(op: Operation, retry: Operation, turn: TurnRequest = OTHER_TURN): Promise<void> {
     await this.settleStopped();
     if (this.busy) throw new Error(BUSY);
+    const table = this.d.shared?.() ?? null;
+    const why = table?.cannotRun({ xCard: turn.kind === 'xcard' }) ?? null;
+    if (why) throw new TurnRefusal(why);
     this.busy = true;
     const controller = new AbortController();
     let unwound!: () => void;
@@ -234,21 +276,38 @@ export class DmSessionController {
     });
     this.current = { controller, done };
     // Busy from the first moment: never 'idle' (or a stale 'error') while a run is in progress.
-    this.d.store().setDmStatus({ phase: 'thinking', activity: null, error: null, retryable: false });
+    this.d.store().setDmStatus({ phase: 'thinking', activity: table ? TAKING_TURN : null, error: null, retryable: false });
     let status: Partial<DmStatus> | null = null;
+    let refused: TurnRefusal | null = null;
+    let took = false;
     try {
+      if (table) {
+        await table.take(turn, controller.signal);
+        took = true;
+        this.d.store().setDmStatus({ activity: null });
+      }
       await op(controller.signal);
       this.failure = null;
       status = IDLE;
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err)) status = IDLE;
-      else status = await this.recordFailure(err, retry);
+      if (err instanceof TurnRefusal) {
+        refused = err;
+        status = IDLE;
+      } else if (controller.signal.aborted || isAbortError(err)) status = IDLE;
+      else status = await this.recordFailure(err, retry, table);
     } finally {
+      // Never waits on the run itself: finish() returns 'lost' at once while a lost turn's listeners run (A10).
+      if (table && took && controller.signal.reason !== TURN_TAKEN) {
+        this.d.store().setDmStatus({ activity: SAVING_FOR_BOTH });
+        const s = this.d.store();
+        await table.finish(nextMove(s)).catch((e: unknown) => console.error('[dm] finish', e));
+      }
       this.busy = false;
       if (this.current?.controller === controller) this.current = null;
       if (status) this.d.store().setDmStatus(status);
       unwound();
     }
+    if (refused) throw refused;
   }
 
   /**
@@ -266,15 +325,20 @@ export class DmSessionController {
     }
   }
 
-  /** Log the failure (with Retry) and return the status to publish once the run has unwound. */
-  private async recordFailure(err: unknown, retry: Operation): Promise<Partial<DmStatus>> {
+  /**
+   * Log the failure (with Retry) and return the status to publish once the run has unwound. Shared campaigns: the
+   * entry, which both players read, says whose device failed (S15); this device's status bar shows the error alone.
+   */
+  private async recordFailure(err: unknown, retry: Operation, table: SharedTable | null = null): Promise<Partial<DmStatus>> {
     const cause = err instanceof AgentFailure ? err.error : err;
     const partial = err instanceof AgentFailure ? err.partialLogIds : [];
     const friendly = describeError(cause);
     const store = this.d.store();
     const logIds = [...partial];
+    const seated = table ? store.party.find((h) => h.id === table.seat) : undefined;
+    const text = seated ? `On ${heroName(seated)}'s device: ${friendly.text}` : friendly.text;
     try {
-      if (store.campaign) logIds.push((await store.appendLog({ kind: 'error', text: friendly.text, retryable: friendly.retryable })).id);
+      if (store.campaign) logIds.push((await store.appendLog({ kind: 'error', text, retryable: friendly.retryable })).id);
     } catch {
       // The status bar still shows the error.
     }
@@ -284,7 +348,8 @@ export class DmSessionController {
 
   private loop(signal: AbortSignal, mode: 'play' | 'ending' = 'play', waitingText?: string): Promise<LoopResult> {
     const d = this.d;
-    const client = d.settings().mockMode ? createMockClient(d) : d.client();
+    // A shared run never uses the demo DM, not even for the X-card (B1).
+    const client = d.settings().mockMode && !d.shared?.() ? createMockClient(d) : d.client();
     // A mapped round moves every creature before it acts: more requests while the fight is on a battle map (D52).
     // Read before every request, so a map set up mid-turn raises the cap; it never drops within a run, so the DM
     // still gets to narrate after end_combat or update_map remove late in a long enemy phase.
@@ -406,11 +471,14 @@ export class DmSessionController {
     return this.logSinceLastTurn().some((e) => e.kind === 'system' && e.text === NOTES.stopped);
   }
 
-  /** The transformations and battle-maps rules and the illustrations setting as they stand now. */
+  /**
+   * The transformations and battle-maps rules and the illustrations setting as they stand now. A shared campaign's
+   * pictures are always off ('shared', B6), so its mode never changes and no illustrations note is sent in one.
+   */
   private currentModes(campaign: Campaign): TableModes {
     return {
       transformations: transformationsMode(campaign.settings),
-      illustrations: illustrationMode(this.d.settings(), this.d.images.available),
+      illustrations: this.d.shared?.() ? 'shared' : illustrationMode(this.d.settings(), this.d.images.available),
       battleMaps: battleMapsMode(campaign.settings),
     };
   }
@@ -531,6 +599,9 @@ export class DmSessionController {
     const s = d.store();
     const current = s.campaign ?? campaign;
     const number = current.sessionCount + 1;
+    // Shared campaigns freeze the request settings on the session, so both devices send the same bytes (B1).
+    const table = d.shared?.() ?? null;
+    const request = table ? frozenRequest(d.settings()) : null;
     const systemPrompt = buildSystemPrompt({
       campaign: current,
       character: s.character,
@@ -544,13 +615,14 @@ export class DmSessionController {
       librarySources: imports,
       illustrations: this.currentModes(current).illustrations,
       heroes: s.party,
+      shared: table !== null,
     });
     const session: Session = {
       id: d.newId(),
       campaignId: campaign.id,
       number,
       status: 'active',
-      model: d.settings().model,
+      model: request ? request.model : d.settings().model,
       systemPrompt,
       startedAt: d.now(),
       endedAt: null,
@@ -558,6 +630,7 @@ export class DmSessionController {
       dmNotes: null,
       usage: zeroUsage(),
       contextTokens: 0,
+      ...(request ? { request } : {}),
     };
     await d.store().startSession(session);
     await d.store().appendLog({ kind: 'session', event: 'start', sessionNumber: number });
@@ -567,11 +640,14 @@ export class DmSessionController {
     await this.loop(signal, 'play', number === 1 ? 'The DM is setting the scene…' : 'The DM is recalling the story so far…');
   }
 
-  async beginOrResume(_opts: { arrival?: boolean } = {}): Promise<void> {
+  async beginOrResume(opts: { arrival?: boolean } = {}): Promise<void> {
     const store = this.d.store();
     if (!store.campaign) throw new Error('No campaign is loaded.');
     await this.settleStopped();
     if (this.busy) return;
+    // A shared campaign never starts a session or answers anything on arrival: the other device may hold the turn.
+    const table = this.d.shared?.() ?? null;
+    if (table && opts.arrival) return this.recoverTurn(table);
     // An active session needs nothing — unless its opening never got a reply (the page reloaded or
     // the table closed mid-opening). Other unanswered turns wait for Retry or the player's next words.
     if (store.activeSession && !this.openingUnanswered()) return;
@@ -582,11 +658,26 @@ export class DmSessionController {
     await this.run(op, op);
   }
 
+  /** Arriving at a shared table: finish this device's own unfinished turn (a closed tab or a crash), nothing else. */
+  private async recoverTurn(table: SharedTable): Promise<void> {
+    if (!table.holds()) return;
+    const transcript = this.d.store().transcript;
+    if (table.cannotRun({ xCard: false }) !== null || !owesReply(transcript) || this.lastTurnRefused()) {
+      await table.finish(nextMove(this.d.store()));
+      return;
+    }
+    const op: Operation = (signal) => this.respondToTranscript(signal);
+    await this.run(op, op); // take() returns at once: this device holds the turn
+  }
+
   async sendPlayerMessage(text: string, heroId?: string, opts: { first?: () => Promise<void> } = {}): Promise<void> {
     const words = text.trim();
     if (!words) return;
     if (!this.d.store().campaign) throw new Error('No campaign is loaded.');
-    const hero = speakingHero(this.d.store(), heroId, words);
+    const hero = speakingHero(this.d.store(), heroId, words, this.d.shared?.() ?? null);
+    // Shared campaigns: the turn this run takes (the X-card's carries no words). Unused otherwise.
+    const xCard = isXCard(words);
+    const turn: TurnRequest = { kind: xCard ? 'xcard' : 'message', hero: hero?.id ?? null, words: xCard ? '' : words };
     await this.run(
       async (signal) => {
         await opts.first?.();
@@ -607,6 +698,7 @@ export class DmSessionController {
         await this.loop(signal);
       },
       (signal) => this.respondToTranscript(signal),
+      turn,
     );
   }
 
@@ -636,6 +728,7 @@ export class DmSessionController {
   async retry(): Promise<void> {
     await this.settleStopped();
     if (this.busy) throw new Error(BUSY);
+    if (this.d.shared?.()) return this.retryShared();
     const store = this.d.store();
     const failure = this.failure;
     if (failure) {
@@ -650,10 +743,55 @@ export class DmSessionController {
       return;
     }
     if (!owesReply(store.transcript)) return;
-    const staleError = [...store.log].reverse().find((e) => e.sessionId === store.activeSession?.id && (e.kind === 'error' || e.kind === 'dm' || e.kind === 'player'));
-    if (staleError?.kind === 'error') await store.removeLog([staleError.id]);
+    await this.removeStaleError();
     const op: Operation = (signal) => this.respondToTranscript(signal);
     await this.run(op, op);
+  }
+
+  /**
+   * Retry at a shared table (B4): all of it runs inside one turn, so the log removals come after the take (a write
+   * before it would race the turn). The failure in memory counts only while its error entry is still the session's
+   * newest log entry; otherwise the other device has moved since, and the transcript decides, as after a reload.
+   */
+  private async retryShared(): Promise<void> {
+    const failure = this.failure;
+    const startOrAnswer: Operation = async (signal) => {
+      if (this.d.store().activeSession) await this.respondToTranscript(signal);
+      else await this.startSession(signal);
+    };
+    let again: Operation = (signal) => this.respondToTranscript(signal);
+    const op: Operation = async (signal) => {
+      const store = this.d.store();
+      if (failure && this.isNewestEntry(failure.logIds.at(-1))) {
+        if (failure.logIds.length) await store.removeLog(failure.logIds);
+        again = failure.retry;
+        await failure.retry(signal);
+        return;
+      }
+      if (!store.activeSession) {
+        again = startOrAnswer;
+        await startOrAnswer(signal);
+        return;
+      }
+      if (!owesReply(store.transcript)) return;
+      await this.removeStaleError();
+      await this.respondToTranscript(signal);
+    };
+    await this.run(op, (signal) => again(signal));
+  }
+
+  /** Is `id` the newest log entry of the active session (or of the campaign between sessions)? */
+  private isNewestEntry(id: string | undefined): boolean {
+    const store = this.d.store();
+    const sessionId = store.activeSession?.id ?? null;
+    return id !== undefined && store.log.findLast((e) => e.sessionId === sessionId)?.id === id;
+  }
+
+  /** Retry without a failure in memory: the session's error entry goes when it is newer than any words. */
+  private async removeStaleError(): Promise<void> {
+    const store = this.d.store();
+    const staleError = [...store.log].reverse().find((e) => e.sessionId === store.activeSession?.id && (e.kind === 'error' || e.kind === 'dm' || e.kind === 'player'));
+    if (staleError?.kind === 'error') await store.removeLog([staleError.id]);
   }
 
   /** Why the last DM response can't be regenerated right now, or null when it can. */
@@ -729,9 +867,12 @@ export class DmSessionController {
     if (this.busy) store.setDmStatus({ activity: 'Stopping…' });
   }
 
-  /** Shared campaigns: another device took the turn. Stop the run (Part B keeps nothing of it). */
+  /** Shared campaigns: another device took the turn. Stop the run; nothing of it is kept or published. */
   abandonTurn(): void {
-    this.cancel();
+    this.current?.controller.abort(TURN_TAKEN);
+    const store = this.d.store();
+    const pending = store.interaction;
+    if (pending) store.cancelInteraction(pending.id, 'cancelled');
   }
 
   async endSession(): Promise<void> {

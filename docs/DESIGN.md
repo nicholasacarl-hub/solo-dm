@@ -369,6 +369,38 @@ src/state/heroes.ts). At most two heroes; a campaign with one has no `party` key
   is), the sheet panel switches between the heroes, dialogs and log lines name the hero, pictures describe each
   hero they show, and the campaign card and the next-session card offer "Add a second hero".
 
+### Two devices
+
+A campaign can be shared between two devices (src/storage/party, src/state/shareStore.ts). Each device plays its own
+hero; whoever sends a message runs the DM with that device's own key. Nothing changes for a campaign that isn't
+shared: the marker is the device's share record (localStorage `solo-dm:party:<id>`), never the campaign row.
+
+- **The turn log.** One branch per shared campaign (`party-<id>`) in a private repository: `party/head.json` (the
+  turn, whose move, the seats, the build, the books), `party/state.json` (the live scope), `party/turns/…` (the live
+  session's transcript, one file per move, never rewritten) and `party/sessions/…` (each ended session). Every commit
+  is a compare-and-swap on the ref (PATCH with force false). After a failed or unanswered ref update the device reads
+  the ref and decides; it never depends on GitHub's error bodies, and never builds a second commit for the same change.
+- **One answer at a time.** Sending takes the turn (a commit), the DM runs on that device, and the move is published
+  and the turn released in one commit when the run ends. The other device polls (2 s while a turn is held) and
+  applies a new head in one transaction, refreshing the table in place. "Answer here instead…" releases a stuck turn;
+  the X-card takes it at once. A lost move gives the player's words back. A change made outside a run (the sheet, the
+  journal, Away) is published in a commit of its own, only while no turn is held.
+- **Same bytes on both devices.** The system prompt and the request settings (model, effort, thinking display, cache
+  TTL, fallbacks) are frozen on the Session; transcript rows travel and are stored exactly; both devices must run the
+  same build (`head.app`; an older or different build stops until it reloads). Max tokens stays each device's own.
+  Roll back a bad deploy with a revert commit (a new build number), never by re-running an old deploy.
+- **Book text stays on the device.** Every published file replaces each stretch of 32 or more characters that equals
+  a book's text with a pointer (book copy, entry, offsets), and the other device puts the exact text back from its
+  own Library; `head.json`'s few free-text fields are cut before any such stretch. Shorter pieces, and text the app or
+  the DM reworded (a stats line, joined or re-indented lines, a paraphrase), go to the private repository as written.
+  A device without the exact copy applies nothing and says which book it needs; no commit is sent while a book the
+  campaign uses is missing.
+- **A hero not played here.** Rolls and Hit Point Dice for the other device's hero are made by the app (the DM is
+  told so); that hero's death saving throws and level-ups wait for a message from that hero's player ("Level up ready"
+  on that device). Both here lets one device play both heroes for a while.
+- **Left out for now**: pictures (off in shared campaigns), notifications, more than two players, battle maps with
+  two heroes. Sync (cloud saves) leaves shared campaigns alone.
+
 ### Battle map
 
 Fights where positions matter get a square grid (5-ft squares, SRD 5.2.1 "Playing on a Grid"). The campaign's

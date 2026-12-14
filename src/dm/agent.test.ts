@@ -17,14 +17,16 @@ import type {
   BetaRefusalStopDetails,
   BetaToolResultBlockParam,
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import type { DmLogEntry, LogEntry } from '@/types';
+import { DEFAULT_SETTINGS, MODELS, type DmLogEntry, type LogEntry, type SessionRequest } from '@/types';
 import { MAX_ITERATIONS, NOTES, SOFT_LIMIT_PREFIX } from './agent';
+import { longContextThreshold, usageDelta } from './cost';
 import { resetDmDeps } from './deps';
 import { makeMessage, textBlock, thinkingBlock, toolUseBlock } from './scripted';
 import { DmSessionController } from './session';
-import { sampleParty, samplePartyCampaign } from '@/test/fixtures';
+import { sampleParty, samplePartyCampaign, sampleSession } from '@/test/fixtures';
 import { fakeDice } from './testing/fakeEngine';
-import { setupHarness } from './testing/harness';
+import { fakeSharedTable } from './testing/fakeShared';
+import { setupHarness, type HarnessOptions } from './testing/harness';
 
 beforeEach(() => fakeDice.reset());
 afterEach(() => resetDmDeps());
@@ -505,5 +507,63 @@ describe('two heroes: a call left hanging (party batch 1)', () => {
     const lines = String(result.content).split('\n');
     expect(lines[0]).toBe(`${NOTES.interrupted} The heroes now:`);
     expect(lines.slice(1)).toEqual([expect.stringMatching(/^Mira Voss \(Wizard 3\) · HP 12\/17/), expect.stringMatching(/^Linnet Corbie \(Cleric 3\) · HP 21\/21/)]);
+  });
+});
+
+describe("two devices: the session's frozen request settings, and a turn another device took (party batch 2, B1)", () => {
+  const FROZEN: SessionRequest = { model: DEFAULT_SETTINGS.model, effort: 'medium', thinkingDisplay: 'omitted', cacheTtl: '1h', useFallbacks: true };
+
+  /** A shared campaign's active session, its request settings frozen as `request` on the device that started it. */
+  function shared(request: SessionRequest, opts: HarnessOptions = {}) {
+    const session = { ...sampleSession({ systemPrompt: 'FROZEN SYSTEM PROMPT', contextTokens: 0 }), request };
+    return setupHarness({
+      withSession: true,
+      ...opts,
+      campaign: { party: samplePartyCampaign().party },
+      state: { party: sampleParty(), sessions: [session], activeSession: session },
+      shared: fakeSharedTable({ seat: 'char-1' }).table,
+    });
+  }
+
+  it('keeps nothing of a reply stopped because another device took the turn: no text-only answer, no stop note', async () => {
+    const h = shared(FROZEN);
+    h.client.push({
+      message: makeMessage([textBlock('The door creaks open, and beyond it the corridor stretches into a darkness that seems to breathe.')], 'end_turn'),
+      stream: {
+        chunkSize: 8,
+        beforeEvent: (index) => {
+          if (index === 12) h.controller.abandonTurn();
+        },
+      },
+    });
+    await h.controller.sendPlayerMessage('I open the door.', 'char-1');
+    expect(h.s().transcript.map((m) => m.param.role)).toEqual(['user']);
+    expect(h.s().log.some((e) => e.kind === 'system' && e.text === NOTES.stopped)).toBe(false);
+    expect(h.s().dm.phase).toBe('idle');
+  });
+
+  it("shows and asks for thinking by the session's display, not this device's", async () => {
+    const reply = makeMessage([thinkingBlock('The guard is bribable.', 'sig-1'), textBlock('The guard nods.')], 'end_turn');
+    const h = shared({ ...FROZEN, thinkingDisplay: 'summarized' }, { settings: { thinkingDisplay: 'omitted' }, steps: [reply] });
+    await h.controller.sendPlayerMessage('I offer a coin.', 'char-1');
+    expect(dmEntries(h.s().log)[0].reasoning).toBe('The guard is bribable.');
+    expect(h.client.requests[0].thinking).toMatchObject({ display: 'summarized' });
+  });
+
+  it("prices usage and warns about a long session by the session's model and cache TTL, not this device's", async () => {
+    const pricey = MODELS.find((m) => longContextThreshold(m.id) !== null)?.id ?? '';
+    const usage = { input_tokens: 1_000, output_tokens: 100, cache_read_input_tokens: 105_000, cache_creation_input_tokens: 2_000 };
+    const reply = makeMessage([textBlock('One.')], 'end_turn', { model: pricey, usage });
+    const h = shared(
+      { ...FROZEN, model: pricey, cacheTtl: '5m' },
+      { settings: { cacheTtl: '1h', sessionSoftLimitTokens: 150_000 }, steps: [reply] },
+    );
+    // This device's own model has no long-context threshold: only the frozen one warns at this size.
+    expect(longContextThreshold(h.settings.model)).toBeNull();
+    await h.controller.sendPlayerMessage('Go on.', 'char-1');
+    const frozen = usageDelta(reply.usage, pricey, '5m', pricey).estimatedCostUsd;
+    expect(frozen).not.toBeCloseTo(usageDelta(reply.usage, pricey, '1h', pricey).estimatedCostUsd, 12);
+    expect(h.s().campaign?.usage.estimatedCostUsd).toBeCloseTo(frozen, 12);
+    expect(h.s().log.filter((e) => e.kind === 'system' && e.text.startsWith(SOFT_LIMIT_PREFIX))).toHaveLength(1);
   });
 });
