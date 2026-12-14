@@ -185,6 +185,11 @@ function syncFromOtherTabs(event: StorageEvent): void {
 
 if (typeof window !== 'undefined') window.addEventListener('storage', syncFromOtherTabs);
 
+/** Read the settings again from this browser's storage (src/test/devices.ts swaps one device's storage in). */
+export function reloadSettings(): void {
+  useSettings.setState(loadSettings());
+}
+
 /** Plain snapshot of settings (no actions), for non-React code such as the DM agent. */
 export function getSettings(): AppSettings {
   return settingsOnly(useSettings.getState());

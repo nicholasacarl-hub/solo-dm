@@ -567,7 +567,7 @@ export class DmSessionController {
     await this.loop(signal, 'play', number === 1 ? 'The DM is setting the scene…' : 'The DM is recalling the story so far…');
   }
 
-  async beginOrResume(): Promise<void> {
+  async beginOrResume(_opts: { arrival?: boolean } = {}): Promise<void> {
     const store = this.d.store();
     if (!store.campaign) throw new Error('No campaign is loaded.');
     await this.settleStopped();
@@ -582,13 +582,14 @@ export class DmSessionController {
     await this.run(op, op);
   }
 
-  async sendPlayerMessage(text: string, heroId?: string): Promise<void> {
+  async sendPlayerMessage(text: string, heroId?: string, opts: { first?: () => Promise<void> } = {}): Promise<void> {
     const words = text.trim();
     if (!words) return;
     if (!this.d.store().campaign) throw new Error('No campaign is loaded.');
     const hero = speakingHero(this.d.store(), heroId, words);
     await this.run(
       async (signal) => {
+        await opts.first?.();
         if (!this.d.store().activeSession) {
           await this.startSession(signal);
           if (signal.aborted) return;
@@ -726,6 +727,11 @@ export class DmSessionController {
     const pending = store.interaction;
     if (pending) store.cancelInteraction(pending.id, 'cancelled');
     if (this.busy) store.setDmStatus({ activity: 'Stopping…' });
+  }
+
+  /** Shared campaigns: another device took the turn. Stop the run (Part B keeps nothing of it). */
+  abandonTurn(): void {
+    this.cancel();
   }
 
   async endSession(): Promise<void> {

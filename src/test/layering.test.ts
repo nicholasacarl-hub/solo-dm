@@ -121,6 +121,19 @@ describe('layering', () => {
     expect(violations(under('/src/storage/party'), (e) => above.some((dir) => under(dir)(e.target)))).toEqual([]);
   });
 
+  it('the shared table (src/state/shareStore.ts) never imports the DM or the UI', () => {
+    expect(APP_FILES).toContain('/src/state/shareStore.ts');
+    const above = ['/src/dm', '/src/ui'];
+    expect(violations((f) => f === '/src/state/shareStore.ts', (e) => above.some((dir) => under(dir)(e.target)))).toEqual([]);
+  });
+
+  it("whose move it is (src/engine/whoseMove.ts) imports only the engine, @/lib and the types", () => {
+    const allowed = ['/src/engine', '/src/lib', '/src/types'];
+    const edges = importsOf('/src/engine/whoseMove.ts');
+    expect(edges.length).toBeGreaterThan(0);
+    expect(edges.filter((e) => !allowed.some((dir) => under(dir)(e.target) || e.target === `${dir}/index` || e.target === dir))).toEqual([]);
+  });
+
   it('the engine stays pure: no storage, state, data, DM, images or UI imports', () => {
     const io = ['/src/storage', '/src/state', '/src/data', '/src/dm', '/src/images', '/src/ui'];
     expect(violations(under('/src/engine'), (e) => io.some((dir) => under(dir)(e.target)))).toEqual([]);

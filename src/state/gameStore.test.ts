@@ -10,13 +10,19 @@ import { EXPECTED_MERGED, GLOAMWOOD_TITLE } from '@/test/structuredFixtures';
 import * as storage from '@/storage';
 import { db } from '@/storage/db';
 import { emitCampaignChange } from '@/storage/events';
+import { onSharedWrite, readShare, setSharedWriteBlock, updateShare, writeShare } from '@/storage/party/shareState';
 import { resetDatabase, seedCampaign } from '@/storage/testData';
+import { characterLevel } from '@/engine/rules';
+import { sharedHead, shareRecord } from '@/test/fixtures';
 import {
   canUndoHeroMove,
   heroMoveBlock,
   initialDmStatus,
   pendingPlayerStop,
   queueCampaignNotice,
+  refreshLoadedCampaign,
+  runCampaignTask,
+  SHARED_REPLACED,
   STREAM_CHECKPOINT_MS,
   useGame,
   whenPersisted,
@@ -2056,3 +2062,157 @@ describe('battle map: hero move undo stack', () => {
     expect(heroMoveBlock(game())).toBe('dm-busy');
   });
 });
+
+describe('shared campaigns (A9)', () => {
+  /** Campaign a with two heroes, shared from this device (seated on `seat`); the live session is a-sess-2. */
+  function share(seat = 'a-char', overrides: Parameters<typeof shareRecord>[0] = {}): void {
+    const file = sharedHead({
+      campaignId: 'a-camp',
+      heroes: [
+        { id: 'a-char', name: 'Mira Voss' },
+        { id: 'a-char-2', name: 'Linnet Corbie' },
+      ],
+      seats: { 'device-a': seat },
+      live: { sessionId: 'a-sess-2', turns: [2] },
+    });
+    writeShare('a-camp', shareRecord({ branch: 'party-a-camp', seat, file, sharedSeq: 3, ...overrides }));
+  }
+
+  afterEach(() => {
+    setSharedWriteBlock('a-camp', null);
+  });
+
+  it('refreshLoadedCampaign keeps focus, never sets loading, resets an error status and refuses a write from the old copy', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    share();
+    game().focusHero('a-char-2');
+    useGame.setState({ dm: { phase: 'error', activity: null, error: 'Overloaded.', retryable: true } });
+    const loading: boolean[] = [];
+    const unsubscribe = useGame.subscribe((state) => loading.push(state.loading));
+
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const applied = runCampaignTask('a-camp', async () => {
+      await gate;
+      await db.campaigns.update('a-camp', { name: 'Renamed on the other device' });
+      await refreshLoadedCampaign('a-camp', 'a-char');
+    });
+    // Made from the copy on screen while the move was being stored.
+    const stale = game().updateCampaign({ tension: 7 });
+    release();
+    await applied;
+    await expect(stale).rejects.toThrow(`Couldn't save the campaign: ${SHARED_REPLACED}`);
+    unsubscribe();
+
+    expect(loading).not.toContain(true);
+    expect(game().character?.id).toBe('a-char-2');
+    expect(game().campaign?.name).toBe('Renamed on the other device');
+    expect(game().campaign?.tension).not.toBe(7);
+    expect((await db.campaigns.get('a-camp'))?.tension).not.toBe(7);
+    expect(game().dm).toEqual(initialDmStatus);
+    // Writes made after the refresh go through.
+    await game().updateCampaign({ tension: 2 });
+    expect((await db.campaigns.get('a-camp'))?.tension).toBe(2);
+  });
+
+  it('refreshLoadedCampaign focuses the seat when the hero in focus left, and does nothing for another campaign', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    share('a-char-2');
+    await refreshLoadedCampaign('b-camp', null);
+    useGame.setState({ character: null });
+    await runCampaignTask('a-camp', () => refreshLoadedCampaign('a-camp', 'a-char-2'));
+    expect(game().character?.id).toBe('a-char-2');
+  });
+
+  it('the write block refuses writes with its words; a campaign that isn\'t shared has none', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    share();
+    const words = 'Changes wait until the latest moves have arrived from GitHub.';
+    setSharedWriteBlock('a-camp', words);
+    const stored = (await db.campaigns.get('a-camp'))?.tension;
+    await expect(game().updateCampaign({ tension: 9 })).rejects.toThrow(`Couldn't save the campaign: ${words}`);
+    expect((await db.campaigns.get('a-camp'))?.tension).toBe(stored);
+    setSharedWriteBlock('a-camp', null);
+    await game().updateCampaign({ tension: 9 });
+    expect((await db.campaigns.get('a-camp'))?.tension).toBe(9);
+  });
+
+  it('markSharedWrite follows the writes of a shared campaign only', async () => {
+    const heard: string[] = [];
+    const stop = onSharedWrite((id) => heard.push(id));
+    await loadSeeded('b');
+    await game().updateCampaign({ tension: 1 });
+    expect(heard).toEqual([]);
+    expect(readShare('b-camp')).toBeNull();
+
+    await loadSeeded('a', { secondHero: {} });
+    share();
+    await game().updateCampaign({ tension: 1 });
+    await game().appendLog({ kind: 'system', text: 'A note.', level: 'info' });
+    stop();
+    expect(heard).toEqual(['a-camp', 'a-camp']);
+    expect(readShare('a-camp')?.dirty).toBe(2);
+  });
+
+  it('keeps createdAt increasing when the clock is behind the last row (shared only)', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    share();
+    const lastRow = Math.max(game().transcript.at(-1)?.createdAt ?? 0, game().log.at(-1)?.createdAt ?? 0);
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const [message] = await game().appendTranscript([{ role: 'user', content: 'Mira Voss lights the lamp.' }]);
+    expect(message.createdAt).toBe(lastRow + 1);
+    const entry = await game().appendLog({ kind: 'system', text: 'A note.', level: 'info' });
+    expect(entry.createdAt).toBe(lastRow + 2);
+
+    await loadSeeded('b');
+    const [solo] = await game().appendTranscript([{ role: 'user', content: 'Mira Voss waits.' }]);
+    expect(solo.createdAt).toBe(1_000);
+  });
+
+  it('trims note the shared rows they reach (truncateTranscriptAfter and appendTranscript with trimAfter)', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    share();
+    await game().truncateTranscriptAfter(1);
+    expect(readShare('a-camp')?.trimFrom).toBe(2);
+    updateShare('a-camp', { trimFrom: null });
+    await game().appendTranscript([{ role: 'user', content: 'Mira Voss tries again.' }], { trimAfter: 1 });
+    expect(readShare('a-camp')?.trimFrom).toBe(2);
+  });
+
+  it('markLevelUpReady marks the seat at the hero\'s level, once, for a shared campaign only', async () => {
+    await loadSeeded('a', { secondHero: {} });
+    await game().markLevelUpReady('a-char-2');
+    expect(game().campaign?.party?.[1].levelUpAt).toBeUndefined();
+
+    share();
+    const level = characterLevel(game().party[1]);
+    await game().markLevelUpReady('a-char-2');
+    expect(game().campaign?.party?.[1]).toEqual({ characterId: 'a-char-2', levelUpAt: level });
+    expect((await db.campaigns.get('a-camp'))?.party?.[1]).toEqual({ characterId: 'a-char-2', levelUpAt: level });
+    const updatedAt = game().campaign?.updatedAt;
+    await game().markLevelUpReady('a-char-2');
+    expect(game().campaign?.updatedAt).toBe(updatedAt);
+  });
+
+  it('a shared load skips the book restore and focuses the seat; queueCampaignNotice skips it', async () => {
+    const placeholder = importedPlaceholder(GLOAMWOOD_TITLE);
+    const ember = EXPECTED_MERGED.classes.find((c) => c.id === 'srd:class:fighter')?.subclasses.find((x) => x.name === 'Ember Warden');
+    const def = ember?.features[0];
+    if (!def?.ref) throw new Error('fixture changed');
+    const pulled = { id: 'f-ember', name: 'Ember Ward', source: 'subclass' as const, description: placeholder, ref: { ...def.ref, redacted: true as const } };
+    await seedCampaign('a', { secondHero: {}, character: { features: [...sampleCharacter().features, pulled] } });
+    share('a-char-2');
+    const calls = libraryLookup.calls;
+    await game().loadCampaign('a-camp');
+    await whenPersisted();
+    expect(game().character?.id).toBe('a-char-2');
+    expect(libraryLookup.calls).toBe(calls);
+    expect(game().party[0].features.find((f) => f.id === 'f-ember')?.description).toBe(placeholder);
+
+    game().unloadCampaign();
+    const before = (await db.campaigns.get('a-camp'))?.pendingDmNotices;
+    await queueCampaignNotice('a-camp', 'The Library changed.');
+    expect((await db.campaigns.get('a-camp'))?.pendingDmNotices).toEqual(before);
+  });
+});
+

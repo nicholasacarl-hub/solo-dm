@@ -9,7 +9,7 @@ import { vi } from 'vitest';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { withLeadSeat } from '@/engine/party';
 import type { GameStore } from '@/state/gameStore';
-import { heroById, noticeFor, withSheet } from '@/state/heroes';
+import { heroById, noticeFor, withLevelUpReady, withSheet } from '@/state/heroes';
 import type { Campaign, Character, CombatState, LogEntry } from '@/types';
 
 export type FakeGame = UseBoundStore<StoreApi<GameStore>>;
@@ -64,6 +64,12 @@ function actions(get: () => GameStore, set: (partial: Partial<GameStore>) => voi
     focusHero: vi.fn((characterId: string) => {
       const hero = get().party.find((h) => h.id === characterId);
       if (hero) set({ character: hero });
+    }),
+    markLevelUpReady: vi.fn(async (characterId: string) => {
+      const { campaign, party } = get();
+      const hero = party.find((h) => h.id === characterId);
+      const next = campaign && hero ? withLevelUpReady(campaign, hero) : null;
+      if (next) set({ campaign: next });
     }),
     updateCombat: vi.fn(async (fn: (c: CombatState) => CombatState) => {
       const combat = get().combat;

@@ -24,6 +24,7 @@ import {
   READ_ONLY_TOKEN_ERROR,
   base64ToUtf8,
   cantSeeSharedRepo,
+  JOIN_READ_ONLY_ERROR,
   decideSync,
   openSharedRepo,
   testSharedRepo,
@@ -733,12 +734,21 @@ describe('campaigns shared on two devices', () => {
       shared.visibility = 'private';
       shared.canPush = false;
       await expect(openSharedRepo(repo)).rejects.toThrow(READ_ONLY_TOKEN_ERROR);
-      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: READ_ONLY_TOKEN_ERROR });
+      // Share's Check and the token dialog give Join's words (A8).
+      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: JOIN_READ_ONLY_ERROR });
+      expect(JOIN_READ_ONLY_ERROR).toBe(
+        'Your GitHub account can only read this repository. Ask the player who sent you the link to give you Write access.',
+      );
       const requests = shared.requests.length;
       for (const blank of [{ ...repo, owner: ' ' }, { ...repo, repo: '' }, { ...repo, token: '' }]) {
         await expect(openSharedRepo(blank)).rejects.toThrow('Enter the organization, the repository and your token first.');
       }
       expect(shared.requests).toHaveLength(requests);
+    });
+
+    it("gives Join's words for a token GitHub refuses (401)", async () => {
+      shared.failNext(/^GET \/repos\/lantern-keepers\/drowned-lantern$/, { status: 401 });
+      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: 'GitHub refused this token: it may have expired.' });
     });
 
     it("gives Join's words for a repository the token can't see (404)", async () => {

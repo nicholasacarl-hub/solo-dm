@@ -509,9 +509,27 @@ export async function testSharedRepo(repo: SharedRepoSettings): Promise<{ ok: tr
     await openSharedRepo(repo);
     return { ok: true };
   } catch (error) {
-    if (error instanceof GithubSyncError && error.status === 404) return { ok: false, error: cantSeeSharedRepo(repo) };
-    return { ok: false, error: errorMessage(error) };
+    return { ok: false, error: sharedRepoWords(error, repo) };
   }
+}
+
+/** Join's words for a token that can only read the shared repository. */
+export const JOIN_READ_ONLY_ERROR =
+  'Your GitHub account can only read this repository. Ask the player who sent you the link to give you Write access.';
+/** Join's words for a token GitHub refused (401). */
+export const JOIN_TOKEN_ERROR = 'GitHub refused this token: it may have expired.';
+
+/**
+ * Join's words for a failed check of the shared repository (A8): a 404 gives the access checklist, a read-only token
+ * and a refused one their own words, anything else its own message.
+ */
+export function sharedRepoWords(error: unknown, repo: Pick<SharedRepoSettings, 'owner' | 'repo'>): string {
+  if (error instanceof GithubSyncError) {
+    if (error.status === 404) return cantSeeSharedRepo(repo);
+    if (error.status === 401) return JOIN_TOKEN_ERROR;
+    if (error.message === READ_ONLY_TOKEN_ERROR) return JOIN_READ_ONLY_ERROR;
+  }
+  return errorMessage(error);
 }
 
 export type SyncDecision = 'push' | 'pull' | 'conflict' | 'in-sync' | 'skip';
