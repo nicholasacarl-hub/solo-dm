@@ -7,15 +7,25 @@ vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 import compendiumRaw from '../../../public/srd/compendium.json?raw';
 import { createRulesIndex } from '@/data/search';
 import { materializeEntries } from '@/data/structured/materialize';
-import { sampleCharacter, sampleCombat, sampleCompanions, sampleMappedCombat, sampleStopCombat } from '@/test/fixtures';
+import {
+  sampleCharacter,
+  sampleCombat,
+  sampleCompanions,
+  sampleMappedCombat,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleSecondHero,
+  sampleStopCombat,
+} from '@/test/fixtures';
 import { gloamwoodEntries, gloamwoodEntryId, gloamwoodRecords, gloamwoodSource, GLOAMWOOD_TITLE } from '@/test/structuredFixtures';
 import type { Character, Combatant, CombatState, Companion, CompendiumEntry, KnownSpell, LogEntry, MapEffect, RollLogEntry, ToolLogEntry } from '@/types';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { createFakeRulesIndex, SAMPLE_RULES } from '../testing/fakeData';
 import { fakeDice } from '../testing/fakeEngine';
-import { setupHarness, type Harness, type HarnessOptions } from '../testing/harness';
+import { autoRespond } from '../testing/fakeStore';
+import { dialogRoll, setupHarness, type Harness, type HarnessOptions } from '../testing/harness';
 import { companionDownLine, companionExhaustedLine } from './combat';
-import type { ToolContext } from './context';
+import { PARTY_MAP_IGNORED, type ToolContext } from './context';
 import { runTool } from './handlers';
 
 beforeEach(() => fakeDice.reset());
@@ -1740,5 +1750,162 @@ describe("end_combat with the hero's companions", () => {
     const kept = idle.s().campaign;
     expect(await idle.run('end_combat', { summary: 'The bandits fled.' })).toEqual({ content: 'Combat ended: The bandits fled.' });
     expect(idle.s().campaign).toBe(kept);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Two heroes (party batch 1): one row per hero, each hero's own turn, Concentration and share of the XP
+// ---------------------------------------------------------------------------
+
+describe('two heroes in a fight (party batch 1)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  const DEAD = { successes: 0, failures: 3, stable: false, dead: true };
+  const RAIDERS = { name: 'Bandit', side: 'enemy', count: 2, ac: 12, hp_max: 11, initiative_bonus: 1 };
+  const XP = { milestoneLeveling: false };
+
+  /** Mira Voss and Linnet Corbie at the table (Linnet's player away with `away`). */
+  function party(opts: HarnessOptions & { mira?: Partial<Character>; linnet?: Partial<Character>; away?: boolean } = {}) {
+    const { mira, linnet, away, ...rest } = opts;
+    const heroes = [sampleCharacter(mira), sampleSecondHero(linnet)];
+    return setup({
+      ...rest,
+      campaign: { party: away ? [SEATS[0], { ...SEATS[1], away: true }] : SEATS, ...rest.campaign },
+      character: heroes[0],
+      state: { party: heroes, ...rest.state },
+    });
+  }
+  const playerRolls = (h: Harness) => rollLines(h.s().log).filter((r) => r.actor === 'player');
+  const heroRows = (h: Harness) => (h.s().combat?.combatants ?? []).filter((c) => c.isPlayer);
+
+  it('start_combat rolls Initiative for each hero at the table in seat order, one row each with its characterId', async () => {
+    // Mira Voss 15 + DEX 2, Linnet Corbie 12 + DEX 3, then the Bandits.
+    fakeDice.queue(15, 12, 8);
+    const h = party();
+    const out = await h.run('start_combat', { encounter_name: 'Ambush at the docks', combatants: [RAIDERS] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain('Mira Voss: initiative 17\nLinnet Corbie: initiative 15\n');
+    expect(heroRows(h).map((c) => ({ name: c.name, characterId: c.characterId, initiative: c.initiative }))).toEqual([
+      { name: 'Mira Voss', characterId: 'char-1', initiative: 17 },
+      { name: 'Linnet Corbie', characterId: 'char-2', initiative: 15 },
+    ]);
+  });
+
+  it("asks each hero's player in turn: each dialog and roll card names its hero", async () => {
+    const h = party({ campaignSettings: { playerRollMode: 'prompt' } });
+    const asked: (string | undefined)[] = [];
+    autoRespond(h.store, (req) => {
+      if (req.kind !== 'roll') return null;
+      asked.push(req.characterId);
+      return { kind: 'roll', response: { result: dialogRoll(10, req.modifier), manual: false } };
+    });
+    await h.run('start_combat', { combatants: [RAIDERS] });
+    expect(asked).toEqual(['char-1', 'char-2']);
+    expect(playerRolls(h).map((r) => r.characterId)).toEqual(['char-1', 'char-2']);
+  });
+
+  it('ignores a battle map, saying so', async () => {
+    const h = party();
+    const out = await h.run('start_combat', START);
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain(PARTY_MAP_IGNORED);
+    expect(out.content).not.toContain('positions were ignored');
+    expect(h.s().combat?.map).toBeUndefined();
+  });
+
+  it('leaves a hero who is away or dead out of the fight, saying so; with nobody able, nothing is rolled', async () => {
+    const away = party({ away: true });
+    const out = await away.run('start_combat', { combatants: [RAIDERS] });
+    expect(out.content).toContain('Not in this fight: Linnet Corbie (away).');
+    expect(heroRows(away).map((c) => c.name)).toEqual(['Mira Voss']);
+    expect(playerRolls(away)).toHaveLength(1);
+
+    const dead = party({ linnet: { hp: { max: 21, current: 0, temp: 0 }, deathSaves: DEAD } });
+    expect((await dead.run('start_combat', { combatants: [RAIDERS] })).content).toContain('Not in this fight: Linnet Corbie (dead).');
+    expect(heroRows(dead).map((c) => c.name)).toEqual(['Mira Voss']);
+
+    const nobody = party({ mira: { hp: { max: 17, current: 0, temp: 0 }, deathSaves: DEAD }, away: true, campaignSettings: { playerRollMode: 'prompt' } });
+    const asked = vi.fn(() => null);
+    autoRespond(nobody.store, asked);
+    expect(await nobody.run('start_combat', { combatants: [RAIDERS] })).toEqual({ isError: true, content: 'No hero at the table is alive to fight.' });
+    expect(asked).not.toHaveBeenCalled();
+    expect(nobody.s().combat).toBeNull();
+  });
+
+  it("counts the Concentration of the hero whose turn starts, on that hero's row (srd:rule:casting-spells-duration)", async () => {
+    // Bless (Concentration, up to 1 minute) with no countdown yet at Linnet's turn start in round 2: cast on an earlier
+    // turn, so the count starts at rounds − 1. Mira's Detect Magic, counted on Mira's row, waits for Mira's turn.
+    const combat = samplePartyCombat();
+    const rows = combat.combatants.map((c) => (c.id === 'c-1' ? { ...c, concentrationCountdown: { spell: 'Detect Magic', roundsLeft: 5 } } : c));
+    const h = party({
+      mira: { spellcasting: { ...sampleCharacter().spellcasting!, concentratingOn: 'Detect Magic' } },
+      linnet: { spellcasting: { ...sampleSecondHero().spellcasting!, concentratingOn: 'Bless' } },
+      state: { combat: { ...combat, turnIndex: 0, combatants: rows } },
+    });
+    const out = await h.run('update_combat', { action: 'next_turn' }); // Mira Voss → Linnet Corbie, round 2
+    expect(firstLine(out.content)).toBe("Round 2: Linnet Corbie's turn.");
+    expect(named(h.s().combat, 'Linnet Corbie')?.concentrationCountdown).toEqual({ spell: 'Bless', roundsLeft: 9 });
+    expect(named(h.s().combat, 'Mira Voss')?.concentrationCountdown).toEqual({ spell: 'Detect Magic', roundsLeft: 5 });
+    // Each hero row reads its own sheet.
+    expect(out.content).toContain('Mira Voss · AC 12 · Detect Magic: 5 rounds left');
+    expect(out.content).toContain('Linnet Corbie · AC 16 · Bless: 9 rounds left');
+  });
+
+  it("keeps a hero's Hit Points on the sheet, and a hero row in the turn order until end_combat unless the hero died", async () => {
+    const h = party({ state: { combat: samplePartyCombat() } });
+    expect(await h.run('update_combat', { action: 'damage', target: 'Linnet Corbie', amount: 3 })).toEqual({
+      isError: true,
+      content: 'Linnet Corbie is a hero: change Linnet Corbie\'s hit points with update_character hero "Linnet Corbie" instead.',
+    });
+    const stays =
+      "Linnet Corbie is a hero and stays in the turn order until end_combat (while Linnet Corbie is out of the fight, call next_turn when Linnet Corbie's turn comes); only a hero who died leaves it, with update_combat defeat.";
+    expect(await h.run('update_combat', { action: 'remove', target: 'Linnet Corbie' })).toEqual({ isError: true, content: stays });
+    expect(await h.run('update_combat', { action: 'defeat', target: 'Linnet Corbie' })).toEqual({ isError: true, content: stays });
+    expect(named(h.s().combat, 'Linnet Corbie')?.defeated).toBe(false);
+    await h.s().updateCharacter((c) => ({ ...c, hp: { ...c.hp, current: 0 }, deathSaves: DEAD }), 'char-2');
+    const out = await h.run('update_combat', { action: 'defeat', target: 'Linnet Corbie' });
+    expect(out.isError).toBeUndefined();
+    expect(named(h.s().combat, 'Linnet Corbie')?.defeated).toBe(true);
+  });
+
+  it("ends each hero's spell that runs out with the fight, by name (srd:rule:concentration)", async () => {
+    const combat = samplePartyCombat();
+    const rows = combat.combatants.map((c) => (c.id === 'c-10' ? { ...c, concentrationCountdown: { spell: 'Bless', roundsLeft: 3 } } : c));
+    const h = party({ linnet: { spellcasting: { ...sampleSecondHero().spellcasting!, concentratingOn: 'Bless' } }, state: { combat: { ...combat, combatants: rows } } });
+    const out = await h.run('end_combat', { summary: 'The bandits fled.' });
+    expect(out.content).toContain("Linnet Corbie's Bless runs out after the fight");
+    expect(h.s().party.map((c) => c.spellcasting?.concentratingOn ?? null)).toEqual([null, null]);
+    expect(toolLines(h.s().log).map((l) => l.summary)).toContain("Linnet Corbie's concentration on Bless runs out after the fight");
+  });
+
+  it("splits a fight's XP evenly between the living heroes who fought, rounded down (srd:rule:experience-points, srd:rule:round-down)", async () => {
+    // srd:rule:experience-points: "characters earn Experience Points (XP), which are awarded by the Game Master".
+    // srd:rule:round-down: "Whenever you divide or multiply a number in the game, round down if you end up with a
+    // fraction, even if the fraction is one-half or greater."
+    const h = party({ campaignSettings: XP, state: { combat: samplePartyCombat() } });
+    const out = await h.run('end_combat', { summary: 'The bandits fled.', xp_award: 301 });
+    expect(out.content).toContain(
+      ['XP 301 split between the 2 heroes who fought: 150 each (rounded down).', 'Mira Voss: XP +150 (total 1050).', 'Linnet Corbie: XP +150 (total 1050).'].join('\n'),
+    );
+    expect(h.s().party.map((c) => c.xp)).toEqual([1050, 1050]);
+    expect(toolLines(h.s().log).filter((l) => l.icon === 'xp').map((l) => l.summary)).toEqual(['Mira Voss: XP +150 (total 1050)', 'Linnet Corbie: XP +150 (total 1050)']);
+  });
+
+  it('gives a hero who was away the same share, a dead hero none, and nobody XP when no hero who fought lives', async () => {
+    const both = samplePartyCombat();
+    const miraOnly = { ...both, combatants: both.combatants.filter((c) => c.id !== 'c-10') };
+    const away = party({ campaignSettings: XP, away: true, state: { combat: miraOnly } });
+    const out = await away.run('end_combat', { summary: 'The bandits fled.', xp_award: 301 });
+    expect(out.content).toContain('Mira Voss: XP +301 (total 1201).\nLinnet Corbie (away): XP +301 (total 1201).');
+    expect(out.content).not.toContain('split between');
+
+    const fallen = { hp: { max: 21, current: 0, temp: 0 }, deathSaves: DEAD };
+    const dead = party({ campaignSettings: XP, linnet: fallen, state: { combat: samplePartyCombat() } });
+    const fell = await dead.run('end_combat', { summary: 'The bandits fled.', xp_award: 301 });
+    expect(fell.content).toContain('Mira Voss: XP +301 (total 1201).\nLinnet Corbie is dead: no XP.');
+    expect(dead.s().party.map((c) => c.xp)).toEqual([1201, 900]);
+
+    const none = party({ campaignSettings: XP, mira: { ...fallen, hp: { max: 17, current: 0, temp: 0 } }, linnet: fallen, state: { combat: samplePartyCombat() } });
+    expect((await none.run('end_combat', { summary: 'A grim end.', xp_award: 301 })).content).toContain('XP not awarded: no hero who fought is alive.');
+    expect(none.s().party.map((c) => c.xp)).toEqual([900, 900]);
   });
 });

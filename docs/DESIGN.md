@@ -329,6 +329,46 @@ of its own (`update_companion`, src/engine/companions.ts). At most 4.
   (desktop left rail, phone Journal tab): name, stat block (its text opens in a dialog), AC, HP and conditions,
   live during a fight, "Down" at 0 HP. Nothing changes for a campaign without companions.
 
+### Two heroes
+
+Two players can share a campaign at one device, each with a hero of their own, taking turns (src/engine/party.ts,
+src/state/heroes.ts). At most two heroes; a campaign with one has no `party` key and plays exactly as before.
+
+- **The record** (`Campaign.party`) lists the seats in order, the lead's (`characterId`) first: each seat is a
+  Character id and an `away` flag. A campaign made for two heroes keeps fewer than two seats until the second hero
+  is built ("Start without them" removes the key). A second hero joins only between sessions and outside a fight;
+  a hero can't be removed or made the lead.
+- **The store** keeps every sheet in `party` (seat order) and the sheet on screen in `character` (the lead after a
+  load; the builder, the hero switcher and a new hero move it). `updateCharacter(fn, id)` and
+  `queueDmNotice(text, id)` take an optional hero id; one-hero callers pass none (`heroArgs`), so their calls are
+  unchanged. A notice about one hero names the hero or that hero's player (`noticeFor`).
+- **The DM.** A session that starts with two heroes gets the two-hero instructions (`PARTY_INSTRUCTIONS`: another
+  opening, and "Two heroes" in place of "Solo play") and both sheets; the prompt stays frozen, which is why a hero
+  joins only between sessions. Each player turn arrives as `<player hero="Name">…</player>` (the X-card stays
+  anonymous), `<game_state>` has a `Hero:` line per hero, and the DM names whose move it is after the word choices
+  on the first line of its choices block, kept as the narration's `next`.
+- **Tools.** The hero tools take `hero`, the hero's name (`findHero`: the full name, or a first name only one hero
+  has); missing or unknown is an error naming both. They run for that hero through a scoped store (`forHero`), so
+  the one-hero code, its dialogs and its log lines act on that hero; roll cards and the player's words keep the
+  hero's id (`characterId`) and show its current name. `take_rest` rests every hero at the table who is alive
+  unless one is named. Items and coins move with two `update_character` calls. Two heroes never share a name.
+- **Fights.** `start_combat` rolls Initiative for each hero at the table who is alive; hero rows carry
+  `characterId`, and tied heroes go by the usual order (bonus, then name). Concentration counts down per hero. A
+  hero stays in the turn order until `end_combat` unless dead (`update_combat defeat`). `end_combat`'s `xp_award`
+  is split evenly between the living heroes who fought, rounded down; a hero who was away gets the same share, a
+  dead one none. Battle maps are off in every fight of a two-hero campaign: `start_combat` ignores a map and the
+  four map tools refuse.
+- **Away.** A hero whose player leaves is marked away in the Party section (outside a fight, never both heroes):
+  the DM keeps that hero off-screen, out of rolls, rests and fights, and the tools refuse what needs the player.
+  Coming back tells the DM, with the level-up that waited (the XP, or in a milestone campaign the other hero's
+  higher level).
+- **Saves.** A two-hero campaign exports as save format 2 with `otherHeroes` (an older app refuses it rather than
+  lose a hero); GitHub cloud saves carry the same file, and a sync never pulls a copy with fewer heroes over this
+  device's (it reports a conflict). One hero: format 1, byte for byte as before.
+- **On screen.** The composer's "Speaking as" bar picks the hero who speaks (by hand, else whose move or turn it
+  is), the sheet panel switches between the heroes, dialogs and log lines name the hero, pictures describe each
+  hero they show, and the campaign card and the next-session card offer "Add a second hero".
+
 ### Battle map
 
 Fights where positions matter get a square grid (5-ft squares, SRD 5.2.1 "Playing on a Grid"). The campaign's
@@ -1333,6 +1373,12 @@ and the `start_combat` `combatants` describe now leaves out the companions kept 
 as the hero. The tool's description carries every instruction, so sessions in progress learn it there (no
 system note; the DM instructions are unchanged). The cost is the first one's: each session in progress rewrites
 its cached prefix once and drops its earlier thinking blocks, never a 400.
+The fifth, with two heroes: an optional `hero` (the hero's name) on `request_player_roll`, `update_character`,
+`take_rest`, `level_up`, `transform_character` and `get_character_sheet`. With one hero it may only name that hero
+(any other name is a tool error) and the DM instructions are unchanged; a session that starts with two heroes gets
+instructions that say when to pass it. `update_character`'s schema grows to 8,747 characters, just under its cap
+(`definitions.test.ts`), so the field's words stay as they are. The cost is the first one's: each session in
+progress rewrites its cached prefix once and drops its earlier thinking blocks, never a 400.
 
 **Provenance, export redaction, restore.** Every copy of book text onto a character (features, traits,
 lineages, feats, a background's feature; the DM's words about an imported entry) carries an
@@ -1397,10 +1443,13 @@ Invariants, checked in CI (the definition of done):
   then 1 HP after 1d4 hours); and the Saving throws line names what every save includes (a Ring or Cloak of Protection, Aura of
   Protection), so those sheets and the prompt differ.
 - **Deliberate `DM_TOOLS` changes** only (above: this release's, and the Hit Point maximum adjustments', spell
-  effects' and companions' since), each reviewed with its cost; otherwise `DM_TOOLS` equals
+  effects', companions' and two heroes' since), each reviewed with its cost; otherwise `DM_TOOLS` equals
   `src/dm/tools/__snapshots__/dm-tools.json` (26 tools, same order).
 - **No companions, no change.** A campaign without companions has no `companions` key, no `Companions:` line,
   and the same tool results, log lines, rests, fights, saves and exports as before companions.
+- **One hero, no change.** A campaign with one hero has no `party` key and gets the same system prompt,
+  `<game_state>`, tool results (of calls without `hero`), log lines, notices, rests, fights, saves (format 1) and
+  exports as before two heroes (`src/dm/soloBytes.test.ts` pins the prompt and game state bytes).
 - **Privacy.** No marker sentence of the test book appears in any exported bundle (the e2e test). Every
   copy of book text onto a character carries an `ImportedRef`; exports replace that text with a
   placeholder, and a device that has the book fills it back in.

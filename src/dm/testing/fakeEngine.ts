@@ -96,6 +96,8 @@ export * from '@/engine/battleMap';
 export * from '@/engine/mapNormalize';
 // The hero's companions run the real engine as well (pure): the DM tests use it as is.
 export * from '@/engine/companions';
+// Two heroes (seats, names, death, lookups, the XP split) run the real engine too (pure).
+export * from '@/engine/party';
 
 // ---------------------------------------------------------------------------
 // Dice (queued values; default = the die's midpoint rounded up)
@@ -629,17 +631,19 @@ function concentrationBit(c: Combatant, heroConcentration: string | null | undef
 /**
  * A simplified format; like the real one, the player's view leaves hidden creatures out and the DM's tags them, the
  * hero's line shows the AC the caller passes (the sheet's), never the tracker's copy, and only the DM's view shows
- * Concentration.
+ * Concentration. With `heroes`, a hero row reads its own sheet.
  */
 export const summarizeCombat: typeof Engine.summarizeCombat = (s, opts) =>
   [
     `Round ${s.round}`,
     ...s.combatants.flatMap((c, i) => {
       if (opts?.forPlayer && c.hidden) return [];
-      const ac = c.isPlayer && opts?.heroAc !== undefined ? ` · AC ${opts.heroAc}` : '';
+      const sheet = c.isPlayer && c.characterId !== undefined ? opts?.heroes?.find((h) => h.id === c.characterId) : undefined;
+      const heroAc = sheet ? sheet.armorClass : opts?.heroAc;
+      const ac = c.isPlayer && heroAc !== undefined ? ` · AC ${heroAc}` : '';
       const hp = c.hp ? (opts?.forPlayer && c.hideHp ? healthDescriptor(c.hp) : `HP ${c.hp.current}/${c.hp.max}`) : '';
       const hidden = !opts?.forPlayer && c.hidden ? ' [hidden]' : '';
-      const concentration = opts?.forPlayer ? '' : concentrationBit(c, opts?.heroConcentration);
+      const concentration = opts?.forPlayer ? '' : concentrationBit(c, sheet ? sheet.spellcasting?.concentratingOn : opts?.heroConcentration);
       return [`${i === s.turnIndex ? '▶' : ' '} ${c.initiative} ${c.name}${hidden}${ac}${hp ? ` · ${hp}` : ''}${concentration}${c.defeated ? ' (down)' : ''}`];
     }),
   ].join('\n');

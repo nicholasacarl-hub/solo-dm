@@ -5,11 +5,11 @@ vi.mock('@/data', () => import('./testing/fakeData'));
 vi.mock('@/state/gameStore', () => import('./testing/fakeGameStoreModule'));
 
 import type { BetaContentBlockParam, BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import { sampleCharacter } from '@/test/fixtures';
+import { sampleCharacter, sampleParty, samplePartyCampaign } from '@/test/fixtures';
 import type { Character, DmLogEntry, LogEntry, RollLogEntry, TranscriptMessage } from '@/types';
 import { resetDmDeps } from './deps';
 import { fakeDice } from './testing/fakeEngine';
-import { answerRolls, setupHarness } from './testing/harness';
+import { answerRolls, setupHarness, type Harness } from './testing/harness';
 
 beforeEach(() => fakeDice.reset());
 afterEach(() => resetDmDeps());
@@ -228,3 +228,34 @@ describe('the offline demo DM', () => {
   });
 });
 
+describe('the offline demo DM with two heroes (party batch 1)', () => {
+  /** The inputs of every call the demo DM made to `name`, in order. */
+  const inputsOf = (h: Harness, name: string) =>
+    h.s().transcript.flatMap((m) => blocks(m.param).flatMap((b) => (b.type === 'tool_use' && b.name === name ? [b.input as Record<string, unknown>] : [])));
+
+  it('names the hero whose player spoke on the hero tools', async () => {
+    const h = setupHarness({
+      settings: { mockMode: true },
+      campaignSettings: { playerRollMode: 'prompt' },
+      campaign: { party: samplePartyCampaign().party },
+      state: { party: sampleParty() },
+    });
+    answerRolls(h.store, 15);
+    await h.controller.beginOrResume();
+    await h.controller.sendPlayerMessage('I scan the room.', 'char-2');
+    expect(inputsOf(h, 'request_player_roll')).toEqual([expect.objectContaining({ hero: 'Linnet Corbie' })]);
+    expect(h.s().log.filter((e): e is RollLogEntry => e.kind === 'roll').at(-1)?.characterId).toBe('char-2');
+    expect(inputsOf(h, 'set_scene')[0]).not.toHaveProperty('hero');
+    expectValidTranscript(h.s().transcript);
+  });
+
+  it('names no hero with one hero', async () => {
+    const h = setupHarness({ settings: { mockMode: true }, campaignSettings: { playerRollMode: 'prompt' } });
+    answerRolls(h.store, 15);
+    await h.controller.beginOrResume();
+    await h.controller.sendPlayerMessage('I scan the room.');
+    const [roll] = inputsOf(h, 'request_player_roll');
+    expect(roll).toBeDefined();
+    expect(roll).not.toHaveProperty('hero');
+  });
+});

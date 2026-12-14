@@ -24,7 +24,7 @@ import type { DmClient, DmDeps, DmMessageStream } from './deps';
 import { DmError, isAbortError, isUnparseableStreamError } from './errors';
 import { buildMessageRequest } from './request';
 import { flushLeftoverReasoning, StreamConsumer, TurnLog } from './stream';
-import type { ToolContext, ToolOutcome } from './tools/context';
+import { twoHeroes, type ToolContext, type ToolOutcome } from './tools/context';
 import { namesHiddenCreature } from './mapText';
 import { toolActivity } from './tools/definitions';
 import { runTool } from './tools/handlers';
@@ -177,14 +177,18 @@ export async function answerUnfinishedToolCalls(d: DmDeps): Promise<void> {
     return;
   }
   const saved = new Map((store.activeSession?.pendingToolResults ?? []).map((r) => [r.toolUseId, r]));
-  const status = store.character ? characterStatusLine(store.character) : null;
+  const status = twoHeroes(store)
+    ? `The heroes now:\n${store.party.map((h) => characterStatusLine(h)).join('\n')}`
+    : store.character
+      ? `The hero now: ${characterStatusLine(store.character)}`
+      : null;
   let runningSeen = false;
   const results = pending.map((block): BetaToolResultBlockParam => {
     const done = saved.get(block.id);
     if (done) return toolResult(block.id, { content: done.content, isError: done.isError });
     if (runningSeen) return errorResult(block.id, NOTES.notRun);
     runningSeen = true;
-    return errorResult(block.id, status ? `${NOTES.interrupted} The hero now: ${status}` : NOTES.interrupted);
+    return errorResult(block.id, status ? `${NOTES.interrupted} ${status}` : NOTES.interrupted);
   });
   await store.appendTranscript([toolResultMessage(results)]);
   await clearPendingResults(d);

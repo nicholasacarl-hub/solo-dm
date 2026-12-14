@@ -361,6 +361,7 @@ export const TOOL_SCHEMAS = {
     advantage: z.enum(ADVANTAGE).optional(),
     reason: str(200).describe('What is at stake, shown to the player: "Leap the chasm — on a failure you fall 20 feet".'),
     critical: z.boolean().optional().describe('Damage after a Critical Hit: double the dice.'),
+    hero: str(80).optional().describe('Which hero, by name.'),
   }),
 
   update_character: z.strictObject({
@@ -488,11 +489,13 @@ export const TOOL_SCHEMAS = {
     speed: int(0, 200).optional().describe('New walking speed in feet.'),
     initiative_change: int(-10, 10).optional(),
     reason: str(200).optional().describe('Why, shown in the log: "Goblin scimitar", "Bought a rope".'),
+    hero: str(80).optional().describe('Which hero, by name.'),
   }),
 
   take_rest: z.strictObject({
     kind: z.enum(['short', 'long']),
     reason: str(200).optional().describe('Where and how the hero rests, shown to the player.'),
+    hero: str(80).optional().describe('Two heroes: the one hero who rests (without it, every hero at the table who is alive rests).'),
   }),
 
   level_up: z.strictObject({
@@ -514,6 +517,7 @@ export const TOOL_SCHEMAS = {
       .max(8)
       .optional()
       .describe('Class features gained at this level (look them up with get_entry if unsure).'),
+    hero: str(80).optional().describe('Which hero, by name.'),
   }),
 
   transform_character: z.strictObject({
@@ -533,6 +537,7 @@ export const TOOL_SCHEMAS = {
     ...transformationChanges,
     features_remove: z.array(str(80)).max(6).optional().describe("advance: this transformation's own features the new stage takes away."),
     reason: str(200).describe('What happened in the fiction, shown in the log: "Bitten by Count Varo", "Drank from the Moonwell".'),
+    hero: str(80).optional().describe('Which hero, by name.'),
   }),
 
   start_combat: z.strictObject({
@@ -667,7 +672,7 @@ export const TOOL_SCHEMAS = {
     kind: contentKindEnum.optional(),
   }),
 
-  get_character_sheet: z.strictObject({}),
+  get_character_sheet: z.strictObject({ hero: str(80).optional().describe('Which hero, by name.') }),
 
   create_homebrew: z.strictObject({
     kind: contentKindEnum.describe('What it is: spell, magic-item, item, monster, boon, feat, condition, rule…'),

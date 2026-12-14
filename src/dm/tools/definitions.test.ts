@@ -34,8 +34,8 @@ describe('the static tools array (append-only: it never changes during a session
 
   it('keeps each schema under its cap and every description substantial', () => {
     // 8,000 characters each; update_character alone may reach 8,750: it gained hp_max, hp_max_end, hp.drain and
-    // initiative_change, then ac_spells_add and ac_spells_end (measured at 8,656; their guidance lives in its
-    // description, not in the schema).
+    // initiative_change, then ac_spells_add and ac_spells_end, then hero (measured at 8,747; their guidance lives in
+    // its description, not in the schema).
     const caps: Record<string, number> = { update_character: 8_750 };
     for (const tool of DM_TOOLS) {
       expect(JSON.stringify(tool.input_schema).length, tool.name).toBeLessThan(caps[tool.name] ?? 8_000);

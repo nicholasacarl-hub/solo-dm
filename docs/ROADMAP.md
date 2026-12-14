@@ -5,8 +5,9 @@ vibe-coding session.
 
 ## Play experience
 
-- **Party play**: a second player character the player controls, and companions with class levels and spells
-  (companions the DM runs from a stat block are in: `update_companion` and the Party section).
+- **Party play**: two heroes at one device are in (see Two heroes in DESIGN.md). Next: two players on two devices,
+  battle maps with both heroes, and companions with class levels and spells (companions the DM runs from a stat
+  block are in: `update_companion` and the Party section).
 - **Voice**: optional text-to-speech for narration and voice input for the composer.
 - **Downtime and Bastions** (2024 DMG concepts, from the player's imported books): between-session
   activities the DM resolves with tools.

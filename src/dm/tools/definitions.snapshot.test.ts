@@ -1,7 +1,7 @@
 /**
  * DM_TOOLS is sent with every DM request (request.ts): any change to its bytes rewrites the cache prefix
  * of every session in progress and drops their earlier thinking blocks (CLAUDE.md rule 1). This pins
- * today's array. It has changed four times, each a deliberate change reviewed with its one-time cost:
+ * today's array. It has changed five times, each a deliberate change reviewed with its one-time cost:
  * - the structured-imports batch, E1 (spec §6.5: optional ac / hp_max / initiative_bonus on start_combat
  *   combatants, three description edits);
  * - Hit Point maximum adjustments (update_character hp_max, hp_max_end, hp.drain and initiative_change, with
@@ -10,7 +10,9 @@
  *   ac_spells_end; the armor_class, concentration and condition source describes; the update_combat and
  *   update_character descriptions);
  * - companions (the update_companion tool, appended after consult_oracle; the start_combat combatants
- *   describe).
+ *   describe);
+ * - two heroes (an optional `hero` on request_player_roll, update_character, take_rest, level_up,
+ *   transform_character and get_character_sheet).
  * Each was regenerated once with
  *   npx vitest run src/dm/tools/definitions.snapshot.test.ts -u
  * Nothing else may update this snapshot.
