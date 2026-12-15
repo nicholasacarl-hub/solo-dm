@@ -196,14 +196,14 @@ describe('CharacterBuilderScreen: Join mode (a shared campaign)', () => {
   const at = (query: string) =>
     renderRoute(<CharacterBuilderScreen />, { path: '/campaign/:id/character', at: `/campaign/${campaignA.id}/character${query}` });
   const fighter = (name: string) => ({ ...emptyDraft(), step: 'review' as const, classId: 'srd:class:fighter', name });
-  /** This device's record of campaign A, shared with Mira Voss played on another device. */
-  const shareCampaignA = (seat: string | null) =>
+  /** This device's record of campaign A, shared with Mira Voss played on another device (the shared copy's heroes). */
+  const shareCampaignA = (seat: string | null, heroes = [{ id: 'char-1', name: 'Mira Voss' }]) =>
     writeShare(
       campaignA.id,
       shareRecord({
         seat,
         branch: 'party-campaign-A',
-        file: sharedHead({ campaignId: campaignA.id, heroes: [{ id: 'char-1', name: 'Mira Voss' }], seats: { 'device-a': 'char-1' } }),
+        file: sharedHead({ campaignId: campaignA.id, heroes, seats: { 'device-a': 'char-1' } }),
       }),
     );
 
@@ -239,10 +239,19 @@ describe('CharacterBuilderScreen: Join mode (a shared campaign)', () => {
     seated.unmount();
 
     // The campaign has its two heroes.
-    shareCampaignA(null);
+    shareCampaignA(null, sharedHead().heroes);
     resetFakeGame({ campaign: samplePartyCampaign({ id: campaignA.id }), character: sampleCharacter(), party: [sampleCharacter(), sampleSecondHero()] });
     at('?seat=2&join=1');
     expect(screen.getByText('Heroes of a shared campaign change at the table.')).toBeInTheDocument();
+  });
+
+  it('stays in Join mode with a hero here that a failed seat left out of the shared copy', () => {
+    // claimSeat added Linnet Corbie, then the seat commit failed: two heroes here, one in the shared copy.
+    shareCampaignA(null);
+    resetFakeGame({ campaign: samplePartyCampaign({ id: campaignA.id }), character: sampleCharacter(), party: [sampleCharacter(), sampleSecondHero()] });
+    at('?seat=2&join=1');
+    expect(screen.getByRole('heading', { name: 'Create your hero' })).toBeInTheDocument();
+    expect(screen.queryByText('Heroes of a shared campaign change at the table.')).toBeNull();
   });
 
   it('saves the new hero with claimSeat instead of addHero, then goes to the table', async () => {

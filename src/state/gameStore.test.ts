@@ -2194,6 +2194,19 @@ describe('shared campaigns (A9)', () => {
     expect(game().campaign?.updatedAt).toBe(updatedAt);
   });
 
+  it("Away then Back keeps the seat's levelUpAt: it clears only when the hero's level moves past it", async () => {
+    await loadSeeded('a', { secondHero: {} });
+    await game().setCombat(null);
+    share();
+    await game().markLevelUpReady('a-char-2');
+    const level = characterLevel(game().party[1]);
+    await game().setAway('a-char-2', true);
+    expect(game().campaign?.party?.[1]).toEqual({ characterId: 'a-char-2', away: true, levelUpAt: level });
+    await game().setAway('a-char-2', false);
+    expect(game().campaign?.party?.[1]).toEqual({ characterId: 'a-char-2', levelUpAt: level });
+    expect((await db.campaigns.get('a-camp'))?.party?.[1]).toEqual({ characterId: 'a-char-2', levelUpAt: level });
+  });
+
   it('a shared load skips the book restore and focuses the seat; queueCampaignNotice skips it', async () => {
     const placeholder = importedPlaceholder(GLOAMWOOD_TITLE);
     const ember = EXPECTED_MERGED.classes.find((c) => c.id === 'srd:class:fighter')?.subclasses.find((x) => x.name === 'Ember Warden');

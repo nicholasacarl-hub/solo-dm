@@ -125,7 +125,10 @@ export interface PreparedCommit {
   file: HeadFile;
   /** sharedSeq once it lands. */
   sharedSeq: number;
-  /** `record.dirty` when the snapshot was read: landing subtracts it, so writes made since stay dirty. */
+  /**
+   * `record.dirty` when the snapshot was read (0 without state.json): landing subtracts it, so writes made since
+   * stay dirty.
+   */
   dirtyAt: number;
   message: string;
 }
@@ -414,7 +417,9 @@ export async function prepareCommit(ctx: ShareContext, intent: Intent): Promise<
   assertPublishable(files, ctx.secrets);
   // Check 5: the other device can read every file.
   assertReadable(head, data, ctx.campaignId);
-  return { intent, files, file: head, sharedSeq, dirtyAt: record.dirty, message };
+  // A commit without state.json (a take, a take-over, a seat) publishes no write: they all stay unsent.
+  const dirtyAt = data.some((d) => d.path === STATE_PATH) ? record.dirty : 0;
+  return { intent, files, file: head, sharedSeq, dirtyAt, message };
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@
  * player is here, the table has usually unloaded its campaign.
  */
 import { deleteHomebrewRecord, listCampaigns, putHomebrew } from '@/storage';
+import { isSharedCampaign, markSharedWrite } from '@/storage/party/shareState';
 import { queueCampaignNotice, useGame } from '@/state/gameStore';
 import type { HomebrewEntry } from '@/types';
 import { kindInfo, refreshRulesIndex } from './kinds';
@@ -26,6 +27,17 @@ function loadedCampaignId(): string | null {
 function affectsLoadedCampaign(entries: HomebrewEntry[]): boolean {
   const loaded = loadedCampaignId();
   return loaded !== null && entries.some((e) => e.campaignId === null || e.campaignId === loaded);
+}
+
+/**
+ * A shared campaign that isn't loaded here changed: its share record counts the write as unpublished, so the
+ * campaign's table sends it to GitHub as an edit. (The store counts the loaded campaign's own writes.)
+ */
+function markSharedElsewhere(versions: HomebrewEntry[]): void {
+  const loaded = loadedCampaignId();
+  for (const id of new Set(versions.map((v) => v.campaignId))) {
+    if (id !== null && id !== loaded && isSharedCampaign(id)) markSharedWrite(id);
+  }
 }
 
 const NOTICE_TAIL: Record<HomebrewChange, string> = {
@@ -78,6 +90,7 @@ export async function saveHomebrewEntry(
   const versions = previous ? [entry, previous] : [entry];
   if (affectsLoadedCampaign(versions)) await useGame.getState().saveHomebrew(entry);
   else await putHomebrew(entry);
+  markSharedElsewhere(versions);
   refreshRulesIndex();
   await tellDms(versions, homebrewNotice(entry, change));
 }
@@ -85,6 +98,7 @@ export async function saveHomebrewEntry(
 export async function deleteHomebrewEntry(entry: HomebrewEntry): Promise<void> {
   if (affectsLoadedCampaign([entry])) await useGame.getState().deleteHomebrew(entry.id);
   else await deleteHomebrewRecord(entry.id);
+  markSharedElsewhere([entry]);
   refreshRulesIndex();
   await tellDms([entry], homebrewNotice(entry, 'deleted'));
 }

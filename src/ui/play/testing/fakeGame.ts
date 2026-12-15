@@ -147,7 +147,11 @@ export function createFakeActions(): GameStoreActions {
       if (s.combat?.active) throw new Error('Finish the fight first.');
       if (isAway(campaign, characterId) === away) return;
       if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
-      const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+      const party = campaign.party.map((seat) => {
+        if (seat.characterId !== characterId) return seat;
+        const ready = seat.levelUpAt !== undefined && { levelUpAt: seat.levelUpAt };
+        return away ? { characterId, away: true as const, ...ready } : { characterId, ...ready };
+      });
       set({ campaign: { ...campaign, party } });
       get().queueDmNotice(away ? awayNotice(heroName(hero)) : backNotice(hero, campaign, get().party.find((h) => h.id !== characterId)));
     },

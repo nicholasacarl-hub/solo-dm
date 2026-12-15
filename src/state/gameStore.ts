@@ -927,7 +927,12 @@ export const useGame = create<GameStore>()((set, get) => ({
     if (s.combat?.active) throw new Error('Finish the fight first.');
     if (isAway(campaign, characterId) === away) return;
     if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
-    const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+    const party = campaign.party.map((seat) => {
+      if (seat.characterId !== characterId) return seat;
+      // A level-up found ready waits through Away and Back: it clears when the hero's level moves past it.
+      const ready = seat.levelUpAt !== undefined && { levelUpAt: seat.levelUpAt };
+      return away ? { characterId, away: true as const, ...ready } : { characterId, ...ready };
+    });
     const touched: Campaign = { ...touch(campaign, Date.now()), party };
     set({ campaign: touched });
     await persist(campaign.id, 'the party', () => saveCampaign(touched));

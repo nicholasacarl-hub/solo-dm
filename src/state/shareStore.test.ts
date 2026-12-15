@@ -442,6 +442,19 @@ describe('the turn', () => {
     expect(useShare.getState()).toMatchObject({ problem: null, unsent: false, runningHere: false });
   });
 
+  it('a take that lands keeps an unsent edit unsent: the release publishes it', async () => {
+    await setUp();
+    // Sent within 1.5 s of an edit, the take's answer lost on the way back (it landed).
+    await game().updateCampaign({ tension: 9 });
+    fake.failNext(PATCH, 'applied-then-network');
+    for (let i = 0; i < 4; i += 1) fake.failNext(REF_READ, 'network');
+    expect(await pump(say('Mira Voss lights the lamp.').catch((error: unknown) => error))).toEqual(new TurnRefusal(OFFLINE_LEAD));
+    await tick();
+    expect(headAt()).toMatchObject({ seq: 4, by: 'device-a', turn: null, stateSeq: 2 });
+    expect((await stateAt()).campaign.tension).toBe(9);
+    expect(record()).toMatchObject({ dirty: 0, pending: null });
+  });
+
   it("take-over: 'done', 'arrived', and refused while a commit is being decided", async () => {
     await setUp();
     await pushFromB({ turn: theirTurn() });
@@ -954,6 +967,29 @@ describe('seats', () => {
     expect(state.campaign.tension).toBe(7);
     expect(game().party.map((h) => h.id)).toEqual(['a-char', 'b-rook']);
     expect(notices).toEqual([]);
+  });
+
+  it("a build whose seat commit failed stays here, and the next try's build takes its place and lands", async () => {
+    await shareA({ solo: true, calm: true });
+    // This browser becomes the second device and joins.
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.removeItem(`${SHARE_KEY_PREFIX}${ID}`);
+    localStorage.setItem(DEVICE_ID_KEY, 'device-b');
+    await completeJoin(await joinPreview(REPO, BRANCH));
+    await game().loadCampaign(ID);
+    // GitHub fails while the seat commit is made: the ref never moves.
+    fake.failNext(/^POST .*\/git\/trees$/, { status: 502 });
+    const rook = (id: string) => sampleSecondHero({ id, campaignId: ID, name: 'Rook' });
+    await expect(pump(claimSeat(ID, { build: rook('b-rook') }))).rejects.toThrow(OFFLINE_LEAD);
+    expect(record()).toMatchObject({ seat: null, file: { heroes: [{ id: 'a-char' }] } });
+    expect(game().party.map((h) => h.id)).toEqual(['a-char', 'b-rook']);
+    // The builder makes each save a new hero (a new id): it takes the place of the one left here.
+    await pump(claimSeat(ID, { build: rook('b-rook-again') }));
+    expect(record()).toMatchObject({ seat: 'b-rook', dirty: 0 });
+    expect(headAt()).toMatchObject({ by: 'device-b', seats: { 'device-a': 'a-char', 'device-b': 'b-rook' } });
+    expect((await stateAt()).heroes.map((h) => h.id)).toEqual(['a-char', 'b-rook']);
+    expect(game().party.map((h) => h.id)).toEqual(['a-char', 'b-rook']);
+    expect(await db.characters.get('b-rook-again')).toBeUndefined();
   });
 
   it('playsHere: the seat, Both here, and a hero no device has', () => {

@@ -1177,10 +1177,16 @@ export function claimSeat(campaignId: string, choice: SeatChoice): Promise<void>
       let replace = false;
       const built = 'build' in choice;
       if ('build' in choice) {
-        hero = choice.build.id;
+        const { build } = choice;
+        hero = build.id;
         const game = useGame.getState();
         if (game.campaignId !== campaignId) throw new Error('Open the campaign before building its hero.');
-        if (!game.party.some((h) => h.id === hero)) await game.addHero(choice.build);
+        // A hero an earlier try left here (its seat commit failed) isn't in the shared copy: the build replaces it.
+        const left = game.party.find((h) => !record.file.heroes.some((x) => x.id === h.id));
+        if (left && left.id !== hero) {
+          hero = left.id;
+          await game.updateCharacter(() => build, left.id);
+        } else if (!game.party.some((h) => h.id === hero)) await game.addHero(build);
       } else {
         hero = choice.hero;
         replace = choice.replace;

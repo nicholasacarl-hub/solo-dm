@@ -71,14 +71,15 @@ export function CharacterBuilderScreen() {
   const refusal = useGame((s) => addHeroRefusal(s));
   // Set while the second hero is saved: the refusal it brings ("already has two heroes") must not replace the builder.
   const [adding, setAdding] = useState(false);
-  // A shared campaign: only Join's new hero is built here, while this device has no seat and the campaign one hero.
+  // A shared campaign: only Join's new hero is built here, while this device has no seat and the shared copy one hero
+  // (a hero a failed seat commit left here doesn't count: claimSeat replaces it).
   const shared = id ? isSharedCampaign(id) : false;
   // Set once Join mode saves: the hero it adds (or the seat it takes) must not replace the builder.
   const [joining, setJoining] = useState(false);
   const joinMode =
     shared &&
     search.get('join') === '1' &&
-    (joining || (campaign !== null && id !== undefined && seatOf(id) === null && heroIds(campaign).length === 1));
+    (joining || (campaign !== null && id !== undefined && seatOf(id) === null && readShare(id)?.file.heroes.length === 1));
   const builder = useBuilderData();
   // This campaign's homebrew and shared homebrew, never another campaign's.
   const spells = useSpellOptions(id ?? null);
