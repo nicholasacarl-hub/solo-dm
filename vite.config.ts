@@ -38,6 +38,10 @@ const base = process.env.BASE_PATH ?? (process.env.GITHUB_ACTIONS ? '/solo-dm/' 
 
 export default defineConfig({
   base,
+  // The build that wrote a shared campaign's files (src/lib/build.ts): the deploy run and commit, or null and 'dev'.
+  define: {
+    __APP_BUILD__: JSON.stringify({ run: Number(process.env.GITHUB_RUN_NUMBER) || null, sha: process.env.GITHUB_SHA ?? 'dev' }),
+  },
   plugins: [react(), tailwindcss(), contentSecurityPolicy()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

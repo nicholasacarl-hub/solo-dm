@@ -1,16 +1,18 @@
 import '../testing/setup';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
-import { sampleLog } from '@/test/fixtures';
+import { closeSharedTable } from '@/state/shareStore';
+import type { HeadTurn } from '@/storage/party/format';
+import { sampleLog, sampleParty, samplePartyCampaign, sharedHead, shareRecord } from '@/test/fixtures';
 import type { LogEntry, TranscriptMessage } from '@/types';
 import { usePlayView } from '../playView';
 import { sampleHomebrew } from '../testing/fakeGame';
 import { resetDmMock } from '../testing/dmMock';
-import { seedGame } from '../testing/seed';
+import { seedGame, seedShared } from '../testing/seed';
 import { activeChoicesEntryId, latestErrorEntryId, NarrativeLog } from './NarrativeLog';
 
 vi.mock('@/dm', () => import('../testing/dmMock'));
@@ -394,5 +396,83 @@ describe('log helpers', () => {
     expect(latestErrorEntryId(log)).toBe(error.id);
     const player: LogEntry = { ...meta, id: 'p', seq: 99, kind: 'player', text: 'Hello' };
     expect(latestErrorEntryId([...log, player])).toBeNull();
+  });
+});
+
+describe('NarrativeLog at a shared table (C5)', () => {
+  /** sampleLog() with its choices given to `next` (DmLogEntry.next). */
+  const choicesFor = (next?: string): LogEntry[] =>
+    sampleLog().map((e) => (e.kind === 'dm' && e.choices ? { ...e, ...(next ? { next } : {}) } : e));
+
+  /** This device ('device-a') plays Mira Voss; 'device-b' plays Linnet Corbie. */
+  function renderShared(log: LogEntry[], turn: HeadTurn | null = null) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    useSettings.setState({ apiKey: 'sk-ant-TEST-ONLY', mockMode: false });
+    seedGame({ log, campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty() });
+    seedShared(shareRecord({ file: sharedHead({ turn }), turnSeenAt: turn ? Date.now() : null }));
+    render(<NarrativeLog />);
+  }
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+    useSettings.getState().reset();
+  });
+
+  it("puts a muted line in place of the choices the DM gave the other device's hero", () => {
+    renderShared(choicesFor('Linnet Corbie'));
+    expect(screen.getByText("Linnet Corbie's player chooses on the other device.")).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Suggested actions' })).not.toBeInTheDocument();
+  });
+
+  it('shows the choices of the hero played here, and they go as that hero', async () => {
+    const user = userEvent.setup();
+    renderShared(choicesFor('Mira'));
+    await user.click(screen.getByRole('button', { name: 'Pull Tam behind the nets' }));
+    expect(dm.sendPlayerMessage).toHaveBeenCalledWith('Pull Tam behind the nets', 'char-1');
+  });
+
+  it("shows choices given to nobody, and they follow Send: off while the other device's DM is busy", () => {
+    renderShared(choicesFor(), { device: 'device-b', kind: 'other', hero: null, words: '', at: 0 });
+    const choice = screen.getByRole('button', { name: 'Turn and face them' });
+    expect(choice).toBeDisabled();
+    expect(choice).toHaveAccessibleDescription("The DM is busy on Linnet Corbie's device.");
+  });
+
+  it("turns a homebrew line's Veto off, saying why, while changes are off (C6): no note for the DM", async () => {
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    const line: LogEntry = {
+      ...meta,
+      id: 'hb',
+      seq: 70,
+      kind: 'tool',
+      tool: 'create_homebrew',
+      icon: 'homebrew',
+      summary: "Homebrew created: Tidecaller's Mark (boon)",
+    };
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    const spies = seedGame({ log: [line], homebrew: sampleHomebrew(), campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty() });
+    seedShared(shareRecord(), { editsOff: words });
+    render(<NarrativeLog />);
+    const user = userEvent.setup();
+
+    const veto = screen.getByRole('button', { name: "Veto homebrew Tidecaller's Mark" });
+    expect(veto).toBeDisabled();
+    expect(veto).toHaveAccessibleDescription(words);
+    await user.click(veto);
+    await user.click(screen.getByRole('button', { name: "View homebrew Tidecaller's Mark" }));
+    const viewer = screen.getByRole('heading', { name: "Tidecaller's Mark" }).closest('dialog')!;
+    const inViewer = within(viewer).getByRole('button', { name: 'Veto' });
+    expect(inViewer).toBeDisabled();
+    expect(inViewer).toHaveAccessibleDescription(words);
+    await user.click(inViewer);
+    expect(spies.queueDmNotice).not.toHaveBeenCalled();
+  });
+
+  it('a campaign that is not shared shows every choice, as before', () => {
+    seedGame({ log: choicesFor('Linnet Corbie'), campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty() });
+    render(<NarrativeLog />);
+    expect(screen.getByRole('group', { name: 'Suggested actions' })).toBeInTheDocument();
+    expect(screen.queryByText(/chooses on the other device/)).not.toBeInTheDocument();
   });
 });

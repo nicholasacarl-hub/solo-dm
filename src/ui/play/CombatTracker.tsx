@@ -9,6 +9,7 @@ import { Badge, IconButton } from '@/ui/components/ui';
 import { battleMapsMode } from '@/ui/shell/campaignOptions';
 import { capitalize } from './format';
 import { usePlayView } from './playView';
+import { useHereIds } from './share/table';
 import { useIsTouch } from './useMediaQuery';
 
 const SIDE_DOT: Record<CombatSide, string> = {
@@ -70,7 +71,11 @@ function placeChips(combatants: readonly Combatant[], hero: Character | null): M
  * the current-turn marker stays on the last creature the player saw act. "Show DM secrets" adds the hidden rows back
  * (dimmed, "Unseen") without moving the marker.
  */
-function trackerRows(combat: CombatState, hero: Character | null, showSecrets: boolean): { rows: TrackerRow[]; yourTurn: boolean; turnName: string | null; round: number } {
+function trackerRows(
+  combat: CombatState,
+  hero: Character | null,
+  showSecrets: boolean,
+): { rows: TrackerRow[]; yourTurn: boolean; turnName: string | null; turnId: string | null; round: number } {
   // With nobody hidden, the player's view is the fight itself.
   const view = combat.combatants.some((c) => c.hidden) ? playerView(combat) : combat;
   const current = view.combatants[view.turnIndex];
@@ -86,10 +91,22 @@ function trackerRows(combat: CombatState, hero: Character | null, showSecrets: b
     yourTurn: current?.isPlayer ?? false,
     // Two heroes: the hero whose turn it is, by name (one hero: rows carry no id, and it is "Your turn").
     turnName: current?.isPlayer && current.characterId !== undefined ? current.name : null,
+    turnId: current?.isPlayer && current.characterId !== undefined ? current.characterId : null,
     // The player view's round (K1): a hidden creature first in a new round doesn't tick "Round N" over before anyone
     // the player can see acts.
     round: view.round,
   };
+}
+
+/**
+ * The banner on a hero's turn: two heroes at one device name the hero; one hero, "Your turn". A shared campaign (C8)
+ * says "Your turn" only for the one hero played here, names a hero when both are played here, and names the other
+ * device's hero.
+ */
+function turnBanner(name: string | null, id: string | null, here: readonly string[] | null): string {
+  if (!name || !id) return 'Your turn';
+  if (!here || !here.includes(id) || here.length > 1) return `${name}'s turn`;
+  return 'Your turn';
 }
 
 /** Read-only initiative tracker. The DM runs it through its combat tools. */
@@ -100,6 +117,8 @@ export function CombatTracker({ className }: { className?: string }) {
   const party = useGame((s) => s.party);
   const mapsAsked = useGame((s) => s.party.length > 1 && s.campaign !== null && battleMapsMode(s.campaign.settings) !== 'off');
   const showSecrets = usePlayView((s) => s.showSpoilers);
+  // A shared campaign: the heroes played here (C8's banner); null otherwise.
+  const here = useHereIds();
   const titleId = useId();
   const tracker = useMemo(
     () => (combat?.active ? trackerRows(combat, hero, showSecrets) : null),
@@ -127,7 +146,7 @@ export function CombatTracker({ className }: { className?: string }) {
       {mapsAsked && <p className="border-b border-border px-4 py-2 text-xs text-muted">Battle maps aren't available with two heroes yet.</p>}
       {tracker.yourTurn && (
         <p role="status" className="border-b border-border bg-accent-soft px-4 py-2 text-sm font-semibold text-accent">
-          {tracker.turnName ? `${tracker.turnName}'s turn` : 'Your turn'}
+          {turnBanner(tracker.turnName, tracker.turnId, here)}
         </p>
       )}
       <ol aria-label="Initiative order" className="divide-y divide-border">

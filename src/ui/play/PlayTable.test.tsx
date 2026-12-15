@@ -2,15 +2,26 @@ import './testing/setup';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame, type GameStoreState } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
-import { sampleCampaign, sampleCompanions, sampleMappedCombat, sampleParty, samplePartyCampaign } from '@/test/fixtures';
+import { closeSharedTable, useShare } from '@/state/shareStore';
+import type { HeadTurn } from '@/storage/party/format';
+import {
+  sampleCampaign,
+  sampleCompanions,
+  sampleMappedCombat,
+  sampleParty,
+  samplePartyCampaign,
+  sampleSecondHero,
+  sharedHead,
+  shareRecord,
+} from '@/test/fixtures';
 import type { CampaignSettings, CombatState } from '@/types';
 import { PlayTable } from './PlayTable';
 import { resetDmMock } from './testing/dmMock';
-import { seedGame } from './testing/seed';
+import { seedGame, seedShared } from './testing/seed';
 import { DESKTOP, setMatchMedia, stubBoundingRect } from './testing/setup';
 import { usePlayView } from './playView';
 import { resetMediaQueryCache } from './useMediaQuery';
@@ -20,10 +31,11 @@ vi.mock('@/engine', () => import('./testing/engineMock'));
 vi.mock('@/images', () => import('./testing/imagesMock'));
 vi.mock('@/data', () => ({ useRulesIndex: () => null }));
 vi.mock('@/ui/sheet/CharacterSheet', () => ({
-  CharacterSheet: ({ variant, editable }: { variant: string; editable: boolean }) => (
+  CharacterSheet: ({ variant, editable, lock }: { variant: string; editable: boolean; lock?: string | null }) => (
     <p>
       Character sheet ({variant}
-      {editable ? ', editable' : ''})
+      {editable ? ', editable' : ''}
+      {lock ? ', locked' : ''})
     </p>
   ),
 }));
@@ -477,5 +489,99 @@ describe('PlayTable — two heroes', () => {
     expect(screen.queryByRole('link', { name: 'Add a second hero' })).not.toBeInTheDocument();
     act(() => useGame.setState({ combat: null }));
     expect(screen.getByRole('link', { name: 'Add a second hero' })).toHaveAttribute('href', '/campaign/camp-1/character?seat=2');
+  });
+});
+
+describe('PlayTable — a shared campaign (C4, C5, C8, C11)', () => {
+  const HELD: HeadTurn = { device: 'device-b', kind: 'message', hero: 'char-2', words: 'I pick the lock.', at: 0 };
+
+  /** This device ('device-a') plays Mira Voss; 'device-b' plays Linnet Corbie. */
+  function renderShared(state: Partial<GameStoreState> = {}, turn: HeadTurn | null = null, file: Parameters<typeof sharedHead>[0] = {}) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    useSettings.setState({ apiKey: 'sk-ant-TEST-ONLY', mockMode: false });
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null, log: [], ...state });
+    seedShared(shareRecord({ file: sharedHead({ turn, ...file }), turnSeenAt: turn ? Date.now() : null }));
+    render(
+      <MemoryRouter>
+        <PlayTable />
+      </MemoryRouter>,
+    );
+    return { spies, user: userEvent.setup() };
+  }
+
+  beforeEach(() => setMatchMedia(DESKTOP));
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+    useSettings.getState().reset();
+  });
+
+  it('shows the status line above the composer', () => {
+    renderShared();
+    const lead = screen.getByText('Either of you');
+    expect(lead).toHaveAttribute('aria-live', 'polite');
+    expect(follows(lead, screen.getByRole('textbox', { name: 'What does Mira Voss do?' }))).toBe(true);
+  });
+
+  it("reads the other device's hero's sheet only, with a note above it", () => {
+    renderShared({ character: sampleSecondHero() });
+    const right = screen.getByRole('complementary', { name: 'Character' });
+    expect(within(right).getByText("Linnet Corbie is played on the other device: you can read Linnet Corbie's sheet here.")).toBeInTheDocument();
+    expect(within(right).getByText('Character sheet (full, editable, locked)')).toBeInTheDocument();
+  });
+
+  it("this device's hero's sheet is editable, and says why while changes are off", () => {
+    renderShared();
+    const right = screen.getByRole('complementary', { name: 'Character' });
+    expect(within(right).getByText('Character sheet (full, editable)')).toBeInTheDocument();
+    expect(within(right).queryByText(/is played on the other device/)).not.toBeInTheDocument();
+
+    const words = "Linnet Corbie's device is running the DM; you can change this when it finishes.";
+    act(() => useShare.setState({ editsOff: words }));
+    expect(within(right).getByText(words)).toBeInTheDocument();
+    expect(within(right).getByText('Character sheet (full, editable, locked)')).toBeInTheDocument();
+  });
+
+  it('waits for the second player on their own device: no build or "Start without them" here', () => {
+    renderShared({ campaign: samplePartyCampaign({ sessionCount: 0, party: [{ characterId: 'char-1' }] }), party: [sampleParty()[0]], activeSession: null }, null, {
+      heroes: [{ id: 'char-1', name: 'Mira Voss' }],
+      seats: { 'device-a': 'char-1' },
+    });
+    const card = screen.getByRole('region', { name: 'Waiting for the second player' });
+    expect(within(card).getByText("The second player joins from their own device and builds their hero there. This page updates when they're done.")).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: 'Share details' })).toHaveAttribute('href', '/campaign/camp-1/share');
+    expect(screen.queryByRole('button', { name: 'Start without them' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add the second hero' })).not.toBeInTheDocument();
+    expect(screen.getByText('Waiting for the second player to build a hero.')).toBeInTheDocument();
+  });
+
+  it("the session card's start button follows its row, and offers no second-hero link", async () => {
+    const { user } = renderShared({ activeSession: null, party: [sampleParty()[0]], campaign: sampleCampaign({ sessionCount: 2 }) }, null, {
+      heroes: [{ id: 'char-1', name: 'Mira Voss' }],
+      seats: { 'device-a': 'char-1' },
+    });
+    expect(screen.getByText('No session in progress.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add a second hero' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Start session 3' }));
+    expect(dm.beginOrResume).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it('the start button waits while the other device holds the turn, saying why', () => {
+    renderShared({ activeSession: null }, HELD);
+    const start = screen.getByRole('button', { name: 'Start session 3' });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription('The DM is answering Linnet Corbie: “I pick the lock.”');
+  });
+
+  it('a campaign that is not shared waits for its second hero as before, with the way in to two devices', () => {
+    seedGame({ campaign: samplePartyCampaign({ sessionCount: 0, party: [{ characterId: 'char-1' }] }), party: [sampleParty()[0]], activeSession: null, combat: null });
+    render(
+      <MemoryRouter>
+        <PlayTable />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button', { name: 'Start without them' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Playing on two devices? Share this campaign' })).toHaveAttribute('href', '/campaign/camp-1/share');
+    expect(screen.queryByText(/^Waiting for the second player/)).not.toBeInTheDocument();
   });
 });

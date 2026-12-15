@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Mountain, ScrollText } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
@@ -7,6 +8,7 @@ import { Badge, EmptyState, type BadgeTone } from '@/ui/components/ui';
 import { ClockFace } from '../ClockFace';
 import { errorMessage } from '../format';
 import { usePlayView } from '../playView';
+import { useEditsOff } from '../share/useEditsOff';
 import { ambitionClock, isClosed, splitAmbitions } from './ambitions';
 import { Group } from './Group';
 
@@ -138,20 +140,30 @@ function AmbitionCard({ quest }: { quest: Quest }) {
 }
 
 function Objectives({ quest, label, className = 'mt-2' }: { quest: Quest; label: string; className?: string }) {
+  // A shared campaign: why the objectives can't be ticked here now (C6), or null.
+  const off = useEditsOff();
+  const offId = useId();
   if (quest.objectives.length === 0) return null;
   return (
     <ul className={cn('flex flex-col gap-1.5', className)} aria-label={label}>
       {quest.objectives.map((o) => (
         <li key={o.id}>
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <label className={cn('flex items-start gap-2 text-sm', off ? 'cursor-not-allowed' : 'cursor-pointer')} title={off ?? undefined}>
             <input
               type="checkbox"
               checked={o.done}
+              disabled={off !== null}
+              aria-describedby={off ? `${offId}-${o.id}` : undefined}
               onChange={() => void toggleObjective(quest, o)}
               className="mt-0.5 size-4 shrink-0 accent-[var(--success)]"
             />
             <span className={cn(o.done && 'text-muted line-through')}>{o.text}</span>
           </label>
+          {off && (
+            <span id={`${offId}-${o.id}`} className="sr-only">
+              {off}
+            </span>
+          )}
         </li>
       ))}
     </ul>

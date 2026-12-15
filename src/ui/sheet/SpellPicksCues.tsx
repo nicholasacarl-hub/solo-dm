@@ -12,6 +12,7 @@ import { openSpellPicks, type OpenSpellPicks } from '@/data/options/spellPicks';
 import { classOptionFor } from '@/data/options/resolve';
 import type { Character, ClassLevel } from '@/types';
 import { Button } from '@/ui/components/ui';
+import { lockedProps, useSheetLock } from './sheetLock';
 import type { SpellPicksTarget } from './SpellPicksForm';
 import { openPicksText, picksNoteText, restButtonText, restChangeKind } from './spellPicksText';
 
@@ -29,6 +30,7 @@ export function hasSpellPicks(c: Character): boolean {
 /** The sheet header's line, as TransformedNote's: "Spells to choose: Wizard 4", opening the first class's choices. */
 export function SpellPicksNote({ character, onOpen }: { character: Character; onOpen: (target: SpellPicksTarget) => void }) {
   const open = useOpenPicks(character);
+  const lock = useSheetLock();
   if (!open.length) return null;
   const text = picksNoteText(open);
   return (
@@ -37,6 +39,7 @@ export function SpellPicksNote({ character, onOpen }: { character: Character; on
       onClick={() => onOpen({ mode: 'level', classId: open[0].cl.classId })}
       title="Choose spells"
       className="mt-1 flex max-w-full min-w-0 items-center gap-1 rounded-md text-left text-xs font-medium text-arcane hover:underline pointer-coarse:min-h-11"
+      {...lockedProps(lock)}
     >
       <Sparkles className="size-3.5 shrink-0" aria-hidden />
       <span className="truncate">{text}</span>
@@ -77,6 +80,7 @@ function Unavailable({ children }: { children: string }) {
  */
 export function SpellChoicesBar({ character, onOpen }: { character: Character; onOpen: (target: SpellPicksTarget) => void }) {
   const { data, error } = useBuilderData();
+  const lock = useSheetLock();
   const marked = (character.spellcasting?.spellPicks ?? []).flatMap((p) => character.classes.filter((cl) => cl.classId === p.classId));
   if (!data) {
     return error && marked.length ? <Unavailable>{`Your spell choices are open, but class details couldn't load (${error}). Your DM can add spells.`}</Unavailable> : null;
@@ -94,7 +98,14 @@ export function SpellChoicesBar({ character, onOpen }: { character: Character; o
         <div key={p.cl.classId} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-arcane/40 bg-arcane-soft px-3 py-2">
           <Sparkles className="size-4 shrink-0 text-arcane" aria-hidden />
           <p className="min-w-0 flex-1 basis-48 text-sm">{openPicksText(p)}</p>
-          <Button size="sm" variant="arcane" onClick={() => onOpen({ mode: 'level', classId: p.cl.classId })} aria-label={`Choose spells for ${p.cl.name} ${p.cl.level}`} className="pointer-coarse:min-h-11">
+          <Button
+            size="sm"
+            variant="arcane"
+            onClick={() => onOpen({ mode: 'level', classId: p.cl.classId })}
+            aria-label={`Choose spells for ${p.cl.name} ${p.cl.level}`}
+            className="pointer-coarse:min-h-11"
+            {...lockedProps(lock)}
+          >
             Choose spells
           </Button>
         </div>
@@ -102,7 +113,14 @@ export function SpellChoicesBar({ character, onOpen }: { character: Character; o
       {rest.length > 0 && (
         <div className="flex flex-wrap justify-end gap-2">
           {rest.map(({ cl, kind }) => (
-            <Button key={cl.classId} size="sm" variant="ghost" onClick={() => onOpen({ mode: 'rest', classId: cl.classId })} className="pointer-coarse:min-h-11">
+            <Button
+              key={cl.classId}
+              size="sm"
+              variant="ghost"
+              onClick={() => onOpen({ mode: 'rest', classId: cl.classId })}
+              className="pointer-coarse:min-h-11"
+              {...lockedProps(lock)}
+            >
               {restButtonText(kind, cl.name, rest.length > 1)}
             </Button>
           ))}

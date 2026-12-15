@@ -80,6 +80,7 @@ import { toast } from '@/ui/components/toast';
 import { Badge, Button, Dialog, EmptyState, Input, Segmented, Select, Spinner } from '@/ui/components/ui';
 import { BookBadge, OlderEditionBadge, OlderEditionNotes } from '@/ui/builder/BookBadges';
 import { RadioCards } from '@/ui/builder/BuilderParts';
+import { useHeroEditsOff } from '@/ui/play/share/useEditsOff';
 import { FeatChoicePanel, featChoiceReady, featPanelTitle } from './FeatChoicePanel';
 import { scrollParent, SpellPicksForm, type ReaderBack } from './SpellPicksForm';
 import { openPicksText, picksText } from './spellPicksText';
@@ -770,6 +771,9 @@ function LevelUpForm({
   // Null until the rules index is first built: Level up then waits for it (getRulesIndex) to look its spells up.
   const { index, loading: rulesLoading } = useRulesIndexState();
   const edit = useSheetEdit(character?.id);
+  // A shared campaign: why the level can't be applied here now (C6), or null.
+  const off = useHeroEditsOff(character?.id);
+  const offId = useId();
   const [choice, setChoice] = useState<Choice>({ kind: 'existing', index: 0 });
   const [hpMethod, setHpMethod] = useState<'average' | 'roll'>('average');
   const [hpFace, setHpFace] = useState('');
@@ -1051,14 +1055,21 @@ function LevelUpForm({
         {/* Busy, it stays focusable (aria-disabled), so focus doesn't fall to the page while the level applies. */}
         <Button
           variant="primary"
-          disabled={!canApply && !busy}
+          disabled={(!canApply || off !== null) && !busy}
           aria-disabled={busy || undefined}
+          title={off ?? undefined}
+          aria-describedby={off ? offId : undefined}
           icon={busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowBigUpDash className="size-4" aria-hidden />}
           className="aria-disabled:cursor-wait aria-disabled:opacity-50"
           onClick={() => void apply()}
         >
           Level up
         </Button>
+        {off && (
+          <span id={offId} className="sr-only">
+            {off}
+          </span>
+        )}
         <span role="status" className="sr-only">
           {busy ? 'Leveling up…' : ''}
         </span>

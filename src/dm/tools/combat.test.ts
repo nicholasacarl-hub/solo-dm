@@ -22,6 +22,7 @@ import type { Character, Combatant, CombatState, Companion, CompendiumEntry, Kno
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { createFakeRulesIndex, SAMPLE_RULES } from '../testing/fakeData';
 import { fakeDice } from '../testing/fakeEngine';
+import { fakeSharedTable } from '../testing/fakeShared';
 import { autoRespond } from '../testing/fakeStore';
 import { dialogRoll, setupHarness, type Harness, type HarnessOptions } from '../testing/harness';
 import { companionDownLine, companionExhaustedLine } from './combat';
@@ -1907,5 +1908,47 @@ describe('two heroes in a fight (party batch 1)', () => {
     const none = party({ campaignSettings: XP, mira: { ...fallen, hp: { max: 17, current: 0, temp: 0 } }, linnet: fallen, state: { combat: samplePartyCombat() } });
     expect((await none.run('end_combat', { summary: 'A grim end.', xp_award: 301 })).content).toContain('XP not awarded: no hero who fought is alive.');
     expect(none.s().party.map((c) => c.xp)).toEqual([900, 900]);
+  });
+});
+
+describe('two devices: a fight with a hero played on the other device (party batch 2, B5)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  const RAIDERS = { name: 'Bandit', side: 'enemy', count: 2, ac: 12, hp_max: 11, initiative_bonus: 1 };
+
+  /** Mira Voss played here, Linnet Corbie on the other device; every roll dialog is recorded and answered with a 10. */
+  function shared(opts: HarnessOptions = {}) {
+    const heroes = [sampleCharacter(), sampleSecondHero()];
+    const { table } = fakeSharedTable({ seat: 'char-1', playsHere: (id) => id === 'char-1' });
+    const h = setup({ ...opts, campaign: { party: SEATS, ...opts.campaign }, character: heroes[0], state: { party: heroes, ...opts.state }, shared: table });
+    const asked: (string | undefined)[] = [];
+    autoRespond(h.store, (req) => {
+      if (req.kind !== 'roll') return null;
+      asked.push(req.characterId);
+      return { kind: 'roll', response: { result: dialogRoll(10, req.modifier), manual: false } };
+    });
+    return { ...h, asked };
+  }
+
+  it("start_combat rolls that hero's Initiative itself and says so; the hero here rolls in the dialog (T1)", async () => {
+    // Linnet Corbie's d20 is 12 (+ DEX 3), then the Bandits' 8.
+    fakeDice.queue(12, 8);
+    const h = shared({ campaignSettings: { playerRollMode: 'prompt' } });
+    const out = await h.run('start_combat', { encounter_name: 'Ambush at the docks', combatants: [RAIDERS] });
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toContain("Mira Voss: initiative 12\nLinnet Corbie: initiative 15\nRolled by the app: Linnet Corbie's player isn't at this device.\n");
+    expect(h.asked).toEqual(['char-1']);
+    const cards = rollLines(h.s().log).filter((r) => r.actor === 'player');
+    expect(cards.map((r) => r.characterId)).toEqual(['char-1', 'char-2']);
+    expect(cards[0].purpose).not.toContain('(rolled by the app)');
+    expect(cards[1].purpose).toMatch(/\(rolled by the app\)$/);
+  });
+
+  it("says that hero's level-up is ready and waits for that hero's player after a fight's XP (T5)", async () => {
+    const h = shared({ campaignSettings: { milestoneLeveling: false }, state: { combat: samplePartyCombat() } });
+    const out = await h.run('end_combat', { summary: 'The bandits fled.', xp_award: 3600 });
+    expect(out.content).toContain('Mira Voss has enough XP to level up: call level_up with hero "Mira Voss" at a fitting moment.');
+    expect(out.content).toContain(
+      'Linnet Corbie has enough XP to level up. Linnet Corbie\'s player isn\'t at this device: tell the players it\'s ready, and call level_up with hero "Linnet Corbie" in reply to a message from Linnet Corbie\'s player.',
+    );
   });
 });

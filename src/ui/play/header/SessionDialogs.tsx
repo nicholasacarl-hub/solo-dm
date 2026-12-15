@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { dm } from '@/dm';
 import { useGame } from '@/state/gameStore';
 import type { CampaignSettings } from '@/types';
@@ -9,6 +9,7 @@ import { runDm } from '../dmStatus';
 import { errorMessage } from '../format';
 import { PanelBoundary } from '../PanelBoundary';
 import { RulesPanel } from '../RulesPanel';
+import { useEditsOff } from '../share/useEditsOff';
 import { describeSettingsChanges, dmHearsQuietChange, quietSettingsChanges, settingsChangeNotice } from './settingsDiff';
 
 /** Confirm, then ask the DM to wrap up: final journal/quest updates and the recap. */
@@ -53,6 +54,9 @@ function TableRulesEditor({ onClose }: { onClose: () => void }) {
   const original = useGame((s) => s.campaign?.settings ?? null);
   const [draft, setDraft] = useState<CampaignSettings | null>(original);
   const [saving, setSaving] = useState(false);
+  // A shared campaign: why the rules can't be saved here now (C6), or null.
+  const off = useEditsOff();
+  const offId = useId();
   const changes = original && draft ? describeSettingsChanges(original, draft) : [];
   const quiet = original && draft ? quietSettingsChanges(original, draft) : [];
   const changed = changes.length > 0 || quiet.length > 0;
@@ -90,12 +94,24 @@ function TableRulesEditor({ onClose }: { onClose: () => void }) {
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void save()} loading={saving} disabled={!changed}>
+          <Button
+            variant="primary"
+            onClick={() => void save()}
+            loading={saving}
+            disabled={!changed || off !== null}
+            title={off ?? undefined}
+            aria-describedby={off ? offId : undefined}
+          >
             Save changes
           </Button>
         </>
       }
     >
+      {off && (
+        <p id={offId} className="mb-3 text-sm text-muted">
+          {off}
+        </p>
+      )}
       {draft ? (
         <CampaignSettingsForm value={draft} onChange={setDraft} />
       ) : (

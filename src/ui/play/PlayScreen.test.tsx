@@ -3,11 +3,14 @@ import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { dm } from '@/dm';
 import { initialDmStatus, useGame } from '@/state/gameStore';
+import { closeSharedTable, openSharedTable, useShare, type ShareNotice } from '@/state/shareStore';
 import { acquireCampaignLock, type CampaignLock } from '@/storage';
-import { sampleCampaign } from '@/test/fixtures';
+import { writeShare } from '@/storage/party/shareState';
+import { sampleCampaign, sharedHead, shareRecord } from '@/test/fixtures';
+import { toast } from '@/ui/components/toast';
 import { PlayScreen } from '@/ui/screens/PlayScreen';
 import { resetDmMock } from './testing/dmMock';
 import { fixtureState } from './testing/fakeGame';
@@ -19,6 +22,34 @@ vi.mock('@/storage', async (importOriginal) => ({
   acquireCampaignLock: vi.fn(),
 }));
 vi.mock('@/engine', () => import('./testing/engineMock'));
+/** The shared table without GitHub: opening it shows a table not yet ready; its listeners are kept for the tests. */
+const table = vi.hoisted(() => ({
+  lost: new Set<() => Promise<void>>(),
+  notices: new Set<(notice: { text: string; wordsBack: boolean }) => void>(),
+  wordsBack: null as string | null,
+}));
+vi.mock('@/state/shareStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/state/shareStore')>();
+  const closed = { campaignId: null, ready: false, record: null, problem: null, publishing: false, runningHere: false, unsent: false, bothHere: false, editsOff: null };
+  return {
+    ...real,
+    openSharedTable: vi.fn((id: string) => real.useShare.setState({ ...closed, campaignId: id })),
+    closeSharedTable: vi.fn(() => real.useShare.setState(closed)),
+    onTurnLost: vi.fn((listener: () => Promise<void>) => {
+      table.lost.add(listener);
+      return () => void table.lost.delete(listener);
+    }),
+    onShareNotice: vi.fn((listener: (notice: { text: string; wordsBack: boolean }) => void) => {
+      table.notices.add(listener);
+      return () => void table.notices.delete(listener);
+    }),
+    takeWordsBack: vi.fn(() => {
+      const words = table.wordsBack;
+      table.wordsBack = null;
+      return words;
+    }),
+  };
+});
 vi.mock('@/images', () => import('./testing/imagesMock'));
 vi.mock('@/data', () => ({ useRulesIndex: () => null }));
 vi.mock('@/ui/sheet/CharacterSheet', () => ({ CharacterSheet: () => <p>Character sheet</p> }));
@@ -245,5 +276,109 @@ describe('PlayScreen — waiting for the second hero', () => {
     expect(spies.updateCampaign).toHaveBeenCalledTimes(1);
     expect(useGame.getState().campaign).not.toHaveProperty('party');
     await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('PlayScreen — a shared campaign (C11)', () => {
+  /** sharedHead() with Mira Voss alone, seated on this device ('device-a'). */
+  const record = () => shareRecord({ file: sharedHead({ heroes: [{ id: 'char-1', name: 'Mira Voss' }], seats: { 'device-a': 'char-1' } }) });
+
+  async function arrive(strict = true) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    writeShare('camp-1', record());
+    const spies = seedUnloaded();
+    const view = renderAt('/play/camp-1', strict);
+    await screen.findByRole('heading', { name: 'The Drowned Lantern' });
+    return { spies, view };
+  }
+  const ready = () => act(() => useShare.setState({ ready: true, record: record() }));
+
+  beforeEach(() => {
+    vi.mocked(openSharedTable).mockClear();
+    vi.mocked(closeSharedTable).mockClear();
+    table.lost.clear();
+    table.notices.clear();
+    table.wordsBack = null;
+  });
+  afterEach(() => {
+    useShare.setState({ campaignId: null, ready: false, record: null, unsent: false, publishing: false });
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("opens the table once loaded, and arrives with { arrival: true } only after the table's first look", async () => {
+    await arrive();
+    expect(openSharedTable).toHaveBeenCalledExactlyOnceWith('camp-1');
+    await act(async () => {});
+    expect(dm.beginOrResume).not.toHaveBeenCalled();
+
+    ready();
+    await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledExactlyOnceWith({ arrival: true }));
+  });
+
+  it('closes the table on the way out, before the DM stops and the campaign unloads, and stops listening', async () => {
+    const { spies, view } = await arrive(false);
+    ready();
+    expect(table.lost.size).toBe(1);
+    expect(table.notices.size).toBe(1);
+    vi.mocked(dm.isBusy).mockReturnValue(true);
+
+    view.unmount();
+    expect(closeSharedTable).toHaveBeenCalledOnce();
+    const closedAt = vi.mocked(closeSharedTable).mock.invocationCallOrder[0];
+    expect(closedAt).toBeLessThan(vi.mocked(dm.cancel).mock.invocationCallOrder[0]);
+    expect(closedAt).toBeLessThan(spies.unloadCampaign.mock.invocationCallOrder[0]);
+    expect(table.lost.size).toBe(0);
+    expect(table.notices.size).toBe(0);
+  });
+
+  it('another device taking the turn stops the run here', async () => {
+    await arrive();
+    ready();
+    await act(async () => {
+      await [...table.lost][0]();
+    });
+    expect(dm.abandonTurn).toHaveBeenCalledOnce();
+  });
+
+  it("a lost move's notice is toasted, and its words go back in the message box", async () => {
+    const errorToast = vi.spyOn(toast, 'error');
+    await arrive();
+    ready();
+    const box = await screen.findByRole('textbox', { name: 'What do you do?' });
+    const notice: ShareNotice = { text: "Your message wasn't sent: Linnet Corbie's device took over. It's back in your message box.", wordsBack: true };
+    table.wordsBack = 'I pick the lock.';
+    act(() => [...table.notices][0](notice));
+    expect(errorToast).toHaveBeenCalledWith(notice.text);
+    expect(box).toHaveValue('I pick the lock.');
+
+    // A notice without words leaves the box alone.
+    act(() => [...table.notices][0]({ text: 'Linnet Corbie took over the turn.', wordsBack: false }));
+    expect(box).toHaveValue('I pick the lock.');
+  });
+
+  it('asks before the page closes while a move is unsent or being saved', async () => {
+    await arrive();
+    ready();
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    act(() => useShare.setState({ unsent: true }));
+    expect(leave()).toBe(true);
+    act(() => useShare.setState({ unsent: false, publishing: true }));
+    expect(leave()).toBe(true);
+    act(() => useShare.setState({ publishing: false }));
+    expect(leave()).toBe(false);
+  });
+
+  it('a campaign that is not shared opens no table and arrives as before', async () => {
+    seedUnloaded();
+    renderAt('/play/camp-1');
+    await screen.findByRole('heading', { name: 'The Drowned Lantern' });
+    await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledExactlyOnceWith());
+    expect(openSharedTable).not.toHaveBeenCalled();
   });
 });

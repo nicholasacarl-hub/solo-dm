@@ -8,6 +8,7 @@ import type { Character, HpMaxEnds } from '@/types';
 import { cn } from '@/lib/cn';
 import { Button, Dialog, Field, Input, Segmented } from '@/ui/components/ui';
 import { hpMaxChange } from './sheetChanges';
+import { lockedProps, useSheetLock } from './sheetLock';
 import type { SheetChange } from './useSheetActions';
 
 const ENDS: { value: HpMaxEnds; label: string; hint: string }[] = [
@@ -38,6 +39,8 @@ export function HpMaxDialog({
   const [name, setName] = useState('');
   const [ends, setEnds] = useState<HpMaxEnds | null>(null);
   const id = useId();
+  // A shared campaign's lock arriving while the dialog is open: Apply waits, saying why, and the form keeps its values.
+  const lock = useSheetLock();
   const by = Number(amount);
   const given = amount.trim() !== '' || unreadable;
   const amountOk = amount.trim() !== '' && Number.isInteger(by) && by >= 1 && by <= 999;
@@ -72,7 +75,7 @@ export function HpMaxDialog({
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!spec || !applies) return;
+    if (!spec || !applies || lock) return;
     onEdit((cur) => hpMaxChange(cur, spec));
     close();
   };
@@ -105,7 +108,7 @@ export function HpMaxDialog({
             <Button variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" form={`${id}-form`} variant={dies ? 'danger' : 'primary'} disabled={!applies}>
+            <Button type="submit" form={`${id}-form`} variant={dies ? 'danger' : 'primary'} disabled={!applies} {...lockedProps(lock)}>
               {/* The preview by it says the hero dies: held sideways it needs the width, and on a phone under 360px wide
                   the row does (it wraps rather than clip if fonts run wider), so the rest is only read out there. */}
               <span>

@@ -1,11 +1,14 @@
 import { useId, useState } from 'react';
 import { OctagonX } from 'lucide-react';
+import { dm } from '@/dm';
 import { useGame } from '@/state/gameStore';
+import { deviceId } from '@/storage/party/shareState';
 import { toast } from '@/ui/components/toast';
 import { Button, Input } from '@/ui/components/ui';
 import { Popover } from '../components/Popover';
 import { cancelDm, isBusyPhase, sendToDm, waitForDmIdle } from '../dmStatus';
 import { X_CARD_MESSAGE, errorMessage } from '../format';
+import { tableView } from '../share/table';
 
 /** Add a veil to the campaign's safety settings (no duplicates, case-insensitive). */
 async function addVeil(topic: string): Promise<void> {
@@ -37,6 +40,41 @@ export async function playXCard(veil: string): Promise<void> {
   await sendToDm(X_CARD_MESSAGE);
 }
 
+/** The hero the other device plays (its seat), by name; null without one. */
+function otherDeviceHero(): string | null {
+  const file = tableView()?.record?.file;
+  if (!file) return null;
+  const me = deviceId();
+  const seat = Object.entries(file.seats).find(([device]) => device !== me)?.[1];
+  return (seat && file.heroes.find((h) => h.id === seat)?.name.trim()) || null;
+}
+
+/** What the player hears when the X-card can't reach the other device: tell its player in person. */
+export function xCardFailure(other: string | null): string {
+  return other
+    ? `The X-card can't reach ${other}'s device from here right now. Tell ${other}'s player now.`
+    : "The X-card can't reach the other device from here right now. Tell the second player now.";
+}
+
+/**
+ * The X-card at a shared table (C5): the veil is saved inside the X-card's turn (`first`), after today's stop of a
+ * busy DM. Any failure says to tell the other player, and the typed topic goes back in the field (`putBack`).
+ */
+export async function playSharedXCard(veil: string, putBack: (topic: string) => void): Promise<void> {
+  const topic = veil.trim();
+  const first = topic ? () => addVeil(topic) : undefined;
+  try {
+    if (isBusyPhase(useGame.getState().dm.phase)) {
+      cancelDm();
+      await waitForDmIdle();
+    }
+    await dm.sendPlayerMessage(X_CARD_MESSAGE, undefined, { first });
+  } catch {
+    toast.error(xCardFailure(otherDeviceHero()));
+    if (topic) putBack(veil);
+  }
+}
+
 export function XCardButton() {
   const [open, setOpen] = useState(false);
   const [veil, setVeil] = useState('');
@@ -46,7 +84,9 @@ export function XCardButton() {
     const topic = veil;
     setOpen(false);
     setVeil('');
-    void playXCard(topic);
+    // A shared table saves the veil inside the X-card's own turn; elsewhere, as before.
+    if (tableView()) void playSharedXCard(topic, setVeil);
+    else void playXCard(topic);
   };
 
   return (

@@ -58,7 +58,8 @@ import { copiedTextMissing, staleRedaction } from '@/lib/importedContent';
 import * as storage from '@/storage';
 import type { CampaignRecords, TranscriptChange } from '@/storage';
 import { onCampaignChange } from '@/storage/events';
-import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, nameClash, noticeFor, withSheet } from './heroes';
+import { isSharedCampaign, markSharedWrite, noteSharedTrim, readShare, sharedWriteBlock } from '@/storage/party/shareState';
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, nameClash, noticeFor, withLevelUpReady, withSheet } from './heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from './heroMove';
 
 export { canUndoHeroMove, heroMoveBlock, pendingPlayerStop } from './heroMove';
@@ -167,6 +168,8 @@ export interface GameStoreActions {
   addHero(character: Character): Promise<void>;
   /** Show this hero's sheet (memory only). */
   focusHero(characterId: string): void;
+  /** Shared campaigns: the DM found the hero's level-up ready while the hero's player was on the other device. */
+  markLevelUpReady(characterId: string): Promise<void>;
   /** Two heroes: set a hero away or back (not during a fight; one hero stays), with a notice to the DM. */
   setAway(characterId: string, away: boolean): Promise<void>;
 
@@ -311,12 +314,37 @@ function enqueueWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Shared campaigns: run `task` in the campaign's write queue, after every write queued before it. */
+export function runCampaignTask<T>(campaignId: string, task: () => Promise<T>): Promise<T> {
+  return enqueueWrite(campaignId, task);
+}
+
+/** A shared campaign's write landed: the shared table counts it as unpublished (src/storage/party/shareState.ts). */
+function sharedWriteLanded(key: string): void {
+  if (key !== LIBRARY_QUEUE && isSharedCampaign(key)) markSharedWrite(key);
+}
+
+/** A shared campaign's transcript was trimmed after `seq` (Regenerate, Retry, a cancelled turn). */
+function sharedTrimLanded(campaignId: string, sessionId: string, seq: number): void {
+  if (isSharedCampaign(campaignId)) noteSharedTrim(campaignId, sessionId, seq);
+}
+
+/**
+ * The createdAt of a row written now: for a shared campaign, also after the newest row in memory, as the two devices'
+ * clocks differ and the DM context orders the transcript and the log by createdAt.
+ */
+function rowStamp(s: Pick<GameStoreState, 'campaignId' | 'transcript' | 'log'>, now: number): number {
+  if (!s.campaignId || !isSharedCampaign(s.campaignId)) return now;
+  return Math.max(now, (s.transcript.at(-1)?.createdAt ?? 0) + 1, (s.log.at(-1)?.createdAt ?? 0) + 1);
+}
+
 /** A write this tab must not make (the campaign is open elsewhere, or was replaced or deleted). */
 class WriteRefused extends Error {}
 
 const CAMPAIGN_REPLACED =
   'This campaign was replaced or deleted (by an import, a sync or another tab) before the change was saved.';
 const CAMPAIGN_DELETED = 'This campaign has been deleted.';
+export const SHARED_REPLACED = 'A move from the other device arrived before this change was saved. Make the change again.';
 
 /**
  * Bumped when a campaign is replaced or deleted behind this store's back (storage events, from this
@@ -328,7 +356,9 @@ const replacementOf = (campaignId: string) => replacements.get(campaignId) ?? 0;
 /** Why this tab may not write the campaign right now, or null. */
 async function refusal(key: string, replacement: number): Promise<string | null> {
   if (key === LIBRARY_QUEUE) return null;
-  if (replacementOf(key) !== replacement) return CAMPAIGN_REPLACED;
+  const blocked = sharedWriteBlock(key);
+  if (blocked) return blocked;
+  if (replacementOf(key) !== replacement) return isSharedCampaign(key) ? SHARED_REPLACED : CAMPAIGN_REPLACED;
   return (await storage.isCampaignOpenElsewhere(key)) ? storage.OPEN_ELSEWHERE_ERROR : null;
 }
 
@@ -338,7 +368,9 @@ function persist<T>(key: string, what: string, task: () => Promise<T>): Promise<
   return enqueueWrite(key, async () => {
     const refused = await refusal(key, replacement);
     if (refused) throw new WriteRefused(refused);
-    return task();
+    const result = await task();
+    sharedWriteLanded(key);
+    return result;
   }).catch((cause: unknown) => {
     const detail = cause instanceof Error ? cause.message : String(cause);
     if (cause instanceof WriteRefused) console.warn(`[gameStore] Didn't save ${what}: ${detail}`);
@@ -392,14 +424,18 @@ async function saveCampaign(campaign: Campaign, transcript?: TranscriptChange): 
  */
 function saveNotice(campaignId: string, notice: string, opts: { updatedAt?: number; once?: boolean } = {}): Promise<void> {
   return enqueueWrite(campaignId, async () => {
+    const blocked = sharedWriteBlock(campaignId);
+    if (blocked) throw new WriteRefused(blocked);
     const seen = storedNotices.get(campaignId);
     const stored = await storage.addPendingDmNotice(campaignId, notice, opts.updatedAt, { once: opts.once === true });
     // Added since this tab last looked: this notice (its newest copy stands for it when it wasn't added again) and any
     // queued elsewhere.
     if (stored && seen) noticesSaved(campaignId, stored, withoutNewestCopy(noticesAddedSince(stored, seen), notice));
+    if (stored) sharedWriteLanded(campaignId);
   }).catch((cause: unknown) => {
     const detail = cause instanceof Error ? cause.message : String(cause);
-    console.error("[gameStore] Couldn't save a note for the DM:", cause);
+    if (cause instanceof WriteRefused) console.warn(`[gameStore] Didn't save a note for the DM: ${detail}`);
+    else console.error("[gameStore] Couldn't save a note for the DM:", cause);
     throw new Error(`Couldn't save the note for the DM: ${detail}`, { cause });
   });
 }
@@ -741,6 +777,10 @@ export const useGame = create<GameStore>()((set, get) => ({
       }
       storedNotices.set(id, records.campaign.pendingDmNotices ?? []);
       const slice = sliceFromRecords(records);
+      const shared = isSharedCampaign(id);
+      // A shared campaign opens on this device's seat.
+      const seated = shared ? slice.party.find((h) => h.id === seatOf(id)) : undefined;
+      if (seated) slice.character = seated;
       const { log, settled } = fresh ? settleCutOffNarration(slice.log) : { log: slice.log, settled: [] };
       if (settled.length === 0 || !slice.campaign) {
         set(slice);
@@ -755,6 +795,8 @@ export const useGame = create<GameStore>()((set, get) => ({
       // A device that has the book fills its text back into the sheet (spec §7.4). This covers GitHub pulls and
       // bundle imports too, since both reload the campaign. It never touches the campaign row.
       // Its book classes' and subclasses' editions too, for the class rules (a hero made before refs recorded them).
+      // Not for a shared campaign: its text arrives exact, and a change made at load would make the two copies differ.
+      if (shared) return;
       for (const h of get().party) {
         void get().restoreImportedText(h.id).catch(noop);
         void get().refreshClassEditions(h.id).catch(noop);
@@ -861,7 +903,14 @@ export const useGame = create<GameStore>()((set, get) => ({
       await saveCampaign(linked);
     });
     // Before session 1 there is no notice: the first session meets both heroes.
-    if (campaign.sessionCount > 0) get().queueDmNotice(joinNotice(heroName(next), characterLevel(next)));
+    if (campaign.sessionCount > 0) get().queueDmNotice(joinNotice(heroName(next), characterLevel(next), isSharedCampaign(campaign.id)));
+  },
+
+  async markLevelUpReady(characterId) {
+    const s = get();
+    const hero = s.party.find((h) => h.id === characterId);
+    if (!s.campaign || !hero || !isSharedCampaign(s.campaign.id) || !withLevelUpReady(s.campaign, hero)) return;
+    await get().updateCampaign((c) => withLevelUpReady(c, hero) ?? c);
   },
 
   focusHero(characterId) {
@@ -878,7 +927,12 @@ export const useGame = create<GameStore>()((set, get) => ({
     if (s.combat?.active) throw new Error('Finish the fight first.');
     if (isAway(campaign, characterId) === away) return;
     if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
-    const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+    const party = campaign.party.map((seat) => {
+      if (seat.characterId !== characterId) return seat;
+      // A level-up found ready waits through Away and Back: it clears when the hero's level moves past it.
+      const ready = seat.levelUpAt !== undefined && { levelUpAt: seat.levelUpAt };
+      return away ? { characterId, away: true as const, ...ready } : { characterId, ...ready };
+    });
     const touched: Campaign = { ...touch(campaign, Date.now()), party };
     set({ campaign: touched });
     await persist(campaign.id, 'the party', () => saveCampaign(touched));
@@ -973,6 +1027,7 @@ export const useGame = create<GameStore>()((set, get) => ({
     if (!session) throw new Error('No active session: start a session before adding to the DM transcript.');
     if (params.length === 0) return [];
     const now = Date.now();
+    const createdAt = rowStamp(s, now);
     const { trimAfter } = opts;
     const kept = trimAfter === undefined ? s.transcript : s.transcript.filter((m) => m.seq <= trimAfter);
     const lastSeq = kept.at(-1)?.seq ?? 0;
@@ -981,12 +1036,15 @@ export const useGame = create<GameStore>()((set, get) => ({
       sessionId: session.id,
       seq: lastSeq + 1 + i,
       param,
-      createdAt: now,
+      createdAt,
     }));
     const touched = touch(campaign, now);
     set({ transcript: [...kept, ...messages], campaign: touched });
     const change: TranscriptChange = { append: messages, ...(trimAfter !== undefined && { trimAfter: { sessionId: session.id, seq: trimAfter } }) };
-    await persist(campaign.id, 'the DM transcript', () => saveCampaign(touched, change));
+    await persist(campaign.id, 'the DM transcript', async () => {
+      await saveCampaign(touched, change);
+      if (trimAfter !== undefined) sharedTrimLanded(campaign.id, session.id, trimAfter);
+    });
     return messages;
   },
 
@@ -999,7 +1057,10 @@ export const useGame = create<GameStore>()((set, get) => ({
     const changed = kept.length !== s.transcript.length;
     const back = (opts.putBack ?? []).map((n) => n.trim()).filter(Boolean);
     if (!changed && back.length === 0) {
-      await persist(campaign.id, 'the DM transcript', () => storage.deleteTranscriptAfter(session.id, seq));
+      await persist(campaign.id, 'the DM transcript', async () => {
+        await storage.deleteTranscriptAfter(session.id, seq);
+        sharedTrimLanded(campaign.id, session.id, seq);
+      });
       return;
     }
     // A set-aside turn's notices go back at the front of the queue, ahead of any queued since.
@@ -1007,7 +1068,10 @@ export const useGame = create<GameStore>()((set, get) => ({
     const touched: Campaign = { ...touch(campaign), ...(back.length > 0 && { pendingDmNotices }) };
     set({ transcript: kept, campaign: touched, ...(back.length > 0 && { pendingDmNotices }) });
     // One write for the trim and the record (which holds those notices again): a tab closed in between can't lose them.
-    await persist(campaign.id, 'the DM transcript', () => saveCampaign(touched, { trimAfter: { sessionId: session.id, seq } }));
+    await persist(campaign.id, 'the DM transcript', async () => {
+      await saveCampaign(touched, { trimAfter: { sessionId: session.id, seq } });
+      sharedTrimLanded(campaign.id, session.id, seq);
+    });
   },
 
   async appendLog(entry) {
@@ -1020,7 +1084,7 @@ export const useGame = create<GameStore>()((set, get) => ({
       campaignId: campaign.id,
       sessionId: s.activeSession?.id ?? null,
       seq: (s.log.at(-1)?.seq ?? 0) + 1,
-      createdAt: now,
+      createdAt: rowStamp(s, now),
     };
     // Activity in a running session counts as playing (save slots sort by lastPlayedAt).
     const touched: Campaign = { ...touch(campaign, now), ...(s.activeSession && { lastPlayedAt: now }) };
@@ -1449,6 +1513,38 @@ function stillLoaded(campaignId: string, characterId: string, replacement: numbe
   return replacementOf(campaignId) === replacement && !s.loading && s.campaign?.id === campaignId && s.party.some((h) => h.id === characterId);
 }
 
+/** This device's seat in a shared campaign, or null (not shared, no seat, or a damaged record). */
+function seatOf(campaignId: string): string | null {
+  try {
+    return readShare(campaignId)?.seat ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shared campaigns: show what applyRemote just stored, in place (call it inside runCampaignTask, right after). No
+ * loading state and no book restore. Writes made from the old copy are refused. Focus stays on the hero in focus,
+ * else moves to `seat`, else the lead.
+ */
+export async function refreshLoadedCampaign(campaignId: string, seat: string | null): Promise<void> {
+  const before = useGame.getState();
+  if (before.campaignId !== campaignId || before.campaign?.id !== campaignId || before.loading) return;
+  // Async work begun on the old copy stops (stillLoaded).
+  replacements.set(campaignId, replacementOf(campaignId) + 1);
+  const records = await storage.loadCampaignRecords(campaignId);
+  const s = useGame.getState();
+  if (records && s.campaignId === campaignId && s.campaign?.id === campaignId && !s.loading) {
+    storedNotices.set(campaignId, records.campaign.pendingDmNotices ?? []);
+    const slice = sliceFromRecords(records);
+    const focus = slice.party.find((h) => h.id === s.character?.id) ?? slice.party.find((h) => h.id === seat) ?? slice.character;
+    // A failed move was answered or rolled back on the other device: a Retry here would answer old news.
+    useGame.setState({ ...slice, character: focus, heroMoveUndo: [], ...(s.dm.phase === 'error' && { dm: initialDmStatus }) });
+  }
+  // Writes queued meanwhile from the old memory are refused.
+  replacements.set(campaignId, replacementOf(campaignId) + 1);
+}
+
 // A campaign replaced by an import / GitHub pull, or deleted from the save slots (in this tab or
 // another), must not keep being written from a stale in-memory copy.
 onCampaignChange((change) => {
@@ -1472,7 +1568,8 @@ onCampaignChange((change) => {
  */
 export async function queueCampaignNotice(campaignId: string, text: string): Promise<void> {
   const notice = text.trim();
-  if (!notice) return;
+  // A Library change on one device isn't news for a shared table.
+  if (!notice || isSharedCampaign(campaignId)) return;
   if (useGame.getState().campaign?.id === campaignId) {
     await queueLoadedNotice(notice);
     return;

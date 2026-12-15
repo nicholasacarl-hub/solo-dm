@@ -12,7 +12,7 @@ import {
   type GameStoreState,
 } from '@/state/gameStore';
 // By path, not through '@/state/gameStore': DM tests replace that module with a stand-in.
-import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withSheet } from '@/state/heroes';
+import { addHeroRefusal, awayNotice, backNotice, heroById, joinNotice, noticeFor, withLevelUpReady, withSheet } from '@/state/heroes';
 import { isBusyDmPhase, planHeroMoveCommit, planHeroMoveUndo } from '@/state/heroMove';
 import type {
   InteractionRequest,
@@ -118,6 +118,12 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         const hero = get().party.find((h) => h.id === characterId);
         if (hero) set({ character: hero });
       },
+      async markLevelUpReady(characterId) {
+        const { campaign, party } = get();
+        const hero = party.find((h) => h.id === characterId);
+        const next = campaign && hero ? withLevelUpReady(campaign, hero) : null;
+        if (next) set({ campaign: next });
+      },
       async setAway(characterId, away) {
         const s = get();
         const hero = s.party.find((h) => h.id === characterId);
@@ -127,7 +133,11 @@ export function createFakeGameStore(initial: Partial<GameStoreState> = {}): Fake
         if (s.combat?.active) throw new Error('Finish the fight first.');
         if (isAway(campaign, characterId) === away) return;
         if (away && campaign.party.some((seat) => seat.characterId !== characterId && seat.away)) throw new Error('One hero has to stay at the table.');
-        const party = campaign.party.map((seat) => (seat.characterId !== characterId ? seat : away ? { characterId, away: true as const } : { characterId }));
+        const party = campaign.party.map((seat) => {
+          if (seat.characterId !== characterId) return seat;
+          const ready = seat.levelUpAt !== undefined && { levelUpAt: seat.levelUpAt };
+          return away ? { characterId, away: true as const, ...ready } : { characterId, ...ready };
+        });
         set({ campaign: { ...campaign, party } });
         get().queueDmNotice(away ? awayNotice(heroName(hero)) : backNotice(hero, campaign, get().party.find((h) => h.id !== characterId)));
       },

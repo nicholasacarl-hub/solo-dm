@@ -10,6 +10,7 @@ import { HomebrewTab } from './journal/HomebrewTab';
 import { JournalTab } from './journal/JournalTab';
 import { QuestsTab } from './journal/QuestsTab';
 import { usePlayView } from './playView';
+import { useEditsOff } from './share/useEditsOff';
 
 export type JournalPanelTab = 'quests' | 'journal' | 'clocks' | 'homebrew' | 'chronicle' | 'gallery';
 
@@ -36,10 +37,13 @@ export function JournalPanel({ className, compact = false }: { className?: strin
   const [tab, setTab] = useState<JournalPanelTab>('quests');
   const showSpoilers = usePlayView((s) => s.showSpoilers);
   const setShowSpoilers = usePlayView((s) => s.setShowSpoilers);
+  // A shared campaign: why the journal can't change here now (C6), as a line at the top (a phone shows no title).
+  const off = useEditsOff();
   const Panel = PANELS[tab];
 
   return (
     <section aria-label="Journal" className={cn('rounded-2xl border border-border bg-surface shadow-card', className)}>
+      {off && <p className="px-3 pt-3 text-xs text-muted">{off}</p>}
       <TabStrip
         label="Journal sections"
         items={TABS}

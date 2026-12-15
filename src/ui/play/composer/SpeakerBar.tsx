@@ -2,6 +2,7 @@ import { isAway } from '@/engine/party';
 import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import { usePlayView } from '../playView';
+import { useHereIds } from '../share/table';
 import { useSpeaker } from '../speaker';
 
 /** A hero's pill toggle (the composer's "Speaking as" and the sheet's hero switcher): theme tokens, 44px on touch. */
@@ -16,13 +17,17 @@ export function heroPill(pressed: boolean): string {
 /**
  * Two heroes: the composer's "Speaking as" bar (the hero the next words go as, picked by hand for one message) and
  * whose move it is. One hero: nothing. Picking a hero puts the focus back in the textarea; the sheet on screen stays.
+ * A shared campaign (C1) lists only the heroes played here (one: no bar), and its line isn't a live region: the
+ * table's status line (C4) is the one.
  */
 export function SpeakerBar({ busy }: { busy: boolean }) {
   const { speaker, move } = useSpeaker();
   // Stored references, and only with two heroes: one hero's composer never re-renders for these.
-  const party = useGame((s) => (s.party.length > 1 ? s.party : null));
+  const heroes = useGame((s) => (s.party.length > 1 ? s.party : null));
   const seats = useGame((s) => (s.party.length > 1 ? s.campaign?.party : undefined));
-  if (!party) return null;
+  const here = useHereIds();
+  const party = heroes && here ? heroes.filter((h) => here.includes(h.id)) : heroes;
+  if (!party || party.length < 2) return null;
   const campaign = { party: seats };
   const { setSpeaker, focusComposer } = usePlayView.getState();
   const status = busy
@@ -56,7 +61,7 @@ export function SpeakerBar({ busy }: { busy: boolean }) {
           </button>
         ))}
       </div>
-      <p role="status" className="ml-auto text-muted">
+      <p role={here ? undefined : 'status'} className="ml-auto text-muted">
         {status}
       </p>
     </div>

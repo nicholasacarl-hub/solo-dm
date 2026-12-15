@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sampleCampaign } from '@/test/fixtures';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { onSharedWrite, readShare, writeShare } from '@/storage/party/shareState';
+import { sampleCampaign, sharedHead, shareRecord } from '@/test/fixtures';
 import type { HomebrewEntry } from '@/types';
 import type { CampaignSummary } from '@/storage';
 
@@ -107,5 +108,32 @@ describe('Library homebrew changes reach the DM', () => {
     expect(storage.deleteHomebrewRecord).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  describe('a shared campaign', () => {
+    afterEach(() => localStorage.clear());
+
+    it("counts a change to one that isn't loaded as unpublished, so its table sends it; the store counts its own", async () => {
+      writeShare('camp-sea', shareRecord({ branch: 'party-camp-sea', file: sharedHead({ campaignId: 'camp-sea' }) }));
+      const heard: string[] = [];
+      const stop = onSharedWrite((id) => heard.push(id));
+      await saveHomebrewEntry(boon(), 'created');
+      await saveHomebrewEntry(boon({ status: 'retired' }), 'retired', boon());
+      await deleteHomebrewEntry(boon());
+      expect(readShare('camp-sea')?.dirty).toBe(3);
+      // Moved to the loaded campaign (the store saves it): the shared campaign lost it.
+      game.campaignId = 'camp-moor';
+      await saveHomebrewEntry(boon({ campaignId: 'camp-moor' }), 'edited', boon());
+      expect(game.saveHomebrew).toHaveBeenCalledTimes(1);
+      expect(readShare('camp-sea')?.dirty).toBe(4);
+      // Loaded, the store's own write counts it.
+      game.campaignId = 'camp-sea';
+      await deleteHomebrewEntry(boon());
+      expect(game.deleteHomebrew).toHaveBeenCalledTimes(1);
+      stop();
+      expect(readShare('camp-sea')?.dirty).toBe(4);
+      expect(heard).toEqual(['camp-sea', 'camp-sea', 'camp-sea', 'camp-sea']);
+      expect(readShare('camp-moor')).toBeNull();
+    });
   });
 });

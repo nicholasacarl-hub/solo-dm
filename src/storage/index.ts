@@ -10,6 +10,7 @@
  * file (campaigns, records, library, backup, githubSync, images).
  */
 import type {
+  AppSettings,
   Campaign,
   Character,
   Clock,
@@ -27,6 +28,7 @@ import type {
   RecordStatus,
   RunState,
   Session,
+  SharedRepoSettings,
   StoredImage,
   StructuredKind,
   StructuredRecord,
@@ -41,6 +43,10 @@ import * as github from './githubSync';
 import * as images from './images';
 import type { ImageLogPatch, ImageStats, ImageUrlState, StoredImageMeta } from './images';
 import * as library from './library';
+import * as share from './party/share';
+import type { JoinPreview } from './party/share';
+import * as shareState from './party/shareState';
+import type { ShareRecord } from './party/shareState';
 import * as records from './records';
 import * as redact from './redact';
 import type { ExportReport } from './redact';
@@ -57,6 +63,10 @@ import type {
 } from './types';
 
 export type { ExportReport } from './redact';
+export type { BookCheck } from './party/books';
+export type { HeadFile, HeadTurn, SharedBook } from './party/format';
+export type { JoinPreview } from './party/share';
+export type { ShareRecord } from './party/shareState';
 export type {
   CampaignBundle,
   CampaignData,
@@ -221,6 +231,45 @@ export const pullCampaignFromGithub: (save: RemoteSave, settings: GithubSyncSett
  * A campaign deleted on this device after syncing is not pulled back unless it changes on GitHub.
  */
 export const syncWithGithub: (settings: GithubSyncSettings) => Promise<SyncReport> = github.syncWithGithub;
+
+// ---------------------------------------------------------------------------
+// Shared campaigns: one campaign, two devices, through a private GitHub repository (docs/DESIGN.md, Two devices).
+// The live table (polling, the turn) is src/state/shareStore.ts.
+// ---------------------------------------------------------------------------
+
+/**
+ * Share: make the campaign's branch with its current copy; this device plays `seat`. `settings`: this device's keys,
+ * which no published file may contain.
+ */
+export const shareCampaign: (
+  campaignId: string,
+  repo: SharedRepoSettings,
+  seat: string,
+  settings?: Pick<AppSettings, 'githubSync' | 'apiKey' | 'images'>,
+) => Promise<ShareRecord> = share.shareCampaign;
+/** Join's first look at a join link: the head, the books and whether this device already has the campaign. */
+export const joinPreview: (repo: SharedRepoSettings, branch: string) => Promise<JoinPreview> = share.joinPreview;
+/** Join's words when this device has the campaign as one of its own. */
+export const ownCopyRefusal: (name: string) => string = share.ownCopyRefusal;
+/** Download, check and store the shared copy (no seat yet: shareStore's claimSeat takes one). Returns its id. */
+export const completeJoin: (preview: JoinPreview) => Promise<string> = share.completeJoin;
+/** Give up this device's seat (best effort, 8 s), then delete the campaign here and forget the record. */
+export const removeSharedCampaign: (
+  campaignId: string,
+  settings: Pick<AppSettings, 'sharedRepo' | 'githubSync' | 'apiKey' | 'images'>,
+) => Promise<void> = share.removeSharedCampaign;
+/** Share's "Check" and the token dialog: the shared repository's checks, as Join's words. */
+export const testSharedRepo: (repo: SharedRepoSettings) => Promise<{ ok: true } | { ok: false; error: string }> =
+  github.testSharedRepo;
+/** The campaign is shared on this device (true for a damaged record too). */
+export const isSharedCampaign: (campaignId: string) => boolean = shareState.isSharedCampaign;
+/** This device's record of a shared campaign, or null; throws when the record is damaged. */
+export const readShare: (campaignId: string) => ShareRecord | null = shareState.readShare;
+export const sharedCampaignIds: () => string[] = shareState.sharedCampaignIds;
+/** This device's id (seats and turns name devices by it). */
+export const deviceId: () => string = shareState.deviceId;
+/** What Sync, an export to GitHub or a replace-import says about a shared campaign. */
+export const SHARED_CAMPAIGN_ERROR: string = shareState.SHARED_CAMPAIGN_ERROR;
 
 // ---------------------------------------------------------------------------
 // One tab at a time per campaign (Web Locks)

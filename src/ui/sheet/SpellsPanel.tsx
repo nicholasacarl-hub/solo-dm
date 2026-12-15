@@ -19,6 +19,7 @@ import { BookBadge } from '@/ui/builder/BookBadges';
 import { FromBookLine } from './FromBook';
 import { concentrationChange, preparedChange, slotChange } from './sheetChanges';
 import { acSpellWords, concentrationAcSpell, Pips, SheetSection, StatTile, useAskFirst } from './SheetParts';
+import { lockedProps, useSheetLock } from './sheetLock';
 import { hasSpellPicks, SpellChoicesBar } from './SpellPicksCues';
 import { SpellPicksDialog, type SpellPicksTarget } from './SpellPicksForm';
 import type { SheetChange } from './useSheetActions';
@@ -140,6 +141,7 @@ function SpellRow({
   const asking = Boolean(carried) && stop.asking;
   const canToggle = editable && spell.level > 0 && !spell.alwaysPrepared;
   const notes = notesText(spell);
+  const lock = useSheetLock();
   return (
     <li className={cn('py-1', spell.level > 0 && !spell.prepared && !spell.alwaysPrepared && 'opacity-70')}>
       {/* Wraps instead of squeezing the name (as the tracker's rows do, E1): on a line too short for it all (the narrow
@@ -156,6 +158,7 @@ function SpellRow({
                 onChange={(e) => onEdit((cur) => preparedChange(cur, spell.id, e.target.checked))}
                 aria-label={`Prepared: ${spell.name}`}
                 className="size-4 shrink-0 accent-[var(--arcane)]"
+                {...lockedProps(lock)}
               />
             ) : (
               <span
@@ -193,6 +196,7 @@ function SpellRow({
                       ? 'bg-arcane-soft text-arcane'
                       : 'text-faint hover:bg-surface-3 hover:text-arcane',
                 )}
+                {...lockedProps(lock)}
               >
                 {asking ? 'End?' : <Brain className="size-3.5" aria-hidden />}
               </button>

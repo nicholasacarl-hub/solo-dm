@@ -8,6 +8,7 @@ import { CONDITION_IDS, type Attack, type Character } from '@/types';
 import { Badge, Button, EmptyState, Select } from '@/ui/components/ui';
 import { addConditionChange, removeConditionChange } from './sheetChanges';
 import { SheetSection } from './SheetParts';
+import { lockedProps, useSheetLock } from './sheetLock';
 import { sheetD20Roll, type SheetChange, type SheetRoll } from './useSheetActions';
 
 /** " (with +1 Longsword)": the magic weapon whose +N this roll counts, so the log and the DM's notice name it. */
@@ -30,6 +31,7 @@ function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll
   const bonus = formatModifier(attackBonus(c, attack));
   const damage = attackDamageExpression(c, attack);
   const details = [attack.range, ...(attack.properties ?? [])].filter(Boolean).join(' · ');
+  const lock = useSheetLock();
   return (
     <li className="flex flex-col gap-1 rounded-xl border border-border bg-surface-2 px-3 py-2">
       <div className="flex items-center gap-2">
@@ -48,6 +50,7 @@ function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll
             onClick={() => onRoll(attackRoll(c, attack))}
             aria-label={`Roll ${attack.name} attack, ${bonus} to hit`}
             className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-0.5 font-semibold tabular-nums hover:border-accent hover:text-accent"
+            {...lockedProps(lock)}
           >
             <Dices className="size-3.5" aria-hidden /> {bonus}
           </button>
@@ -60,6 +63,7 @@ function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll
             onClick={() => onRoll(damageRoll(c, attack))}
             aria-label={`Roll ${attack.name} damage, ${damage}`}
             className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-0.5 tabular-nums hover:border-danger hover:text-danger"
+            {...lockedProps(lock)}
           >
             <Dices className="size-3.5" aria-hidden /> {damage}
           </button>
@@ -76,6 +80,7 @@ function AttackRow({ c, attack, onRoll }: { c: Character; attack: Attack; onRoll
 function ConditionsEditor({ character: c, onEdit }: { character: Character; onEdit: (change: (c: Character) => SheetChange) => void }) {
   const [choice, setChoice] = useState('');
   const id = useId();
+  const lock = useSheetLock();
   const available = CONDITION_IDS.filter((cid) => cid !== 'exhaustion' && !c.conditions.some((x) => x.id === cid));
   return (
     <div className="flex flex-col gap-2">
@@ -89,7 +94,7 @@ function ConditionsEditor({ character: c, onEdit }: { character: Character; onEd
                 <span className="font-medium text-danger">{conditionName(cond.id)}</span>
                 {(cond.source || cond.duration) && <span className="text-muted"> · {[cond.source, cond.duration].filter(Boolean).join(' · ')}</span>}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => onEdit((cur) => removeConditionChange(cur, cond.id))}>
+              <Button size="sm" variant="ghost" onClick={() => onEdit((cur) => removeConditionChange(cur, cond.id))} {...lockedProps(lock)}>
                 Remove
               </Button>
             </li>
@@ -100,7 +105,7 @@ function ConditionsEditor({ character: c, onEdit }: { character: Character; onEd
         <label htmlFor={id} className="sr-only">
           Add a condition
         </label>
-        <Select id={id} value={choice} onChange={(e) => setChoice(e.target.value)} className="h-9">
+        <Select id={id} value={choice} onChange={(e) => setChoice(e.target.value)} className="h-9" {...lockedProps(lock)}>
           <option value="">Add a condition…</option>
           {available.map((cid) => (
             <option key={cid} value={cid}>
@@ -116,6 +121,7 @@ function ConditionsEditor({ character: c, onEdit }: { character: Character; onEd
             onEdit((cur) => addConditionChange(cur, choice));
             setChoice('');
           }}
+          {...lockedProps(lock)}
         >
           Add
         </Button>

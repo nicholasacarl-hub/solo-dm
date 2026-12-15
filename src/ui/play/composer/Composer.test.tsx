@@ -2,16 +2,29 @@ import '../testing/setup';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dm } from '@/dm';
 import { useGame } from '@/state/gameStore';
-import { sampleMappedCombat, sampleParty, samplePartyCampaign, samplePartyCombat, sampleStopCombat } from '@/test/fixtures';
+import { useSettings } from '@/state/settingsStore';
+import { closeSharedTable, TurnRefusal, useShare } from '@/state/shareStore';
+import type { HeadTurn } from '@/storage/party/format';
+import {
+  sampleMappedCombat,
+  sampleParty,
+  samplePartyCampaign,
+  samplePartyCombat,
+  sampleStopCombat,
+  sharedHead,
+  shareRecord,
+} from '@/test/fixtures';
 import type { CombatState, DmLogEntry, GridPoint, TranscriptMessage, TurnMove } from '@/types';
+import { toast } from '@/ui/components/toast';
+import { X_CARD_MESSAGE } from '../format';
 import { usePlayView } from '../playView';
 import { resetDmMock } from '../testing/dmMock';
 import { resetEngineMock } from '../testing/engineMock';
 import { resetImagesMock, withImages } from '../testing/imagesMock';
-import { seedGame } from '../testing/seed';
+import { seedGame, seedShared } from '../testing/seed';
 import { setMatchMedia, TOUCH } from '../testing/setup';
 import { Composer } from './Composer';
 import { SHOW_SCENE_MESSAGE } from './QuickActions';
@@ -478,5 +491,120 @@ describe('Speaking as (two heroes)', () => {
     await user.click(screen.getByRole('button', { name: 'Quick actions' }));
     await user.click(screen.getByRole('menuitem', { name: 'Level up…' }));
     expect(spies.focusHero).not.toHaveBeenCalled();
+  });
+});
+
+describe('Composer at a shared table (C5)', () => {
+  /** The other device ('device-b', Linnet Corbie) is waiting on the DM for these words. */
+  const HELD: HeadTurn = { device: 'device-b', kind: 'message', hero: 'char-2', words: 'I pick the lock.', at: 0 };
+  const STEER = X_CARD_MESSAGE;
+
+  /** This device ('device-a') plays Mira Voss; a session is on. */
+  function setupShared(turn: HeadTurn | null = null) {
+    localStorage.setItem('solo-dm:device-id', 'device-a');
+    useSettings.setState({ apiKey: 'sk-ant-TEST-ONLY', mockMode: false });
+    const user = userEvent.setup();
+    const spies = seedGame({ campaign: samplePartyCampaign({ sessionCount: 2 }), party: sampleParty(), combat: null, log: [] });
+    seedShared(shareRecord({ file: sharedHead({ turn }), turnSeenAt: turn ? Date.now() : null }));
+    render(
+      <MemoryRouter>
+        <Composer />
+      </MemoryRouter>,
+    );
+    return { user, spies, box: screen.getByRole('textbox', { name: 'What does Mira Voss do?' }) };
+  }
+
+  afterEach(() => {
+    closeSharedTable();
+    localStorage.clear();
+    useSettings.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  it('speaks only as the hero played here: no Speaking as group', () => {
+    setupShared();
+    expect(screen.queryByRole('group', { name: 'Speaking as' })).not.toBeInTheDocument();
+  });
+
+  it('Send and Enter do nothing while the other device holds the turn; the box stays editable', async () => {
+    const { user, box } = setupShared(HELD);
+    await user.type(box, 'I wait by the door{Enter}');
+    expect(box).toHaveValue('I wait by the door');
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription('The DM is answering Linnet Corbie: “I pick the lock.”');
+    await user.click(send);
+    expect(dm.sendPlayerMessage).not.toHaveBeenCalled();
+
+    // The other device's answer arrives: Send is back, and the kept words go as Mira Voss.
+    act(() => useShare.setState({ record: shareRecord() }));
+    expect(send).toBeEnabled();
+    expect(send).not.toHaveAccessibleDescription();
+    await user.click(send);
+    expect(dm.sendPlayerMessage).toHaveBeenCalledWith('I wait by the door', 'char-1');
+  });
+
+  it("a refusal's words are toasted and the message stays in the box", async () => {
+    const errorToast = vi.spyOn(toast, 'error');
+    const words = 'The DM is answering Linnet Corbie on the other device. Send when that answer arrives, or use Answer here instead.';
+    vi.mocked(dm.sendPlayerMessage).mockRejectedValueOnce(new TurnRefusal(words));
+    const { user, box } = setupShared();
+    await user.type(box, 'I wait by the door{Enter}');
+    await waitFor(() => expect(box).toHaveValue('I wait by the door'));
+    expect(errorToast).toHaveBeenCalledWith(words);
+  });
+
+  it('the rests follow Send, and "Show me the scene" is hidden', async () => {
+    withImages();
+    const { user } = setupShared(HELD);
+    await user.click(screen.getByRole('button', { name: 'Quick actions' }));
+    expect(screen.queryByRole('menuitem', { name: /Show me the scene/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Short rest' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Long rest' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+
+    act(() => useShare.setState({ record: shareRecord() }));
+    await user.click(screen.getByRole('button', { name: 'Quick actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Short rest' }));
+    expect(dm.sendPlayerMessage).toHaveBeenCalledWith("I'd like to take a short rest.", 'char-1');
+  });
+
+  it('the X-card works in every state, and its veil is saved inside the X-card\'s turn (first)', async () => {
+    const { user, spies } = setupShared(HELD);
+    await user.click(screen.getByRole('button', { name: /X-card/ }));
+    const popover = screen.getByRole('dialog', { name: 'X-card' });
+    await user.type(within(popover).getByLabelText('Also add a veil:'), 'drowning');
+    await user.click(within(popover).getByRole('button', { name: 'Steer away from this' }));
+
+    await waitFor(() => expect(dm.sendPlayerMessage).toHaveBeenCalledOnce());
+    const [text, hero, opts] = vi.mocked(dm.sendPlayerMessage).mock.calls[0];
+    expect(text).toBe(STEER);
+    expect(hero).toBeUndefined();
+    // Nothing is saved before the turn is this device's.
+    expect(spies.updateCampaign).not.toHaveBeenCalled();
+    await opts?.first?.();
+    expect(useGame.getState().campaign?.settings.veils).toEqual(['Torture', 'drowning']);
+  });
+
+  it('the X-card without a veil carries no first step', async () => {
+    const { user } = setupShared();
+    await user.click(screen.getByRole('button', { name: /X-card/ }));
+    await user.click(screen.getByRole('button', { name: 'Steer away from this' }));
+    await waitFor(() => expect(dm.sendPlayerMessage).toHaveBeenCalledWith(STEER, undefined, { first: undefined }));
+  });
+
+  it("a failed X-card says to tell the other device's player, and the topic goes back in the field", async () => {
+    const errorToast = vi.spyOn(toast, 'error');
+    vi.mocked(dm.sendPlayerMessage).mockRejectedValueOnce(new TurnRefusal("You're offline. You can read; playing needs a connection."));
+    const { user } = setupShared(HELD);
+    await user.click(screen.getByRole('button', { name: /X-card/ }));
+    await user.type(within(screen.getByRole('dialog', { name: 'X-card' })).getByLabelText('Also add a veil:'), 'drowning');
+    await user.click(screen.getByRole('button', { name: 'Steer away from this' }));
+
+    await waitFor(() =>
+      expect(errorToast).toHaveBeenCalledWith("The X-card can't reach Linnet Corbie's device from here right now. Tell Linnet Corbie's player now."),
+    );
+    await user.click(screen.getByRole('button', { name: /X-card/ }));
+    expect(within(screen.getByRole('dialog', { name: 'X-card' })).getByLabelText('Also add a veil:')).toHaveValue('drowning');
   });
 });

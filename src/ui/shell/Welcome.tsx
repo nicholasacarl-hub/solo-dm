@@ -3,7 +3,7 @@
  */
 import { useNavigate } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
-import { Feather, HardDrive, KeyRound, Plus, Sparkles, Upload, type LucideIcon } from 'lucide-react';
+import { Feather, HardDrive, KeyRound, Plus, Sparkles, Upload, Users, type LucideIcon } from 'lucide-react';
 import { useSettings } from '@/state/settingsStore';
 import { Button } from '@/ui/components/ui';
 import { ButtonLink } from '@/ui/components/ButtonLink';
@@ -94,6 +94,9 @@ export function WelcomeCard({ onImport }: { onImport: () => void }) {
         <Button variant="ghost" icon={<Upload className="size-4" aria-hidden />} onClick={onImport}>
           Import a save file
         </Button>
+        <ButtonLink to="/join" variant="ghost" icon={<Users className="size-4" aria-hidden />}>
+          Join a shared campaign
+        </ButtonLink>
       </div>
       {ready && mockMode && !apiKey && (
         <p className="mt-3 text-xs text-muted">

@@ -18,7 +18,19 @@ import {
 import { wrapImported } from '@/lib/importedContent';
 import { db } from './db';
 import { serializeBundle } from './backup';
-import { base64ToUtf8, decideSync, utf8ToBase64 } from './githubSync';
+import { createFakeGithub } from '@/test/fakeGithub';
+import { shareRecord, sharedHead } from '@/test/fixtures';
+import {
+  READ_ONLY_TOKEN_ERROR,
+  base64ToUtf8,
+  cantSeeSharedRepo,
+  JOIN_READ_ONLY_ERROR,
+  decideSync,
+  openSharedRepo,
+  testSharedRepo,
+  utf8ToBase64,
+} from './githubSync';
+import { SHARED_CAMPAIGN_ERROR, writeShare } from './party/shareState';
 import { SYNC_STATE_KEY } from './syncState';
 import { campaignGraph, resetDatabase, seedCampaign } from './testData';
 
@@ -634,5 +646,119 @@ describe('decideSync', () => {
     ['both changed', { updatedAt: 150 }, { sha: 's2', updatedAt: 120 }, last, 'conflict'],
   ] as const)('%s → %s', (_label, local, remote, entry, expected) => {
     expect(decideSync(local, remote, entry)).toBe(expected);
+  });
+});
+
+describe('campaigns shared on two devices', () => {
+  const STATE = 'mira/saves#main:saves';
+  const share = (campaignId: string) =>
+    writeShare(campaignId, shareRecord({ branch: `party-${campaignId}`, file: sharedHead({ campaignId }) }));
+  const syncEntries = () =>
+    (JSON.parse(localStorage.getItem(SYNC_STATE_KEY) ?? '{}') as { targets: Record<string, { campaigns: Record<string, unknown> }> })
+      .targets[STATE].campaigns;
+
+  it('Sync neither pushes, pulls nor forgets a shared campaign, even with a remote save of the same id', async () => {
+    await seedCampaign('a');
+    await seedCampaign('b');
+    await seedCampaign('e');
+    await syncWithGithub(settings());
+    // e: deleted here and on GitHub since, so an unshared e would be forgotten.
+    await deleteCampaign('e-camp');
+    github.files.delete('saves/e-camp.solodm.json');
+    const before = structuredClone(syncEntries());
+    share('a-camp');
+    share('e-camp');
+    // a: changed on both sides (a conflict if it weren't shared).
+    await db.campaigns.update('a-camp', { name: 'Local edit', updatedAt: Date.now() + 1000 });
+    const remoteText = await bundleText('a-camp', (bundle) => {
+      const campaign = bundle.campaign as Record<string, unknown>;
+      campaign.name = 'Remote edit';
+      campaign.updatedAt = Date.now() + 5000;
+    });
+    github.setFile('saves/a-camp.solodm.json', remoteText);
+    // c: a remote-only save of a shared id (it would be pulled if it weren't shared).
+    await seedCampaign('c');
+    github.setFile('saves/c-camp.solodm.json', await bundleText('c-camp'));
+    await db.campaigns.delete('c-camp');
+    share('c-camp');
+    await db.campaigns.update('b-camp', { name: 'Edited b', updatedAt: Date.now() + 1000 });
+    github.calls = [];
+
+    const report = await syncWithGithub(settings());
+
+    expect(report).toEqual({ pushed: ['b-camp'], pulled: [], skipped: [], conflicts: [], errors: [] });
+    expect(github.callsTo('PUT').map((c) => c.path)).toEqual(['/repos/mira/saves/contents/saves/b-camp.solodm.json']);
+    expect(github.files.get('saves/a-camp.solodm.json')?.text).toBe(remoteText);
+    expect((await getCampaign('a-camp'))?.name).toBe('Local edit');
+    expect(await getCampaign('c-camp')).toBeUndefined();
+    const after = syncEntries();
+    expect(after['a-camp']).toEqual(before['a-camp']);
+    expect(after['e-camp']).toEqual(before['e-camp']);
+    expect(after).not.toHaveProperty('c-camp');
+    expect((await listRemoteSaves(settings())).map((s) => s.campaignId)).toEqual(['b-camp']);
+  });
+
+  it('push and pull refuse a shared campaign before calling GitHub', async () => {
+    await seedCampaign('a');
+    share('a-camp');
+    const save = { campaignId: 'a-camp', name: 'Campaign a', updatedAt: 1, path: 'saves/a-camp.solodm.json', sha: 'sha-9' };
+    await expect(pushCampaignToGithub('a-camp', settings())).rejects.toThrow(SHARED_CAMPAIGN_ERROR);
+    await expect(pullCampaignFromGithub(save, settings())).rejects.toThrow(SHARED_CAMPAIGN_ERROR);
+    expect(github.calls).toHaveLength(0);
+  });
+
+  describe('the shared repository', () => {
+    const repo = { owner: 'lantern-keepers', repo: 'drowned-lantern', token: 'github_pat_TEST_ONLY' };
+    let shared: ReturnType<typeof createFakeGithub>;
+
+    beforeEach(() => {
+      shared = createFakeGithub(repo.owner, repo.repo);
+      vi.stubGlobal('fetch', shared.fetch);
+    });
+
+    it('opens a private repository this token can push to', async () => {
+      expect(await openSharedRepo({ owner: ` ${repo.owner} `, repo: repo.repo, token: `${repo.token}\n` })).toEqual({ defaultBranch: 'main' });
+      expect(shared.requests).toEqual([
+        expect.objectContaining({ method: 'GET', path: '/repos/lantern-keepers/drowned-lantern' }),
+      ]);
+      expect(shared.requests[0].headers.authorization).toBe('Bearer github_pat_TEST_ONLY');
+      expect(await testSharedRepo(repo)).toEqual({ ok: true });
+    });
+
+    it('refuses public, internal and read-only repositories, and empty fields', async () => {
+      shared.visibility = 'public';
+      await expect(openSharedRepo(repo)).rejects.toThrow(PUBLIC_REPO_ERROR);
+      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: PUBLIC_REPO_ERROR });
+      shared.visibility = 'internal';
+      await expect(openSharedRepo(repo)).rejects.toThrow(INTERNAL_REPO_ERROR);
+      shared.visibility = 'private';
+      shared.canPush = false;
+      await expect(openSharedRepo(repo)).rejects.toThrow(READ_ONLY_TOKEN_ERROR);
+      // Share's Check and the token dialog give Join's words (A8).
+      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: JOIN_READ_ONLY_ERROR });
+      expect(JOIN_READ_ONLY_ERROR).toBe(
+        'Your GitHub account can only read this repository. Ask the player who sent you the link to give you Write access.',
+      );
+      const requests = shared.requests.length;
+      for (const blank of [{ ...repo, owner: ' ' }, { ...repo, repo: '' }, { ...repo, token: '' }]) {
+        await expect(openSharedRepo(blank)).rejects.toThrow('Enter the organization, the repository and your token first.');
+      }
+      expect(shared.requests).toHaveLength(requests);
+    });
+
+    it("gives Join's words for a token GitHub refuses (401)", async () => {
+      shared.failNext(/^GET \/repos\/lantern-keepers\/drowned-lantern$/, { status: 401 });
+      expect(await testSharedRepo(repo)).toEqual({ ok: false, error: 'GitHub refused this token: it may have expired.' });
+    });
+
+    it("gives Join's words for a repository the token can't see (404)", async () => {
+      const unseen = { ...repo, repo: 'other-lantern' };
+      expect(await testSharedRepo(unseen)).toEqual({ ok: false, error: cantSeeSharedRepo(unseen) });
+      expect(cantSeeSharedRepo(unseen)).toBe(
+        "GitHub can't see lantern-keepers/other-lantern with this token. Check that the token includes other-lantern " +
+          '(Repository access → Only select repositories), that you accepted the invitation to lantern-keepers, and, if ' +
+          'lantern-keepers asks to approve tokens, that the owner approved it.',
+      );
+    });
   });
 });

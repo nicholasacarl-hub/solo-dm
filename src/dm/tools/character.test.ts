@@ -63,6 +63,7 @@ import { formatParts, modifierParts } from '@/ui/play/dice/rollRequest';
 import { concentrationChange } from '@/ui/sheet/sheetChanges';
 import { deps, resetDmDeps, setDmDeps } from '../deps';
 import { SAMPLE_RULES } from '../testing/fakeData';
+import { fakeSharedTable } from '../testing/fakeShared';
 import { autoRespond } from '../testing/fakeStore';
 import { dialogRoll, setupHarness, type HarnessOptions } from '../testing/harness';
 import { acSpellLines } from './character';
@@ -5694,5 +5695,93 @@ describe('two heroes: rests and the level-up line (party batch 1)', () => {
     const away = partySetup({ campaignSettings: xp, away: true });
     const waits = await away.run('update_character', { xp_gain: 1800, reason: 'The lantern relit', hero: 'Linnet' });
     expect(waits.content).toContain("Linnet Corbie has enough XP to level up; the level-up waits until Linnet Corbie's player is back.");
+  });
+});
+
+describe('two devices: a hero played on the other device rests, gains XP and waits to level up (party batch 2, B5)', () => {
+  const SEATS = samplePartyCampaign().party!;
+  const XP = { milestoneLeveling: false };
+  const T2 = "Hit Point Dice spent by the app: Linnet Corbie's player isn't at this device.";
+  const T4 =
+    'Linnet Corbie\'s player isn\'t at this device, so Linnet Corbie\'s level-up waits: tell the players it\'s ready, and call level_up with hero "Linnet Corbie" in reply to a message from Linnet Corbie\'s player. If Linnet Corbie\'s player levels Linnet Corbie up on the sheet instead, the app tells you.';
+  const T5 =
+    'Linnet Corbie has enough XP to level up. Linnet Corbie\'s player isn\'t at this device: tell the players it\'s ready, and call level_up with hero "Linnet Corbie" in reply to a message from Linnet Corbie\'s player.';
+
+  /** Mira Voss played here and Linnet Corbie on the other device; Hit Dice dialogs are recorded and spend nothing. */
+  function sharedSetup(opts: HarnessOptions & { linnet?: Partial<Character> } = {}) {
+    const { linnet, ...rest } = opts;
+    const heroes = [sampleCharacter(), sampleSecondHero(linnet)];
+    const { table } = fakeSharedTable({ seat: 'char-1', playsHere: (id) => id === 'char-1' });
+    const h = setupHarness({
+      withSession: true,
+      rules: RULES,
+      ...rest,
+      campaignSettings: { enabledSources: ['srd-5.2.1', 'gloam'], ...rest.campaignSettings },
+      campaign: { party: SEATS, ...rest.campaign },
+      character: heroes[0],
+      state: { party: heroes, ...rest.state },
+      shared: table,
+    });
+    setDmDeps({ rng: { next: () => 0.5 } });
+    const asked: (string | undefined)[] = [];
+    autoRespond(h.store, (req) => {
+      if (req.kind !== 'short-rest') return null;
+      asked.push(req.characterId);
+      return { kind: 'short-rest', response: { spent: [] } };
+    });
+    const ctx: ToolContext = { deps: deps(), signal: new AbortController().signal, status: vi.fn() };
+    return { ...h, asked, run: (name: string, input: unknown) => runTool(name, input, ctx) };
+  }
+
+  it("spends that hero's Hit Point Dice in a Short Rest without the dialog, and says so (T2; srd:rule:short-rest)", async () => {
+    const hurt = { hp: { max: 21, current: 9, temp: 0 } };
+    for (const mode of ['prompt', 'physical'] as const) {
+      const h = sharedSetup({ linnet: hurt, campaignSettings: { playerRollMode: mode } });
+      const out = await h.run('take_rest', { kind: 'short', reason: 'A breather on the pier' });
+      expect(out.isError, mode).toBeUndefined();
+      const [mira, linnet] = out.content.split('\n\n');
+      expect(mira).toMatch(/^Mira Voss: Short rest: /);
+      expect(mira).not.toContain('spent by the app');
+      expect(linnet.split('\n')[0]).toMatch(/^Linnet Corbie: Short rest: [1-9]\d* Hit Di(e|ce) spent, \+\d+ HP \(HP 9 → \d+\)$/);
+      expect(linnet.split('\n')[1]).toBe(T2);
+      expect(h.asked).toEqual(['char-1']);
+      expect(h.s().party[1].hp.current).toBeGreaterThan(9);
+    }
+    // With 'auto' the app spends them anyway: no line.
+    const auto = sharedSetup({ linnet: hurt, campaignSettings: { playerRollMode: 'auto' } });
+    const out = await auto.run('take_rest', { kind: 'short' });
+    expect(out.content).not.toContain('spent by the app');
+    expect(auto.asked).toEqual([]);
+  });
+
+  it('makes level_up wait for a message from that hero\'s player, marking "Level up ready" (T4; srd:rule:level-advancement)', async () => {
+    // "| 4 | 2,700 | +2 |": Linnet's 2,700 XP reaches level 4.
+    const h = sharedSetup({ linnet: { xp: 2700 }, campaignSettings: XP });
+    expect(await h.run('level_up', { class_name: 'Cleric', hero: 'Linnet Corbie' })).toEqual({ isError: true, content: T4 });
+    expect(vi.mocked(levelUp)).not.toHaveBeenCalled();
+    expect(h.s().campaign?.party).toEqual([SEATS[0], { ...SEATS[1], levelUpAt: 3 }]);
+    expect(h.s().party[1].classes[0].level).toBe(3);
+
+    // Milestone leveling: no XP check, the same wait.
+    const milestone = sharedSetup({ campaignSettings: { milestoneLeveling: true } });
+    expect(await milestone.run('level_up', { class_name: 'Cleric', hero: 'Linnet' })).toEqual({ isError: true, content: T4 });
+  });
+
+  it('gives the XP refusal first when that hero is short of XP, and marks nothing', async () => {
+    const h = sharedSetup({ campaignSettings: XP });
+    expect(await h.run('level_up', { class_name: 'Cleric', hero: 'Linnet Corbie' })).toEqual({
+      isError: true,
+      content: 'This is an XP campaign and the hero needs 1800 more XP to reach level 4. Award XP first, or keep playing.',
+    });
+    expect(h.s().campaign?.party).toEqual(SEATS);
+  });
+
+  it('says the level-up is ready and waits for that hero\'s player when XP reaches it (T5); the hero here as before', async () => {
+    const h = sharedSetup({ campaignSettings: XP });
+    const out = await h.run('update_character', { xp_gain: 1800, reason: 'The lantern relit', hero: 'Linnet' });
+    expect(out.content).toContain(T5);
+    expect(out.content).not.toContain('at a fitting moment');
+    const own = await h.run('update_character', { xp_gain: 1800, reason: 'The lantern relit', hero: 'Mira' });
+    expect(own.content).toContain('Mira Voss has enough XP to level up: call level_up with hero "Mira Voss" at a fitting moment.');
   });
 });

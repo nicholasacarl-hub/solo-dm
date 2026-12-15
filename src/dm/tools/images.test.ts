@@ -6,8 +6,9 @@ vi.mock('@/state/gameStore', () => import('../testing/fakeGameStoreModule'));
 
 import type { IllustrationRequest, IllustrationStart } from '@/images';
 import { DEFAULT_IMAGE_SETTINGS, type ImageFrequency } from '@/types';
-import { deps, resetDmDeps, type DmImages } from '../deps';
+import { deps, resetDmDeps, setDmDeps, type DmImages } from '../deps';
 import { DmCancelledError } from '../errors';
+import { fakeSharedTable } from '../testing/fakeShared';
 import { NO_IMAGE_KEY, setupHarness, type Harness } from '../testing/harness';
 import type { ToolContext } from './context';
 import { runTool } from './handlers';
@@ -156,5 +157,18 @@ describe('show_image', () => {
     expect(out.isError).toBe(true);
     expect(out.content).toMatch(/^Invalid input for show_image/);
     expect(h.requests).toHaveLength(0);
+  });
+
+  it('makes no picture in a shared campaign, even with a key and key moments on (T6, party batch 2)', async () => {
+    const h = setup({ frequency: 'moments' });
+    setDmDeps({ shared: () => fakeSharedTable().table });
+    const out = await h.run(PICTURE);
+    expect(out).toEqual({
+      isError: true,
+      content:
+        "No picture was made: pictures are off while the players play on two devices. Don't mention pictures unless the player asked for one; if they did, tell them in one short out-of-character line, and describe it in words instead.",
+    });
+    expect(h.requests).toHaveLength(0);
+    expect(h.s().log).toHaveLength(0);
   });
 });

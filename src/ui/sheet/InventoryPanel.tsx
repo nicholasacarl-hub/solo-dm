@@ -29,6 +29,7 @@ import {
 } from './sheetChanges';
 import { FromBookLine } from './FromBook';
 import { SheetSection } from './SheetParts';
+import { lockedProps, useSheetLock } from './sheetLock';
 import type { SheetChange } from './useSheetActions';
 
 type Edit = (change: (c: Character) => SheetChange) => void;
@@ -136,6 +137,7 @@ function ItemDetails({ c, item }: { c: Character; item: InventoryItem }) {
 
 function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: InventoryItem; editable: boolean; onEdit: Edit; catalog: EquipmentOption[] | null }) {
   const [confirming, setConfirming] = useState(false);
+  const lock = useSheetLock();
   useEffect(() => {
     if (!confirming) return;
     const id = window.setTimeout(() => setConfirming(false), 3000);
@@ -175,6 +177,7 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
               title={item.quantity <= 1 ? 'Use Remove to take the last one off your sheet' : undefined}
               onClick={() => onEdit((c) => itemQuantityChange(c, item.id, item.quantity - 1))}
               className="grid size-7 place-items-center text-muted hover:text-text disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-muted"
+              {...lockedProps(lock)}
             >
               <Minus className="size-3.5" aria-hidden />
             </button>
@@ -186,6 +189,7 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
               aria-label={`One more ${item.name}`}
               onClick={() => onEdit((c) => itemQuantityChange(c, item.id, item.quantity + 1))}
               className="grid size-7 place-items-center text-muted hover:text-text"
+              {...lockedProps(lock)}
             >
               <Plus className="size-3.5" aria-hidden />
             </button>
@@ -201,6 +205,7 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
             title={item.equipped ? 'Unequip' : 'Equip'}
             onClick={() => onEdit((c) => itemEquipChange(c, item.id, !item.equipped, catalog))}
             className={cn('grid size-8 shrink-0 place-items-center rounded-lg', item.equipped ? 'bg-accent-soft text-accent' : 'text-faint hover:bg-surface-2 hover:text-text')}
+            {...lockedProps(lock)}
           >
             <Shield className="size-4" aria-hidden />
           </button>
@@ -213,6 +218,7 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
             title={item.attuned ? 'End attunement' : 'Attune'}
             onClick={() => onEdit((c) => itemAttuneChange(c, item.id, !item.attuned, catalog))}
             className={cn('grid size-8 shrink-0 place-items-center rounded-lg', item.attuned ? 'bg-arcane-soft text-arcane' : 'text-faint hover:bg-surface-2 hover:text-text')}
+            {...lockedProps(lock)}
           >
             <Sparkles className="size-4" aria-hidden />
           </button>
@@ -227,6 +233,7 @@ function ItemRow({ c, item, editable, onEdit, catalog }: { c: Character; item: I
               'grid h-8 shrink-0 place-items-center rounded-lg px-2 text-xs font-medium',
               confirming ? 'bg-danger text-danger-ink' : 'text-faint hover:bg-danger-soft hover:text-danger',
             )}
+            {...lockedProps(lock)}
           >
             {confirming ? 'Remove?' : <Trash2 className="size-4" aria-hidden />}
           </button>
@@ -251,11 +258,12 @@ function AddItemForm({ onEdit, catalog }: { onEdit: Edit; catalog: EquipmentOpti
   const nameId = useId();
   const qtyId = useId();
   const catId = useId();
+  const lock = useSheetLock();
   const qty = Number(quantity);
   const valid = name.trim() !== '' && Number.isInteger(qty) && qty >= 1;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!valid) return;
+    if (!valid || lock) return;
     const findEntry = (n: string) => index?.findByName(n, { kind: 'magic-item', campaignId }) ?? index?.findByName(n, { kind: 'item', campaignId });
     const getEntry = index ? (id: string) => index.get(id) : undefined;
     const linked = linkInventoryItem(name.trim(), qty, catalog ?? [], index ? findEntry : undefined, undefined, getEntry);
@@ -274,19 +282,28 @@ function AddItemForm({ onEdit, catalog }: { onEdit: Edit; catalog: EquipmentOpti
         <label htmlFor={nameId} className="sr-only">
           Item name
         </label>
-        <Input id={nameId} value={name} onChange={(e) => setName(e.target.value)} placeholder="Add an item…" className="h-9" />
+        <Input id={nameId} value={name} onChange={(e) => setName(e.target.value)} placeholder="Add an item…" className="h-9" {...lockedProps(lock)} />
       </div>
       <div>
         <label htmlFor={qtyId} className="sr-only">
           Quantity
         </label>
-        <Input id={qtyId} type="number" inputMode="numeric" min={1} value={quantity} onChange={(e) => setQuantity(e.target.value)} className="h-9 tabular-nums" />
+        <Input
+          id={qtyId}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+          className="h-9 tabular-nums"
+          {...lockedProps(lock)}
+        />
       </div>
       <div>
         <label htmlFor={catId} className="sr-only">
           Category
         </label>
-        <Select id={catId} value={category} onChange={(e) => setCategory(e.target.value as ItemCategory)} className="h-9">
+        <Select id={catId} value={category} onChange={(e) => setCategory(e.target.value as ItemCategory)} className="h-9" {...lockedProps(lock)}>
           {(Object.keys(CATEGORY_LABELS) as ItemCategory[]).map((k) => (
             <option key={k} value={k}>
               {CATEGORY_LABELS[k]}
@@ -294,7 +311,7 @@ function AddItemForm({ onEdit, catalog }: { onEdit: Edit; catalog: EquipmentOpti
           ))}
         </Select>
       </div>
-      <Button type="submit" size="sm" disabled={!valid} icon={<Plus className="size-4" aria-hidden />} className="h-9">
+      <Button type="submit" size="sm" disabled={!valid} icon={<Plus className="size-4" aria-hidden />} className="h-9" {...lockedProps(lock)}>
         Add
       </Button>
     </form>
@@ -312,6 +329,7 @@ const COINS: { key: keyof Currency; label: string; className: string }[] = [
 function CoinPurse({ character: c, editable, onEdit }: { character: Character; editable: boolean; onEdit: Edit }) {
   const [draft, setDraft] = useState<Record<keyof Currency, string>>(() => toDraft(c.currency));
   const baseId = useId();
+  const lock = useSheetLock();
   useEffect(() => setDraft(toDraft(c.currency)), [c.currency]);
   const commit = () => {
     const next = { ...c.currency };
@@ -343,6 +361,7 @@ function CoinPurse({ character: c, editable, onEdit }: { character: Character; e
               }}
               aria-label={`${label} pieces`}
               className="w-full rounded-md bg-transparent text-center text-base font-semibold tabular-nums focus:bg-surface focus:outline-none"
+              {...lockedProps(lock)}
             />
           ) : (
             <span className="text-base font-semibold tabular-nums">{c.currency[key]}</span>

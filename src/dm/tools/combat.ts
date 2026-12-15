@@ -1294,7 +1294,7 @@ async function partyXp(ctx: ToolContext, award: number, combat: CombatState): Pr
     const change = await mutateCharacter(scoped, (c) => gainXp(c, split.share));
     await logTool(scoped, 'end_combat', 'xp', `XP +${split.share} (total ${change.character.xp})`);
     lines.push(`${heroes[i].away ? `${name} (away)` : name}: XP +${split.share} (total ${change.character.xp}).`);
-    if (change.levelUpAvailable || xpToNextLevel(change.character) === 0) lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
+    if (change.levelUpAvailable || xpToNextLevel(change.character) === 0) lines.push(levelUpReadyLine(ctx.deps.store(), change.character, ctx.deps.shared?.()));
   }
   return lines;
 }
@@ -1345,7 +1345,7 @@ export async function endCombatTool(input: ToolInput<'end_combat'>, ctx: ToolCon
       await logTool(ctx, 'end_combat', 'xp', `XP +${award} (total ${change.character.xp})`);
       lines.push(`XP +${award} (total ${change.character.xp}).`);
       if (change.levelUpAvailable || xpToNextLevel(change.character) === 0) {
-        lines.push(levelUpReadyLine(ctx.deps.store(), change.character));
+        lines.push(levelUpReadyLine(ctx.deps.store(), change.character, ctx.deps.shared?.()));
       }
     }
   }

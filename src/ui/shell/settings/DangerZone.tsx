@@ -151,9 +151,9 @@ function DeleteEverythingDialog({ open, onClose }: { open: boolean; onClose: () 
     >
       <div className="flex flex-col gap-4 text-sm">
         <p>
-          This permanently removes all campaigns, characters, pictures, imported books, homebrew, your API keys and
-          settings from this browser. Saves already exported or synced to GitHub are not affected (they never held the
-          pictures).
+          This permanently removes all campaigns, characters, pictures, imported books, homebrew, your API keys, GitHub
+          tokens and settings from this browser. Saves already exported or synced to GitHub, and the shared copies of
+          shared campaigns, are not affected (they never held the pictures).
         </p>
         <Field label={`Type ${CONFIRM_WORD} to confirm`} htmlFor={`${id}-confirm`}>
           <Input

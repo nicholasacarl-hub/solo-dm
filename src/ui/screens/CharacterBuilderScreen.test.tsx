@@ -2,26 +2,38 @@
  * The builder screen lists spells for its own campaign: that campaign's homebrew and shared homebrew, each
  * saying it is homebrew, and never another campaign's, which this campaign's DM couldn't look up (the rules
  * search hides it). The real rules index over the abridged SRD spell fixture; invented homebrew names only.
+ * A shared campaign builds only Join's new hero (Join mode), whose save takes the seat through claimSeat (mocked).
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RulesIndex } from '@/data';
 import { createRulesIndex } from '@/data/search';
 import { useGame } from '@/state/gameStore';
-import { sampleCampaign, sampleCharacter, samplePartyCampaign, sampleSecondHero, sampleSession } from '@/test/fixtures';
-import { HOMEBREW_SOURCE_ID, type HomebrewEntry } from '@/types';
+import { writeShare } from '@/storage/party/shareState';
+import {
+  sampleCampaign,
+  sampleCharacter,
+  samplePartyCampaign,
+  sampleSecondHero,
+  sampleSession,
+  sharedHead,
+  shareRecord,
+} from '@/test/fixtures';
+import { HOMEBREW_SOURCE_ID, type Character, type HomebrewEntry } from '@/types';
 import { spellFixture } from '@/ui/builder/testing/builderFixture';
 import { resetFakeGame } from '@/ui/builder/testing/fakeGameStore';
 import { emptyDraft } from '@/ui/builder/types';
 import { readDraft, writeDraft } from '@/ui/builder/useBuilderDraft';
+import { toast } from '@/ui/components/toast';
 import { autoCleanup, renderRoute } from '@/ui/shell/testUtils';
 import { CharacterBuilderScreen } from './CharacterBuilderScreen';
 
-const mocks = vi.hoisted(() => ({ index: null as RulesIndex | null }));
+const mocks = vi.hoisted(() => ({ index: null as RulesIndex | null, claimSeat: vi.fn() }));
 
 vi.mock('@/images', () => import('@/ui/play/testing/imagesMock'));
 vi.mock('@/state/gameStore', async () => (await import('@/ui/builder/testing/fakeGameStore')).fakeGameStoreModule());
+vi.mock('@/state/shareStore', () => ({ claimSeat: mocks.claimSeat }));
 vi.mock('@/data', async () => {
   const { builderFixture } = await import('@/ui/builder/testing/builderFixture');
   const data = builderFixture();
@@ -178,4 +190,111 @@ describe('CharacterBuilderScreen: the second hero', () => {
     expect(readDraft(campaignA.id)?.classId).toBe('srd:class:wizard');
     expect(readDraft(`${campaignA.id}:2`)).toBeNull();
   });
+});
+
+describe('CharacterBuilderScreen: Join mode (a shared campaign)', () => {
+  const at = (query: string) =>
+    renderRoute(<CharacterBuilderScreen />, { path: '/campaign/:id/character', at: `/campaign/${campaignA.id}/character${query}` });
+  const fighter = (name: string) => ({ ...emptyDraft(), step: 'review' as const, classId: 'srd:class:fighter', name });
+  /** This device's record of campaign A, shared with Mira Voss played on another device (the shared copy's heroes). */
+  const shareCampaignA = (seat: string | null, heroes = [{ id: 'char-1', name: 'Mira Voss' }]) =>
+    writeShare(
+      campaignA.id,
+      shareRecord({
+        seat,
+        branch: 'party-campaign-A',
+        file: sharedHead({ campaignId: campaignA.id, heroes, seats: { 'device-a': 'char-1' } }),
+      }),
+    );
+
+  beforeEach(() => {
+    localStorage.clear();
+    mocks.claimSeat.mockReset();
+    resetFakeGame({ campaign: sampleCampaign({ id: campaignA.id, activeSessionId: null }), character: sampleCharacter() });
+  });
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the builder only in Join mode, while this device has no seat and the campaign one hero', () => {
+    shareCampaignA(null);
+    const join = at('?seat=2&join=1');
+    expect(screen.getByRole('heading', { name: 'Create your hero' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Campaigns' })).toHaveAttribute('href', '/');
+    join.unmount();
+
+    for (const query of ['', '?seat=2', '?rebuild=1']) {
+      const view = at(query);
+      expect(screen.getByText('Heroes of a shared campaign change at the table.')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Back to the table' })).toHaveAttribute('href', '/play/campaign-A');
+      expect(screen.queryByRole('button', { name: 'Begin the adventure' })).toBeNull();
+      view.unmount();
+    }
+
+    // This device plays a hero already.
+    shareCampaignA('char-1');
+    const seated = at('?seat=2&join=1');
+    expect(screen.getByText('Heroes of a shared campaign change at the table.')).toBeInTheDocument();
+    seated.unmount();
+
+    // The campaign has its two heroes.
+    shareCampaignA(null, sharedHead().heroes);
+    resetFakeGame({ campaign: samplePartyCampaign({ id: campaignA.id }), character: sampleCharacter(), party: [sampleCharacter(), sampleSecondHero()] });
+    at('?seat=2&join=1');
+    expect(screen.getByText('Heroes of a shared campaign change at the table.')).toBeInTheDocument();
+  });
+
+  it('stays in Join mode with a hero here that a failed seat left out of the shared copy', () => {
+    // claimSeat added Linnet Corbie, then the seat commit failed: two heroes here, one in the shared copy.
+    shareCampaignA(null);
+    resetFakeGame({ campaign: samplePartyCampaign({ id: campaignA.id }), character: sampleCharacter(), party: [sampleCharacter(), sampleSecondHero()] });
+    at('?seat=2&join=1');
+    expect(screen.getByRole('heading', { name: 'Create your hero' })).toBeInTheDocument();
+    expect(screen.queryByText('Heroes of a shared campaign change at the table.')).toBeNull();
+  });
+
+  it('saves the new hero with claimSeat instead of addHero, then goes to the table', async () => {
+    shareCampaignA(null);
+    writeDraft(`${campaignA.id}:2`, fighter('Rook'));
+    mocks.claimSeat.mockResolvedValue(undefined);
+    const { router } = at('?seat=2&join=1');
+    await finishAndSave();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/play/campaign-A'));
+    expect(mocks.claimSeat).toHaveBeenCalledTimes(1);
+    expect(mocks.claimSeat).toHaveBeenCalledWith(campaignA.id, { build: expect.objectContaining({ name: 'Rook', campaignId: campaignA.id }) });
+    expect(useGame.getState().addHero).not.toHaveBeenCalled();
+    expect(readDraft(`${campaignA.id}:2`)).toBeNull();
+  });
+
+  it("shows a failed seat where the builder shows a failed save, and keeps the sheet to try again", async () => {
+    shareCampaignA(null);
+    writeDraft(`${campaignA.id}:2`, fighter('Rook'));
+    const failed = vi.spyOn(toast, 'error');
+    // claimSeat added the hero to the party before its seat commit failed: the builder must stay.
+    mocks.claimSeat.mockImplementationOnce(async (_id: string, choice: { build: Character }) => {
+      await useGame.getState().addHero(choice.build);
+      throw new Error('The DM is answering right now. Try again when that answer arrives.');
+    });
+    const { router } = at('?seat=2&join=1');
+    await finishAndSave();
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith("Couldn't save your character: The DM is answering right now. Try again when that answer arrives."),
+    );
+    expect(router.state.location.pathname).toBe('/campaign/campaign-A/character');
+    expect(screen.getByRole('heading', { name: 'Create your hero' })).toBeInTheDocument();
+    expect(readDraft(`${campaignA.id}:2`)?.name).toBe('Rook');
+
+    mocks.claimSeat.mockResolvedValueOnce(undefined);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Begin the adventure' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/play/campaign-A'));
+    expect(mocks.claimSeat).toHaveBeenCalledTimes(2);
+  });
+
+  /** Let the DM finish the open choices, then save. */
+  async function finishAndSave() {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Let the DM finish it/ }));
+    await user.click(screen.getByRole('button', { name: 'Begin the adventure' }));
+  }
 });

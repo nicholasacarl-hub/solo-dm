@@ -168,3 +168,54 @@ describe('the OpenAI key for illustrations', () => {
     expect(snapshot.images).toEqual(DEFAULT_SETTINGS.images);
   });
 });
+
+describe('the shared repository (Share, Join and the token dialog)', () => {
+  const repo = { owner: 'lantern-keepers', repo: 'drowned-lantern', token: 'github_pat_TEST_ONLY' };
+
+  it('is stored in localStorage like the GitHub sync settings, trimmed, and every tab reads it', async () => {
+    const tab = await openTab();
+    expect(tab.getState().sharedRepo).toBeNull();
+    tab.getState().setSharedRepo({ owner: ' lantern-keepers ', repo: 'drowned-lantern\n', token: '  github_pat_TEST_ONLY ' });
+    expect(tab.getState().sharedRepo).toEqual(repo);
+    expect(stored().sharedRepo).toEqual(repo);
+    // Kept in localStorage whether or not the API keys are remembered, as the sync token is.
+    tab.getState().update({ rememberApiKey: false });
+    expect(stored().sharedRepo).toEqual(repo);
+    expect((await openTab()).getState().sharedRepo).toEqual(repo);
+  });
+
+  it('a tab opened earlier does not wipe it, and picks it up from the storage event', async () => {
+    const stale = await openTab();
+    const other = await openTab();
+    other.getState().setSharedRepo(repo);
+    stale.getState().update({ theme: 'dark' });
+    expect(stored()).toMatchObject({ theme: 'dark', sharedRepo: repo });
+    storageEvent(saveFromAnotherTab({ sharedRepo: { ...repo, token: 'github_pat_TEST_ONLY_2' } }));
+    expect(stale.getState().sharedRepo?.token).toBe('github_pat_TEST_ONLY_2');
+  });
+
+  it('reads a stored value only when it has its three strings', async () => {
+    for (const bad of [{ owner: 'o', repo: 3, token: 't' }, { owner: 'o', repo: 'r' }, 'o/r', 42, []]) {
+      localStorage.setItem(KEY, JSON.stringify({ sharedRepo: bad }));
+      expect((await openTab()).getState().sharedRepo).toBeNull();
+    }
+    localStorage.setItem(KEY, JSON.stringify({ sharedRepo: { ...repo, extra: 'ignored' } }));
+    expect((await openTab()).getState().sharedRepo).toEqual(repo);
+  });
+
+  it('an empty token clears the whole setting, as null does, and reset clears it', async () => {
+    const tab = await openTab();
+    tab.getState().setSharedRepo(repo);
+    tab.getState().setSharedRepo({ ...repo, token: '   ' });
+    expect(tab.getState().sharedRepo).toBeNull();
+    expect(stored().sharedRepo).toBeNull();
+    tab.getState().setSharedRepo(repo);
+    tab.getState().setSharedRepo(null);
+    expect(tab.getState().sharedRepo).toBeNull();
+    tab.getState().setSharedRepo(repo);
+    tab.getState().reset();
+    expect(tab.getState().sharedRepo).toBeNull();
+    expect(stored().sharedRepo).toBeNull();
+    expect(DEFAULT_SETTINGS.sharedRepo).toBeNull();
+  });
+});

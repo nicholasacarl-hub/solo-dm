@@ -8,6 +8,7 @@ import { Markdown } from '@/ui/components/Markdown';
 import { Textarea } from '@/ui/components/ui';
 import { PERSONALITY_LABELS, dmSheetLengthHint, notesChange, personalityChange } from './sheetChanges';
 import { SheetSection } from './SheetParts';
+import { useSheetLock } from './sheetLock';
 import type { SheetChange } from './useSheetActions';
 
 const FIELDS: (keyof Personality)[] = ['traits', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory'];
@@ -29,6 +30,9 @@ function EditableText({
   const id = useId();
   const hintId = useId();
   const hint = dmSheetLengthHint(draft);
+  const lock = useSheetLock();
+  // The length hint and a shared campaign's lock (C6) both describe the field.
+  const describedBy = [hint ? hintId : null, lock?.id].filter(Boolean).join(' ');
   useEffect(() => setDraft(value), [value]);
   return (
     <div className="flex flex-col gap-1">
@@ -44,7 +48,9 @@ function EditableText({
         onBlur={() => {
           if (draft !== value) onSave(draft);
         }}
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={describedBy || undefined}
+        disabled={lock !== null}
+        title={lock?.words}
         className="min-h-0 text-sm"
       />
       {hint && (

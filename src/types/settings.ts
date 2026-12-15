@@ -91,6 +91,15 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
   frequency: 'request',
 };
 
+/** The private repository this device's shared campaigns use (Share, Join and the token dialog). Never exported. */
+export interface SharedRepoSettings {
+  /** The organization (or account) that owns the repository. */
+  owner: string;
+  repo: string;
+  /** Fine-grained token: resource owner = `owner`, only this repository, Contents read and write. */
+  token: string;
+}
+
 export interface AppSettings {
   /** Anthropic API key. Stored only in this browser. */
   apiKey: string;
@@ -112,6 +121,7 @@ export interface AppSettings {
   /** Offline demo DM that makes no API calls (for trying the app without a key). */
   mockMode: boolean;
   githubSync: GithubSyncSettings;
+  sharedRepo: SharedRepoSettings | null;
   images: ImageSettings;
 }
 
@@ -139,6 +149,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     path: 'saves',
     lastSyncedAt: null,
   },
+  sharedRepo: null,
   images: DEFAULT_IMAGE_SETTINGS,
 };
 

@@ -7,7 +7,7 @@
  *
  * Built with container queries so it works in a ~360 px rail and in a full-width mobile tab.
  */
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Backpack, BookOpen, NotebookPen, Sparkles, Swords, UserRound } from 'lucide-react';
 import { finishUnpromptedRoll, luckRerolls, planUnpromptedRoll, rollsADie, type UnpromptedRollPlan } from '@/engine';
@@ -28,6 +28,7 @@ import { hasSpellPicks, SpellPicksBadge, SpellPicksNote } from './SpellPicksCues
 import { SpellPicksDialog, type SpellPicksTarget } from './SpellPicksForm';
 import { SpellsPanel } from './SpellsPanel';
 import { deathSaveRollChange } from './sheetChanges';
+import { SheetLockContext, type SheetLock } from './sheetLock';
 import {
   manualResult,
   rollNow,
@@ -45,6 +46,12 @@ export interface CharacterSheetProps {
   /** 'full' = tabs for everything (Play right rail / Sheet tab); 'compact' = vitals summary card. */
   variant?: 'full' | 'compact';
   editable?: boolean;
+  /**
+   * A shared campaign (C6, C8): why this sheet can't change here now (the other device answers, or the hero is played
+   * there). The controls that change it then stay in place, disabled, with the words as their description (sheetLock);
+   * a dialog already open stays open.
+   */
+  lock?: string | null;
 }
 
 type SheetTab = 'overview' | 'combat' | 'spells' | 'inventory' | 'features' | 'notes';
@@ -158,7 +165,11 @@ function focusSheet(sheet: HTMLElement | null): void {
   (sheet?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? sheet?.querySelector<HTMLElement>('button'))?.focus();
 }
 
-export function CharacterSheet({ character, variant = 'full', editable = false }: CharacterSheetProps) {
+export function CharacterSheet({ character, variant = 'full', editable = false, lock = null }: CharacterSheetProps) {
+  // Locked, the sheet keeps its controls and dialogs: the controls are disabled, each described by the words (one
+  // visually hidden copy, lockId), so the layout doesn't jump when the other device takes or releases a turn.
+  const lockId = useId();
+  const sheetLock = useMemo<SheetLock | null>(() => (editable && lock ? { words: lock, id: lockId } : null), [editable, lock, lockId]);
   const edit = useSheetEdit(character.id);
   const logRoll = useLogRoll(character.id);
   const autoFail = useAutoFail(character.id);
@@ -185,7 +196,8 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
   }, [picksOpen, choosing]);
 
   const onEdit = (change: (c: Character) => SheetChange) => {
-    if (editable) void edit(change);
+    // The hero played on the other device has no write block of the store's own: nothing goes while locked.
+    if (editable && !sheetLock) void edit(change);
   };
 
   const finishRoll = (roll: SheetRoll, result: D20TestResult, manual: boolean, opts: LogRollOptions = {}) => {
@@ -198,6 +210,7 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
 
   const onRoll = editable
     ? (roll: SheetRoll) => {
+        if (sheetLock) return;
         // A d20 test follows the sheet's rules (engine planUnpromptedRoll); one they fail automatically isn't rolled.
         const plan = roll.kind === 'd20' && roll.request ? planUnpromptedRoll(character, roll.request) : undefined;
         if (plan?.situation.autoFail) {
@@ -266,14 +279,25 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
     </>
   );
 
+  // Locked: the words once, visually hidden, for every disabled control's description, and those controls dimmed.
+  const lockWords = sheetLock && (
+    <span id={sheetLock.id} className="sr-only">
+      {sheetLock.words}
+    </span>
+  );
+  const lockedLook = sheetLock && '[&_:disabled]:cursor-not-allowed [&_:disabled]:opacity-50';
+
   if (variant === 'compact') {
     return (
-      <div ref={root} className="@container flex flex-col gap-3">
-        {header}
-        {vitals}
-        <AbilitiesGrid character={character} onRoll={onRoll} />
-        {dialogs}
-      </div>
+      <SheetLockContext.Provider value={sheetLock}>
+        <div ref={root} className={cn('@container flex flex-col gap-3', lockedLook)}>
+          {lockWords}
+          {header}
+          {vitals}
+          <AbilitiesGrid character={character} onRoll={onRoll} />
+          {dialogs}
+        </div>
+      </SheetLockContext.Provider>
     );
   }
 
@@ -287,27 +311,30 @@ export function CharacterSheet({ character, variant = 'full', editable = false }
   ];
   const panelProps = { character, editable, onEdit };
   return (
-    <div ref={root} className="@container flex flex-col gap-4">
-      {header}
-      {vitals}
-      <div className="flex flex-col gap-3">
-        {/* In a narrow rail only the active tab keeps its text label; the others show their icon. */}
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          tabs={tabs.map((t) => ({ ...t, label: <span className={cn(t.value !== tab && '@max-sm:sr-only')}>{t.label}</span> }))}
-          className="relative -mx-1 px-1"
-        />
-        <div role="tabpanel" aria-label={tabs.find((t) => t.value === tab)?.label}>
-          {tab === 'overview' && <OverviewPanel character={character} onRoll={onRoll} />}
-          {tab === 'combat' && <CombatPanel {...panelProps} onRoll={onRoll} />}
-          {tab === 'spells' && <SpellsPanel {...panelProps} />}
-          {tab === 'inventory' && <InventoryPanel {...panelProps} />}
-          {tab === 'features' && <FeaturesPanel {...panelProps} />}
-          {tab === 'notes' && <NotesPanel {...panelProps} />}
+    <SheetLockContext.Provider value={sheetLock}>
+      <div ref={root} className={cn('@container flex flex-col gap-4', lockedLook)}>
+        {lockWords}
+        {header}
+        {vitals}
+        <div className="flex flex-col gap-3">
+          {/* In a narrow rail only the active tab keeps its text label; the others show their icon. */}
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            tabs={tabs.map((t) => ({ ...t, label: <span className={cn(t.value !== tab && '@max-sm:sr-only')}>{t.label}</span> }))}
+            className="relative -mx-1 px-1"
+          />
+          <div role="tabpanel" aria-label={tabs.find((t) => t.value === tab)?.label}>
+            {tab === 'overview' && <OverviewPanel character={character} onRoll={onRoll} />}
+            {tab === 'combat' && <CombatPanel {...panelProps} onRoll={onRoll} />}
+            {tab === 'spells' && <SpellsPanel {...panelProps} />}
+            {tab === 'inventory' && <InventoryPanel {...panelProps} />}
+            {tab === 'features' && <FeaturesPanel {...panelProps} />}
+            {tab === 'notes' && <NotesPanel {...panelProps} />}
+          </div>
         </div>
+        {dialogs}
       </div>
-      {dialogs}
-    </div>
+    </SheetLockContext.Provider>
   );
 }
