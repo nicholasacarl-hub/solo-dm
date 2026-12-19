@@ -23,8 +23,10 @@ Solo DM runs entirely in your browser. Claude narrates, plays every NPC, and mak
 - **Two devices**: the second player can play their hero from their own device, side by side or hours apart. A
   private GitHub repository (in a free organization you both belong to) holds the shared copy. Whoever sends a message
   runs the DM with the API key on their own device, one answer at a time; the other device sees it when it's done.
-  Your imported books stay on your devices: copy a book to the other device with Download book data; the shared copy
-  holds pointers instead of the book's passages. Pictures are off in a shared campaign.
+  The campaign card says whose move it is, a table left open in a background tab says "(Your move)" in its title,
+  and the story marks what's new since you last played. Your imported books stay on your devices: copy a book to the
+  other device with Download book data; the shared copy holds pointers instead of the book's passages. Pictures are
+  off in a shared campaign.
 - **Rules lookups**: the DM searches the bundled SRD 5.2.1 and anything you've imported.
 - **Import your own books**: paste text (a copy from a web page or a document keeps its headings, tables and lists), upload a PDF that has selectable text, or photograph pages (Claude transcribes them). The app finds spells, monsters, items and character options in them for you to review, and the builder, combat and spell lists use what you accept. Imports stay on your device: their text goes to Anthropic, with your own key, only when you ask Claude to read entries or transcribe photos and when the DM looks rules up, and save files and GitHub backups leave it out. JSON packs can carry text and reviewed data together ([docs/PACKS.md](docs/PACKS.md)).
 - **Homebrew with guardrails**: Claude improvises spells, items, monster variants, bargains and boons whenever the story calls for them, within the homebrew freedom you set for the campaign. It balances them against named SRD comparisons and saves them to your compendium, where you can view, edit or veto them.

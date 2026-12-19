@@ -9,6 +9,7 @@ export interface StickToBottom {
   atBottom: boolean;
   onScroll: () => void;
   scrollToBottom: (behavior?: ScrollBehavior) => void;
+  scrollToElement: (target: HTMLElement) => void;
 }
 
 /**
@@ -39,6 +40,18 @@ export function useStickToBottom(changeKey: unknown): StickToBottom {
     setAtBottom(near);
   }, []);
 
+  /** Bring `target` 16 px below the top; the log stays pinned only if that reached the very bottom (short news). */
+  const scrollToElement = useCallback((target: HTMLElement) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
+    if (typeof el.scrollTo === 'function') el.scrollTo({ top });
+    else el.scrollTop = top;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+    pinnedRef.current = bottom;
+    setAtBottom(bottom);
+  }, []);
+
   // New entries: follow them if the reader was at the bottom.
   useLayoutEffect(() => {
     if (pinnedRef.current) scrollToBottom();
@@ -58,5 +71,5 @@ export function useStickToBottom(changeKey: unknown): StickToBottom {
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
-  return { scrollRef, contentRef, atBottom, onScroll, scrollToBottom };
+  return { scrollRef, contentRef, atBottom, onScroll, scrollToBottom, scrollToElement };
 }

@@ -229,6 +229,19 @@ describe('applying the other device', () => {
     expect(notices).toEqual([]);
   });
 
+  it('counts in shown the updates with data the table shows, never a head-only change (extras E2)', async () => {
+    await setUp();
+    const before = useShare.getState().shown;
+    await pushFromB({ turn: theirTurn() });
+    await tick();
+    expect(useShare.getState().record?.file.turn).toMatchObject({ device: 'device-b' });
+    expect(useShare.getState().shown).toBe(before);
+    await pushFromB({ turn: null }, rename('Renamed by Linnet'));
+    await tick();
+    expect(game().campaign?.name).toBe('Renamed by Linnet');
+    expect(useShare.getState().shown).toBe(before + 1);
+  });
+
   it('ignores a lagging poll once; gone follows 10 s later', async () => {
     await setUp();
     fake.failNext(POLL, 'lag');

@@ -1,12 +1,14 @@
 /**
  * Remove a shared campaign from this device (C12), from its Home card and from the table's "gone" row: the seat is
- * given up when GitHub can be reached, then this device's copy is deleted. The shared copy on GitHub stays.
+ * given up when GitHub can be reached, then this device's copy is deleted (its kept message and what its player had
+ * seen go too). The shared copy on GitHub stays.
  */
 import { useMemo, useState } from 'react';
 import { getSettings } from '@/state/settingsStore';
 import { removeSharedCampaign } from '@/storage';
 import { Button, Dialog } from '@/ui/components/ui';
 import { toast } from '@/ui/components/toast';
+import { forgetSeen } from '@/ui/play/share/seen';
 import { forgetTableDraft } from '@/ui/play/share/tableDraft';
 import { errorMessage } from '../format';
 import { campaignShare, seatName } from './shareInfo';
@@ -49,6 +51,7 @@ export function RemoveSharedDialog({
     try {
       await removeSharedCampaign(target.id, getSettings());
       forgetTableDraft(target.id);
+      forgetSeen(target.id);
       toast.success(`Removed “${target.name}” from this device.`);
       onRemoved?.();
       onClose();

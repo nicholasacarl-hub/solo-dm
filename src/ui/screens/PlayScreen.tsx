@@ -20,6 +20,7 @@ import { runDm, waitForDmIdle } from '@/ui/play/dmStatus';
 import { errorMessage } from '@/ui/play/format';
 import { PlayTable } from '@/ui/play/PlayTable';
 import { usePlayView } from '@/ui/play/playView';
+import { watchSeen } from '@/ui/play/share/newSince';
 import { useDocumentTitle } from '@/ui/shell/Page';
 
 /** dm.isBusy() as a safe boolean for effects (an effect has nowhere useful to throw to). */
@@ -85,9 +86,11 @@ function useBeginOrResume(arrival: string | null, shared: boolean): void {
 
 /**
  * The shared table's listeners (C11): another device took the turn this one was running (stop the run and wait for
- * it), and the notices of a lost move, whose words go back in the message box. Returns the unsubscribe.
+ * it), the notices of a lost move, whose words go back in the message box, and what this device's player has seen of
+ * the story (extras E2). Returns the unsubscribe.
  */
-function listenToTable(): () => void {
+function listenToTable(campaignId: string): () => void {
+  const stopSeen = watchSeen(campaignId);
   const stopLost = onTurnLost(async () => {
     dm.abandonTurn();
     await whenDmIdle(30_000, () => false);
@@ -99,6 +102,7 @@ function listenToTable(): () => void {
     if (words) usePlayView.getState().appendToDraft(words);
   });
   return () => {
+    stopSeen();
     stopLost();
     stopNotices();
   };
@@ -196,7 +200,7 @@ export function PlayScreen() {
             if (!active) return;
             // Opened before the table shows, so the table never shows a shared campaign as one of this device's own.
             if (isSharedCampaign(id)) {
-              table = listenToTable();
+              table = listenToTable(id);
               openSharedTable(id);
             }
             setReadyId(id);

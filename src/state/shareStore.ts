@@ -80,6 +80,11 @@ export interface ShareView {
   bothHere: boolean;
   /** Why changes are off here right now (C6's words), or null. The write block holds the same text. */
   editsOff: string | null;
+  /**
+   * How many updates with new data from GitHub the table shows (this page's count; it never goes down): a change
+   * means a move or an edit of the other device has just been shown ("New since you last played", extras E2).
+   */
+  shown: number;
 }
 
 const EMPTY_VIEW: ShareView = {
@@ -92,6 +97,7 @@ const EMPTY_VIEW: ShareView = {
   unsent: false,
   bothHere: false,
   editsOff: null,
+  shown: 0,
 };
 
 export const useShare: UseBoundStore<StoreApi<ShareView>> = create<ShareView>()(() => ({ ...EMPTY_VIEW }));
@@ -464,6 +470,7 @@ function show(p: Page): void {
     unsent: !p.running && record !== null && (p.release !== null || record.pending !== null || record.dirty > 0),
     bothHere: p.bothHere,
     editsOff,
+    shown: p.shown,
   });
 }
 
