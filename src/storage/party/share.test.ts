@@ -5,12 +5,14 @@ import { createFakeGithub, type FakeGithub } from '@/test/fakeGithub';
 import { sampleSession, sharedHead, shareRecord, TEST_BOOK_TEXTS, testBookSource } from '@/test/fixtures';
 import { DEFAULT_SETTINGS, type AppSettings, type Feature, type Session, type SharedRepoSettings, type TranscriptMessage } from '@/types';
 import { writeCampaignData } from '../campaignData';
-import { db } from '../db';
+import { campaignTables, db } from '../db';
+import { onCampaignChange, type CampaignChange } from '../events';
 import { cantSeeSharedRepo, JOIN_READ_ONLY_ERROR, JOIN_TOKEN_ERROR, PUBLIC_REPO_ERROR } from '../githubSync';
+import { saveImage } from '../images';
 import { saveLibrarySource } from '../library';
 import { campaignGraph, resetDatabase, type GraphOptions } from '../testData';
 import type { CampaignData } from '../types';
-import { bookCopyId } from './bookRuns';
+import { bookCopyId, UnreadableShare } from './bookRuns';
 import { BooksNeeded, decodeFile, forgetBookCaches } from './books';
 import {
   HEAD_PATH,
@@ -24,14 +26,16 @@ import {
   type SessionFile,
   type TurnsFile,
 } from './format';
-import { resetGithubLog } from './githubLog';
+import { resetGithubLog, ShareHttpError } from './githubLog';
 import {
   assertPublishable,
   completeJoin,
   fetchUpdate,
   joinPreview,
   openShare,
+  ownCopyOpen,
   ownCopyRefusal,
+  peekHead,
   prepareCommit,
   pullHead,
   removeSharedCampaign,
@@ -478,6 +482,187 @@ describe('completeJoin', () => {
     expect(rowsB).toEqual(rowsA);
     expect((await db.sessions.get('a-sess-3'))?.systemPrompt).toBe(promptA);
     expect(readShare(ID)).toMatchObject({ seat: null, sharedSeq: 2, dirty: 0 });
+  });
+});
+
+describe("completeJoin over this device's own copy (extras E4)", () => {
+  /** Every campaign row on this device, table by table. */
+  const snapshot = async () => JSON.stringify(await Promise.all(campaignTables().map((t) => t.toArray())));
+  let heard: CampaignChange[];
+  let stopListening: () => void;
+
+  /** This device's own copy of the campaign: a campaign of its own under the shared id, with one picture. */
+  async function ownCopy(): Promise<CampaignData> {
+    const graph = campaignGraph('a', { campaign: { name: 'My Lantern' } });
+    await writeCampaignData(graph);
+    await saveImage({
+      id: 'img-1',
+      campaignId: ID,
+      sessionId: null,
+      title: 'The lantern',
+      subject: 'scene',
+      prompt: 'p',
+      model: 'm',
+      mime: 'image/webp',
+      blob: new Blob([new Uint8Array([1])], { type: 'image/webp' }),
+      createdAt: 1,
+    });
+    return graph;
+  }
+
+  beforeEach(async () => {
+    // The shared copy, made on device A: shared, then a published release with a live session.
+    await seedShareable();
+    await shareCampaign(ID, REPO, 'a-char', SETTINGS);
+    await startSession([
+      { role: 'user', content: 'Mira Voss lights the lamp.' },
+      { role: 'assistant', content: [{ type: 'text', text: 'The flame turns green.' }] },
+    ]);
+    expect((await publish({ kind: 'release', next: null })).kind).toBe('landed');
+    await becomeDeviceB();
+    heard = [];
+    stopListening = onCampaignChange((change) => heard.push(change));
+  });
+
+  afterEach(() => {
+    stopListening();
+    Reflect.deleteProperty(window.navigator, 'locks');
+  });
+
+  it('with consent, stores the rows and the record of a fresh join, keeps the pictures and tells the other tabs', async () => {
+    await ownCopy();
+    const preview = await joinPreview(REPO, BRANCH);
+    expect(preview).toMatchObject({ existing: 'solo', localName: 'My Lantern' });
+    expect(await completeJoin(preview, { replaceOwn: true })).toBe(ID);
+    const replaced = await snapshot();
+    const record = readShare(ID);
+    expect(record).toMatchObject({ seat: null, head: fake.head(BRANCH), sharedSeq: 2, dirty: 0 });
+    expect(await db.images.get('img-1')).toMatchObject({ campaignId: ID, title: 'The lantern' });
+    expect(heard).toEqual([{ type: 'replaced', campaignId: ID }]);
+
+    // A fresh join of the same commit on an empty device.
+    await becomeDeviceB();
+    await completeJoin(await joinPreview(REPO, BRANCH));
+    expect(replaced).toBe(await snapshot());
+    expect(record).toEqual(readShare(ID));
+    expect(heard).toEqual([{ type: 'replaced', campaignId: ID }]);
+  });
+
+  it('refuses while another tab plays the own copy, and stores nothing', async () => {
+    await ownCopy();
+    const preview = await joinPreview(REPO, BRANCH);
+    const before = await snapshot();
+    // Another tab holds the campaign's Web Lock (as in campaigns.test.ts).
+    Object.defineProperty(window.navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: () => new Promise(() => {}),
+        query: async () => ({ held: [{ name: 'solo-dm:campaign:a-camp', mode: 'exclusive' }], pending: [] }),
+      },
+    });
+    await expect(completeJoin(preview, { replaceOwn: true })).rejects.toThrow(ownCopyOpen('My Lantern'));
+    expect(ownCopyOpen('My Lantern')).toBe('“My Lantern” is open at the table in another tab or window. Close that tab, then press Join again.');
+    expect(await snapshot()).toBe(before);
+    expect(isSharedCampaign(ID)).toBe(false);
+    expect(heard).toEqual([]);
+  });
+
+  it('keeps the own copy whole when a row of the shared copy clashes with another campaign here', async () => {
+    const graph = await ownCopy();
+    await db.journal.put({ ...graph.journal[0], campaignId: 'b-camp' });
+    const preview = await joinPreview(REPO, BRANCH);
+    const before = await snapshot();
+    await expect(completeJoin(preview, { replaceOwn: true })).rejects.toThrow(
+      "This device can't read the shared copy on GitHub: A row of the shared copy clashes with another campaign on this device.",
+    );
+    expect(await snapshot()).toBe(before);
+    expect(readShare(ID)).toBeNull();
+    expect(heard).toEqual([]);
+  });
+
+  it("refuses an own copy stored after a lookup that found none, consent or not", async () => {
+    const preview = await joinPreview(REPO, BRANCH);
+    expect(preview.existing).toBe('none');
+    await ownCopy();
+    const before = await snapshot();
+    await expect(completeJoin(preview, { replaceOwn: true })).rejects.toThrow(ownCopyRefusal('My Lantern'));
+    expect(ownCopyRefusal('My Lantern')).toBe(
+      "This device has “My Lantern” as a campaign of its own, so the shared copy wasn't stored. Look up the campaign again to replace it.",
+    );
+    expect(await snapshot()).toBe(before);
+    expect(isSharedCampaign(ID)).toBe(false);
+    expect(heard).toEqual([]);
+  });
+});
+
+describe('peekHead (extras E1)', () => {
+  beforeEach(async () => {
+    await seedShareable();
+    await shareCampaign(ID, REPO, 'a-char', SETTINGS);
+  });
+
+  /** The applied head's commit. */
+  const known = () => readShare(ID)?.head ?? '';
+
+  it('sends nothing without a token for the repository', async () => {
+    const before = fake.requests.length;
+    expect(await peekHead(ID, { ...SETTINGS, sharedRepo: null }, known())).toEqual({ kind: 'noRepo' });
+    expect(fake.requests).toHaveLength(before);
+  });
+
+  it('polls once, against the known commit, while the branch is unmoved', async () => {
+    const before = fake.requests.length;
+    expect(await peekHead(ID, SETTINGS, known())).toEqual({ kind: 'same' });
+    const sent = fake.requests.slice(before);
+    expect(sent.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /repos/lantern-keepers/drowned-lantern/commits/party-a-camp']);
+    expect(sent[0].headers['if-none-match']).toBe(`"${known()}"`);
+  });
+
+  it("reads the other device's move with GETs only, and writes neither the record nor IndexedDB", async () => {
+    const rows = async () => JSON.stringify([await db.campaigns.toArray(), await db.log.toArray(), await db.transcript.toArray()]);
+    const record = localStorage.getItem(SHARE_KEY_PREFIX + ID);
+    const stored = await rows();
+    const commit = pushFromB({ next: 'a-char' });
+    const before = fake.requests.length;
+    expect(await peekHead(ID, SETTINGS, known())).toEqual({ kind: 'head', commit, file: headAt() });
+    const sent = fake.requests.slice(before);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((r) => r.method === 'GET')).toBe(true);
+    expect(localStorage.getItem(SHARE_KEY_PREFIX + ID)).toBe(record);
+    expect(await rows()).toBe(stored);
+  });
+
+  it('keeps a head of another format as its ForeignHead', async () => {
+    const commit = pushFromB({ format: 2 } as unknown as Partial<HeadFile>);
+    expect(await peekHead(ID, SETTINGS, known())).toEqual({ kind: 'head', commit, file: { format: 2, by: 'device-b', turn: null } });
+  });
+
+  it('refuses a head of another campaign, and one that fails its checks', async () => {
+    pushFromB({ campaignId: 'b-camp' });
+    await expect(peekHead(ID, SETTINGS, known())).rejects.toBeInstanceOf(UnreadableShare);
+    fake.push(BRANCH, { [HEAD_PATH]: '{"format":1}' });
+    await expect(peekHead(ID, SETTINGS, known())).rejects.toBeInstanceOf(UnreadableShare);
+  });
+
+  it('finds no branch once it is deleted', async () => {
+    fake.setHead(BRANCH, null);
+    expect(await peekHead(ID, SETTINGS, known())).toEqual({ kind: 'none' });
+  });
+
+  it("gives GitHub's refusal of the token as a ShareHttpError", async () => {
+    fake.failNext(/^GET .*\/commits\/party-a-camp$/, { status: 401 });
+    const error = await peekHead(ID, SETTINGS, known()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ShareHttpError);
+    expect((error as ShareHttpError).failure).toBe('token');
+  });
+
+  it("rejects with the abort's reason, and sends nothing", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Home was left.', 'AbortError');
+    controller.abort(reason);
+    const before = fake.requests.length;
+    await expect(peekHead(ID, SETTINGS, known(), controller.signal)).rejects.toBe(reason);
+    expect(fake.requests).toHaveLength(before);
   });
 });
 

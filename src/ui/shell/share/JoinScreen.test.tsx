@@ -3,16 +3,17 @@
  * the disabled Join, a campaign of this device's own, the repository-switch warning, the seat picker's replace dialog
  * and claimSeat, and Build during a session. This device is 'device-c'; invented owners and fake tokens only.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '@/state/settingsStore';
 import type { BookCheck, HeadFile, JoinPreview } from '@/storage';
 import { cantSeeSharedRepo, JOIN_READ_ONLY_ERROR, JOIN_TOKEN_ERROR } from '@/storage/githubSync';
+import { ownCopyOpen, ownCopyRefusal } from '@/storage/party/share';
 import { writeShare } from '@/storage/party/shareState';
 import { sharedHead, shareRecord } from '@/test/fixtures';
 import { autoCleanup, installDialogPolyfill, renderRoute } from '../testUtils';
-import { JoinScreen } from './JoinScreen';
+import { JoinScreen, ownCopyNote } from './JoinScreen';
 import { tokenLink } from './joinLink';
 
 const mocks = vi.hoisted(() => ({ joinPreview: vi.fn(), completeJoin: vi.fn(), claimSeat: vi.fn() }));
@@ -158,14 +159,87 @@ describe('JoinScreen', () => {
     expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled();
   });
 
-  it("refuses a campaign this device has as one of its own, in an alert, with Join disabled", async () => {
+  it("asks before replacing this device's own copy, then joins over it", async () => {
+    const user = userEvent.setup();
+    renderJoin();
+    const result = preview({ existing: 'solo', localName: 'The Drowned Lantern (my copy)' });
+    await lookUp(user, result);
+    const note = ownCopyNote('The Drowned Lantern (my copy)');
+    expect(note).toBe(
+      "This device already has “The Drowned Lantern (my copy)” as a campaign of its own. Joining deletes this device's copy (its heroes, sessions, journal and log) and stores the shared copy in its place. This can't be undone: to keep your copy, export it or duplicate it on the Home page first. The pictures of your copy stay in this device's Gallery until you remove the campaign.",
+    );
+    expect(screen.getByText(note)).toBeInTheDocument();
+    const consent = screen.getByRole('checkbox', { name: "Replace this device's copy" });
+    expect(consent).toHaveAccessibleDescription(note);
+    expect(consent).not.toBeChecked();
+    expect(screen.getByRole('group', { name: 'Which hero do you play on this device?' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await user.click(screen.getByRole('radio', { name: /Play Linnet Corbie here/ }));
+    const joinButton = screen.getByRole('button', { name: 'Join' });
+    expect(joinButton).toBeDisabled();
+    act(() => consent.focus());
+    await user.keyboard(' ');
+    expect(consent).toBeChecked();
+    expect(joinButton).toBeEnabled();
+    await user.click(joinButton);
+    expect(await screen.findByTestId('location')).toHaveTextContent('/play/camp-1');
+    expect(mocks.completeJoin).toHaveBeenCalledWith(result, { replaceOwn: true });
+    expect(mocks.claimSeat).toHaveBeenCalledWith('camp-1', { hero: 'char-2', replace: false });
+  });
+
+  it('keeps Join on with the words of a replace that failed', async () => {
+    const words = ownCopyOpen('The Drowned Lantern (my copy)');
+    mocks.completeJoin.mockRejectedValueOnce(new Error(words));
     const user = userEvent.setup();
     renderJoin();
     await lookUp(user, preview({ existing: 'solo', localName: 'The Drowned Lantern (my copy)' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      "This device already has “The Drowned Lantern (my copy)” as a campaign of its own, so it can't join the shared copy. Delete “The Drowned Lantern (my copy)” on the Home page first (export it first if you want to keep a copy), then open the join link again.",
-    );
-    expect(screen.queryByRole('radiogroup')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: /Play Linnet Corbie here/ }));
+    await user.click(screen.getByRole('checkbox', { name: "Replace this device's copy" }));
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled();
+    expect(screen.getByRole('checkbox', { name: "Replace this device's copy" })).toBeChecked();
+    expect(mocks.claimSeat).not.toHaveBeenCalled();
+  });
+
+  it('drops the consent once the copy is replaced, and a retry takes the seat without joining again', async () => {
+    mocks.claimSeat.mockRejectedValueOnce(new Error('The DM is answering right now. Try again when that answer arrives.'));
+    const user = userEvent.setup();
+    renderJoin();
+    await lookUp(user, preview({ existing: 'solo', localName: 'The Drowned Lantern (my copy)' }));
+    await user.click(screen.getByRole('radio', { name: /Play Linnet Corbie here/ }));
+    await user.click(screen.getByRole('checkbox', { name: "Replace this device's copy" }));
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The DM is answering right now. Try again when that answer arrives.');
+    expect(screen.queryByRole('checkbox', { name: "Replace this device's copy" })).toBeNull();
+    expect(screen.queryByText(ownCopyNote('The Drowned Lantern (my copy)'))).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(await screen.findByTestId('location')).toHaveTextContent('/play/camp-1');
+    expect(mocks.completeJoin).toHaveBeenCalledTimes(1);
+    expect(mocks.claimSeat).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks afresh when a new lookup finds an own copy that Join refused', async () => {
+    mocks.completeJoin.mockRejectedValueOnce(new Error(ownCopyRefusal('My Lantern')));
+    const user = userEvent.setup();
+    renderJoin();
+    const result = preview();
+    await lookUp(user, result);
+    await user.click(screen.getByRole('radio', { name: /Play Linnet Corbie here/ }));
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(ownCopyRefusal('My Lantern'));
+    expect(mocks.completeJoin).toHaveBeenCalledWith(result);
+
+    // The same commit, now with this device's own copy.
+    mocks.joinPreview.mockResolvedValueOnce(preview({ existing: 'solo', localName: 'My Lantern' }));
+    await user.click(screen.getByRole('button', { name: 'Look up the campaign' }));
+    const consent = await screen.findByRole('checkbox', { name: "Replace this device's copy" });
+    expect(consent).not.toBeChecked();
+    expect(consent).toHaveAccessibleDescription(ownCopyNote('My Lantern'));
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled();
   });
 

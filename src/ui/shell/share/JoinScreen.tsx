@@ -6,11 +6,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, Search, Users } from 'lucide-react';
+import { cn } from '@/lib/cn';
 import { claimSeat } from '@/state/shareStore';
 import { useSettings } from '@/state/settingsStore';
-import { completeJoin, deviceId, joinPreview, ownCopyRefusal, type BookCheck, type JoinPreview } from '@/storage';
+import { completeJoin, deviceId, joinPreview, type BookCheck, type JoinPreview } from '@/storage';
 import { OptionCards } from '@/ui/components/OptionCards';
 import { Button, Card, Dialog, Field, Input } from '@/ui/components/ui';
+import { TOUCH } from '@/ui/library/structure/touch';
 import { errorMessage } from '../format';
 import { Page, PageHeader, useDocumentTitle } from '../Page';
 import { joinPartsOf, parseJoinLink, type JoinParts } from './joinLink';
@@ -37,6 +39,16 @@ const PLACE_WORDS: Record<HeroPlace, string> = {
   other: 'played on the other device',
   none: 'not played on any device yet',
 };
+
+/** What Join says about this device's own copy before replacing it (extras E4). */
+export function ownCopyNote(name: string): string {
+  return (
+    `This device already has “${name}” as a campaign of its own. Joining deletes this device's copy (its heroes, ` +
+    "sessions, journal and log) and stores the shared copy in its place. This can't be undone: to keep your copy, " +
+    "export it or duplicate it on the Home page first. The pictures of your copy stay in this device's Gallery " +
+    'until you remove the campaign.'
+  );
+}
 
 export function bookRow({ book, state }: BookCheck): string {
   if (state === 'here') return `“${book.title}” · on this device`;
@@ -172,8 +184,13 @@ function JoinCampaign({ parts, takeFocus }: { parts: JoinParts; takeFocus: boole
         </div>
       </Card>
       {preview && (
-        // A newer head starts the choice afresh (its seats may have changed).
-        <JoinPreviewView key={preview.commit} preview={preview} checking={looking} onCheckAgain={() => void lookUp()} />
+        // A newer head starts the choice afresh (its seats may have changed), and so does an own copy found since.
+        <JoinPreviewView
+          key={`${preview.commit}:${preview.existing}`}
+          preview={preview}
+          checking={looking}
+          onCheckAgain={() => void lookUp()}
+        />
       )}
     </div>
   );
@@ -190,6 +207,7 @@ function JoinPreviewView({
 }) {
   const navigate = useNavigate();
   const me = deviceId();
+  const noteId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   // A hero played on the other device, waiting for "Play … here instead?".
@@ -198,6 +216,8 @@ function JoinPreviewView({
   const [joinFailure, setJoinFailure] = useState<string | null>(null);
   // The shared copy stored by this page already (a seat that failed after it can be tried again).
   const [joinedId, setJoinedId] = useState<string | null>(null);
+  // Consent to replace this device's own copy of the campaign (extras E4).
+  const [replaceOwn, setReplaceOwn] = useState(false);
   const { file } = preview;
   const own = preview.existing === 'solo';
   const booksMissing = preview.books.some((check) => check.state !== 'here');
@@ -226,7 +246,10 @@ function JoinPreviewView({
     setJoining(true);
     setJoinFailure(null);
     try {
-      const campaignId = preview.existing === 'shared' ? file.campaignId : (joinedId ?? (await completeJoin(preview)));
+      const campaignId =
+        preview.existing === 'shared'
+          ? file.campaignId
+          : (joinedId ?? (await (own ? completeJoin(preview, { replaceOwn: true }) : completeJoin(preview))));
       setJoinedId(campaignId);
       if (choice.kind === 'build') {
         navigate(`/campaign/${campaignId}/character?seat=2&join=1`);
@@ -241,7 +264,7 @@ function JoinPreviewView({
   };
 
   const value = choice === null ? '' : choice.kind === 'build' ? BUILD : choice.hero;
-  const ready = choice !== null && !own && !booksMissing && !(choice.kind === 'build' && live);
+  const ready = choice !== null && (!own || replaceOwn || joinedId !== null) && !booksMissing && !(choice.kind === 'build' && live);
 
   return (
     <Card className="flex flex-col gap-5 p-4 sm:p-6">
@@ -288,39 +311,47 @@ function JoinPreviewView({
         </div>
       )}
 
-      {own ? (
-        <p role="alert" className="text-sm text-danger">
-          {ownCopyRefusal(preview.localName ?? file.name)}
-        </p>
-      ) : (
-        <>
-          {preview.existing === 'shared' && (
-            <p className="text-sm">You've joined this campaign on this device. Pick the hero you play here.</p>
-          )}
-          <OptionCards
-            legend="Which hero do you play on this device?"
-            value={value}
-            onChange={pick}
-            options={[
-              ...file.heroes.map((hero) => ({
-                value: hero.id,
-                label: `Play ${hero.name} here`,
-                description: placeOf(preview, hero.id, me) === 'other' ? `${hero.name} is played on the other device.` : undefined,
-              })),
-              ...(canBuild
-                ? [
-                    {
-                      value: BUILD,
-                      label: 'Build a new hero',
-                      disabled: live,
-                      description: live ? 'Wait for the session to end: a new hero joins between sessions.' : undefined,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </>
+      {/* An own copy not yet replaced: Join asks first (extras E4). */}
+      {own && joinedId === null && (
+        <div className="flex flex-col gap-3 rounded-xl border border-gold/30 bg-gold-soft/40 px-3 py-3 text-sm">
+          <p id={noteId}>{ownCopyNote(preview.localName ?? file.name)}</p>
+          <label className={cn('flex cursor-pointer items-start gap-2.5 font-medium max-sm:items-center pointer-coarse:items-center', TOUCH)}>
+            <input
+              type="checkbox"
+              checked={replaceOwn}
+              onChange={(e) => setReplaceOwn(e.target.checked)}
+              aria-describedby={noteId}
+              className="mt-0.5 size-4 accent-[var(--accent)]"
+            />
+            <span>Replace this device's copy</span>
+          </label>
+        </div>
       )}
+      {preview.existing === 'shared' && (
+        <p className="text-sm">You've joined this campaign on this device. Pick the hero you play here.</p>
+      )}
+      <OptionCards
+        legend="Which hero do you play on this device?"
+        value={value}
+        onChange={pick}
+        options={[
+          ...file.heroes.map((hero) => ({
+            value: hero.id,
+            label: `Play ${hero.name} here`,
+            description: placeOf(preview, hero.id, me) === 'other' ? `${hero.name} is played on the other device.` : undefined,
+          })),
+          ...(canBuild
+            ? [
+                {
+                  value: BUILD,
+                  label: 'Build a new hero',
+                  disabled: live,
+                  description: live ? 'Wait for the session to end: a new hero joins between sessions.' : undefined,
+                },
+              ]
+            : []),
+        ]}
+      />
 
       {joinFailure && (
         <p role="alert" className="text-sm text-danger">

@@ -19,6 +19,7 @@ import { useTableView } from './table';
 import { awayHero, heroesHere, type StatusAction, type TableStatusLine } from './tableStatus';
 import { TakeOverDialog } from './TakeOverDialog';
 import { TokenDialog } from './TokenDialog';
+import { useMoveTitle } from './useMoveTitle';
 import { useTableStatus } from './useTableStatus';
 
 const TONES: Record<TableStatusLine['tone'], string> = {
@@ -37,6 +38,10 @@ export function TableStatus() {
   // The turn "Answer here instead…" was pressed for: its dialog goes with that turn, so a later turn needs a new press.
   const [takeOverFor, setTakeOverFor] = useState<HeadTurn | null>(null);
   const [removing, setRemoving] = useState<RemoveTarget | null>(null);
+  // While this tab is hidden, its title says when the move is this device's or the DM here waits for this player's
+  // roll or answer (extras E1).
+  const waitsHere = useGame((s) => s.dm.phase === 'waiting-player');
+  useMoveTitle(waitsHere ? 'move' : (status?.yours ?? null));
   if (!view || !campaignId) return null;
   const record = view.record;
   const turn = record?.file.turn ?? null;

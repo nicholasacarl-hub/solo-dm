@@ -7,9 +7,10 @@ import { heroIds, heroName } from '@/engine/party';
 import { APP_BUILD, compareBuilds } from '@/lib/build';
 import { nameKey } from '@/lib/id';
 import { MODELS, type AppSettings, type Campaign, type Character, type LogEntry, type Session, type SharedRepoSettings, type TranscriptMessage } from '@/types';
-import { assertCampaignNotOpenElsewhere } from '../campaignLock';
+import { deleteCampaignData } from '../campaignData';
+import { assertCampaignNotOpenElsewhere, isCampaignOpenElsewhere } from '../campaignLock';
 import { deleteCampaign, getCampaign } from '../campaigns';
-import { db } from '../db';
+import { campaignTables, db } from '../db';
 import { emitCampaignChange } from '../events';
 import { GithubSyncError, cantSeeSharedRepo, openSharedRepo, sharedRepoWords, JOIN_TOKEN_ERROR } from '../githubSync';
 import { redactCopiedImports } from '../redact';
@@ -162,7 +163,7 @@ function sessionIdOf(name: string): string {
 }
 
 /** The run of a head that this build can't apply: another format, or an older or unordered build (A2). */
-function needsReload(file: HeadFile | ForeignHead): boolean {
+export function needsReload(file: HeadFile | ForeignHead): boolean {
   if (file.format !== 1) return true;
   const order = compareBuilds(APP_BUILD, (file as HeadFile).app);
   return order === 'this-older' || order === 'mismatch';
@@ -508,6 +509,45 @@ export async function pullHead(ctx: ShareContext, signal?: AbortSignal): Promise
   return { kind: 'new', commit: polled, file };
 }
 
+/** What a look at a shared campaign's head found (the Home card, extras E1). */
+export type Peek =
+  /** No token on this device for the campaign's repository: nothing was sent. */
+  | { kind: 'noRepo' }
+  /** The branch is still at `known`. */
+  | { kind: 'same' }
+  /** The campaign isn't shared here any more, or this token sees no such branch (GitHub's 404 or 422). */
+  | { kind: 'none' }
+  | { kind: 'head'; commit: string; file: HeadFile | ForeignHead };
+
+const OTHER_CAMPAIGN = "The branch's head.json belongs to another campaign.";
+
+/**
+ * A read-only look at a shared campaign's newest head for its Home card (extras E1): a conditional poll against
+ * `known`, then head.json when the branch moved, checked like every file read from GitHub. GETs only: it never
+ * decides a pending commit, writes the record or IndexedDB, or applies anything (the table does that). Throws
+ * ShareHttpError (offline, token, access, rate, server), UnreadableShare (a damaged record, a head that fails its
+ * checks or names another campaign) or the caller's abort.
+ */
+export async function peekHead(
+  campaignId: string,
+  settings: Parameters<typeof openShare>[1],
+  known: string,
+  signal?: AbortSignal,
+): Promise<Peek> {
+  const opened = openShare(campaignId, settings);
+  if (!opened) return { kind: 'none' };
+  if ('problem' in opened) return { kind: 'noRepo' };
+  const { repo, record } = opened.ctx;
+  const polled = await pollHead(repo, record.branch, known, signal);
+  if (polled === 'same') return { kind: 'same' };
+  if (polled === null) return { kind: 'none' };
+  const text = await readFileAt(repo, polled, HEAD_PATH, signal);
+  if (text === null) throw new UnreadableShare(MISSING_FILE);
+  const file = parseHead(text);
+  if (file.format === 1 && (file as HeadFile).campaignId !== campaignId) throw new UnreadableShare(OTHER_CAMPAIGN);
+  return { kind: 'head', commit: polled, file };
+}
+
 export type Fetched =
   | { kind: 'update'; update: RemoteUpdate | null; commit: string; tree: string; file: HeadFile }
   | { kind: 'reload'; turn: { device: string; kind: string } | null }
@@ -801,7 +841,7 @@ export interface JoinPreview {
   books: BookCheck[];
   /** This device already has the campaign: as a shared one, as one of its own, or not at all. */
   existing: 'shared' | 'solo' | 'none';
-  /** With `existing` 'solo': the name of this device's own copy, which Join's refusal names (C3); else null. */
+  /** With `existing` 'solo': the name of this device's own copy, which Join's consent names (extras E4); else null. */
   localName: string | null;
 }
 
@@ -842,12 +882,14 @@ export async function joinPreview(repo: SharedRepoSettings, branch: string): Pro
   }
 }
 
-/** Join's words when this device has the campaign as one of its own (C3's alert; completeJoin throws them). */
+/** completeJoin's refusal for an own copy Join didn't consent to replace: one that appeared since the lookup (E4). */
 export function ownCopyRefusal(name: string): string {
-  return (
-    `This device already has “${name}” as a campaign of its own, so it can't join the shared copy. Delete “${name}” on ` +
-    'the Home page first (export it first if you want to keep a copy), then open the join link again.'
-  );
+  return `This device has “${name}” as a campaign of its own, so the shared copy wasn't stored. Look up the campaign again to replace it.`;
+}
+
+/** completeJoin's refusal while another tab plays the own copy that Join would replace (extras E4). */
+export function ownCopyOpen(name: string): string {
+  return `“${name}” is open at the table in another tab or window. Close that tab, then press Join again.`;
 }
 
 /** The books a join can't do without, named. */
@@ -855,10 +897,16 @@ function missingBooksWords(titles: readonly string[]): string {
   return `This device is missing books the shared campaign uses: ${titles.map((title) => `“${title}”`).join(', ')}.`;
 }
 
-/** Download, restore, validate and store the shared copy, with the record's `seat` null. Returns the campaign id. */
-export async function completeJoin(preview: JoinPreview): Promise<string> {
+/**
+ * Download, restore, validate and store the shared copy, with the record's `seat` null. Returns the campaign id.
+ * `replaceOwn`: Join's consent to replace this device's own copy, the one the lookup named (extras E4).
+ */
+export async function completeJoin(preview: JoinPreview, opts: { replaceOwn?: boolean } = {}): Promise<string> {
   const campaignId = preview.file.campaignId;
-  if (preview.existing === 'solo') throw new Error(ownCopyRefusal(preview.localName ?? preview.file.name));
+  // Consent covers the copy the lookup named: without it, or for a copy that appeared since, nothing is stored.
+  const replaceOwn = opts.replaceOwn === true && preview.existing === 'solo';
+  const ownName = preview.localName ?? preview.file.name;
+  if (preview.existing === 'solo' && !replaceOwn) throw new Error(ownCopyRefusal(ownName));
   const r = repoRef(preview.repo);
   let books: readonly SharedBook[] = preview.file.books;
   try {
@@ -876,10 +924,19 @@ export async function completeJoin(preview: JoinPreview): Promise<string> {
       transcripts.push({ sessionId: file.live.sessionId, keepUpTo: 0, files });
     }
     const knownSessions = [...file.sessions.map(sessionIdOf), ...(file.live ? [file.live.sessionId] : [])];
-    // Never over a campaign of this device's own (an import or a Sync since the preview).
-    const local = await getCampaign(campaignId);
-    if (local && !isSharedCampaign(campaignId)) throw new Error(ownCopyRefusal(local.name));
-    await applyRemote(campaignId, { scope, transcripts, sessions, knownSessions });
+    // A tab playing the own copy would write it back. Checked before the transaction, which waits on IndexedDB only.
+    if (replaceOwn && (await isCampaignOpenElsewhere(campaignId))) throw new Error(ownCopyOpen(ownName));
+    const stored = await db.transaction('rw', campaignTables(), async () => {
+      const local = await getCampaign(campaignId);
+      const own = local !== undefined && !isSharedCampaign(campaignId);
+      // Never over a campaign of this device's own without consent (an import or a Sync since the lookup).
+      if (own && !replaceOwn) throw new Error(ownCopyRefusal(local.name));
+      // Every row of the own copy goes first, so the rows are a fresh join's (its pictures stay, as an import's do).
+      if (own) await deleteCampaignData(campaignId);
+      await applyRemote(campaignId, { scope, transcripts, sessions, knownSessions });
+      return { replaced: own, sharedSeq: file.live ? await transcriptEnd(file.live.sessionId) : 0 };
+    });
+    // The record after the rows, as batch 2 writes it: written first, a failed transaction would publish the own copy.
     writeShare(campaignId, {
       owner: r.owner,
       repo: r.repo,
@@ -888,7 +945,7 @@ export async function completeJoin(preview: JoinPreview): Promise<string> {
       head: commit,
       tree,
       file,
-      sharedSeq: file.live ? await transcriptEnd(file.live.sessionId) : 0,
+      sharedSeq: stored.sharedSeq,
       trimFrom: null,
       dirty: 0,
       pending: null,
@@ -896,6 +953,8 @@ export async function completeJoin(preview: JoinPreview): Promise<string> {
       reload: false,
       turnSeenAt: file.turn ? Date.now() : null,
     });
+    // Tabs that had the own copy loaded (the builder, Home) show the shared one.
+    if (stored.replaced) emitCampaignChange({ type: 'replaced', campaignId });
     return campaignId;
   } catch (error) {
     if (error instanceof MissingBooks) {

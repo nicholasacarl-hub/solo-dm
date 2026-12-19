@@ -1,14 +1,15 @@
 /**
- * A save-slot card on the Home screen. A shared campaign's card names its repository, and its Delete removes the
- * campaign from this device only.
+ * A save-slot card on the Home screen. A shared campaign's card names its repository and says whose move it is
+ * (extras E1), and its Delete removes the campaign from this device only.
  */
 import { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Clock, Copy, Download, Loader2, Play, ScrollText, Share2, Trash2, UserPlus, Users } from 'lucide-react';
 import { awaitingSecondHero } from '@/engine/party';
+import { cn } from '@/lib/cn';
 import { useGame } from '@/state/gameStore';
 import { downloadCampaign, duplicateCampaign, type CampaignSummary, type ExportReport } from '@/storage';
-import { Badge, IconButton } from '@/ui/components/ui';
+import { Badge, Button, IconButton } from '@/ui/components/ui';
 import { ButtonLink } from '@/ui/components/ButtonLink';
 import { portraitDisplay } from '@/ui/components/portrait';
 import { toast } from '@/ui/components/toast';
@@ -17,6 +18,7 @@ import { characterLine, errorMessage, formatRelativeTime, plural } from './forma
 import { askToKeepSaves } from './persistentStorage';
 import { RemoveSharedDialog } from './share/RemoveSharedDialog';
 import { campaignShare } from './share/shareInfo';
+import { useCardStatus } from './share/useCardStatus';
 
 /**
  * The toast after an export (spec §7.3): "Saved “The Drowned Lantern”. Text from “The Gloamwood Almanac”
@@ -58,6 +60,9 @@ function unloadIfLoaded(campaignId: string): void {
   }
 }
 
+/** The status line's colour by its tone (extras E1). */
+const STATUS_TONES = { yours: 'font-medium text-success', attention: 'text-gold', quiet: 'text-muted' } as const;
+
 export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; onDelete: () => void }) {
   const titleId = useId();
   const navigate = useNavigate();
@@ -71,6 +76,9 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
   // This device's own record (no request): shared campaigns name their repository; a damaged record says "Shared".
   const share = campaignShare(campaign.id);
   const shared = share.kind !== 'none';
+  // A shared campaign's status: this device's record, then a look at GitHub (extras E1); null for any other card.
+  const status = useCardStatus(campaign.id, share.kind === 'shared' ? share.record : null);
+  const statusId = useId();
   const removeTarget = useMemo(() => (removing ? { id: campaign.id, name: campaign.name } : null), [removing, campaign.id, campaign.name]);
 
   const run = async (kind: 'duplicate' | 'export') => {
@@ -115,6 +123,20 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
             {campaign.status === 'setup' && <Badge tone="accent">Setting up</Badge>}
             {campaign.status === 'archived' && <Badge>Archived</Badge>}
           </div>
+          {status && (
+            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              {/* A live region: a look that changes the line is read out with the campaign's name. */}
+              <p role="status" className={cn('min-w-0 [overflow-wrap:anywhere]', STATUS_TONES[status.tone])}>
+                <span className="sr-only">{`${campaign.name}: `}</span>
+                <span id={statusId}>{status.text}</span>
+              </p>
+              {status.reload && (
+                <Button size="sm" onClick={() => window.location.reload()}>
+                  Reload to update
+                </Button>
+              )}
+            </div>
+          )}
           <p className="mt-1 flex min-w-0 items-start gap-1.5 text-sm text-muted">
             {character && <Portrait portrait={character.portrait} />}
             <span className="line-clamp-2 min-w-0">{character ? characterLine(character) : 'No character yet'}</span>
@@ -125,7 +147,7 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
               <span className="line-clamp-2 min-w-0">{characterLine(hero)}</span>
             </p>
           ))}
-          {character && waiting && (
+          {character && waiting && !status && (
             <p className="mt-1 flex min-w-0 items-start gap-1.5 text-sm text-muted">
               <span className="line-clamp-2 min-w-0">Second hero not built yet</span>
             </p>
@@ -157,6 +179,7 @@ export function CampaignCard({ summary, onDelete }: { summary: CampaignSummary; 
           variant="primary"
           size="sm"
           aria-label={`Continue ${campaign.name}`}
+          aria-describedby={status ? statusId : undefined}
           icon={<Play className="size-3.5" aria-hidden />}
           onClick={askToKeepSaves}
         >
