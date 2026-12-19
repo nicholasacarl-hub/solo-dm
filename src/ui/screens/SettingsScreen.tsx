@@ -1,4 +1,7 @@
-/** Route: #/settings — everything stored in this browser: API key, DM, illustrations, appearance, saves, cloud saves. */
+/**
+ * Route: #/settings — everything stored in this browser: API key, DM, illustrations, appearance, saves, cloud saves
+ * and, once this device shares a campaign, the shared repository's token.
+ */
 import { useLocation } from 'react-router';
 import { Cloud, HardDrive, Image, KeyRound, Palette, Sparkles, TriangleAlert, WandSparkles } from 'lucide-react';
 import { ErrorBoundary } from '@/ui/components/ErrorBoundary';
@@ -10,6 +13,7 @@ import { DmSettings } from '@/ui/shell/settings/DmSettings';
 import { GithubSettings } from '@/ui/shell/settings/GithubSettings';
 import { IllustrationSettings } from '@/ui/shell/settings/IllustrationSettings';
 import { SettingsSection } from '@/ui/shell/settings/SettingsSection';
+import { SharedSettingsSection } from '@/ui/shell/settings/SharedSettings';
 import { StorageSettings } from '@/ui/shell/settings/StorageSettings';
 
 function wantsKeyFocus(state: unknown): boolean {
@@ -53,6 +57,7 @@ export function SettingsScreen() {
             <GithubSettings />
           </ErrorBoundary>
         </SettingsSection>
+        <SharedSettingsSection />
         <SettingsSection id="danger" title="Danger zone" icon={TriangleAlert} tone="danger">
           <DangerZone />
         </SettingsSection>

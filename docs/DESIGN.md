@@ -398,6 +398,25 @@ shared: the marker is the device's share record (localStorage `solo-dm:party:<id
 - **A hero not played here.** Rolls and Hit Point Dice for the other device's hero are made by the app (the DM is
   told so); that hero's death saving throws and level-ups wait for a message from that hero's player ("Level up ready"
   on that device). Both here lets one device play both heroes for a while.
+- **At a glance.** A shared campaign's Home card says whose move it is, from this device's record or a look at the
+  branch's head, whichever is newer: a conditional poll, then `head.json` when the branch moved (GETs only, checked
+  like every file; never stored, and it never decides a commit or applies anything), when Home opens, the window gets
+  focus or the tab comes back, at most every 30 s per campaign. It also says when Solo DM was updated on the other
+  device, when the DM is busy there, when this device has no hero yet or waits for the second hero, when a move of
+  this device's hasn't been sent, and when it can't look (no token here, no branch this token can see, a refused
+  token, an unreadable head). A table open in a hidden tab starts the tab's title with "(Your move) " or
+  "(Your turn) " while the move is this device's, or while the DM here waits for this player's roll or answer.
+- **New since you last played.** Each device keeps the newest log entry its player has seen (localStorage
+  `solo-dm:log-seen:<id>`, never published): kept when a write of this device's lands while the page is visible, and
+  when the page is hidden, shown again or closed or the table closes, unless new entries are still waiting. When the
+  table's first look is done, and when a move or an edit of the other device has just been shown, a divider sits
+  before the first newer entry and the log scrolls to it (reaching back up to 1,000 entries); taking the turn
+  clears it.
+- **Settings → Shared campaigns** (once this device shares): the repository this device plays from (Share and Join
+  set it), this device's token for it with Save (it saves, then checks the repository) and Check the repository, and
+  the shared campaigns on this device. Joining a campaign the device has as one of its own asks first ("Replace this
+  device's copy"), then deletes that copy and stores the shared one in one transaction, after checking that no other
+  tab plays it; its pictures stay.
 - **Left out for now**: pictures (off in shared campaigns), notifications, more than two players, battle maps with
   two heroes. Sync (cloud saves) leaves shared campaigns alone.
 
@@ -848,9 +867,9 @@ Wait for nightfall
 Screens (hash routing, so GitHub Pages refreshes work):
 
 - `#/` **Save slots** — campaign cards (cover emoji/color, name, character name · species · class
-  level, last played, session count). Actions: Continue, New campaign, Duplicate, Export, Delete,
-  Import save file. First run shows a welcome card explaining the API key and a "Try the demo DM"
-  option (mock mode).
+  level, last played, session count; a shared campaign's card says whose move it is). Actions: Continue, New
+  campaign, Duplicate, Export, Delete, Import save file. First run shows a welcome card explaining the API key and a
+  "Try the demo DM" option (mock mode).
 - `#/new` **New campaign** — a short wizard: (1) Premise & tone (pitch textarea, tone presets,
   setting notes, or "Surprise me"), (2) Table rules (rules fidelity, homebrew freedom, difficulty,
   narration length, roll mode, milestone vs XP, show DM rolls), (3) Safety (lines & veils with
@@ -893,7 +912,8 @@ Screens (hash routing, so GitHub Pages refreshes work):
 - `#/settings` **Settings** — API key (test button, remember toggle, link to console.anthropic.com),
   model, effort, thinking display, cache TTL, session soft limit, illustrations (OpenAI key, when the
   DM may paint, model, quality, pictures stored on this device), theme, narration font & size, dice
-  animations, demo mode, GitHub cloud saves (token, owner/repo, test, sync now), danger zone.
+  animations, demo mode, GitHub cloud saves (token, owner/repo, test, sync now), shared campaigns (once this device
+  shares: the repository, its token, the list), danger zone.
 
 Visual system (see src/index.css): dark "candlelit table" (ink-blue night, ember accent) and light
 "vellum". Meaningful accent colors: ember = primary action, crimson = harm, verdant = healing/success,

@@ -111,6 +111,17 @@ export function SessionDivider({ entry }: { entry: SessionLogEntry }) {
   );
 }
 
+/** "New since you last played" (extras E2): where the player left off at a shared table. A heading. */
+export function NewSinceDivider() {
+  return (
+    <div data-new-since="" className="mt-8 flex items-center gap-3 py-1 text-accent first:mt-0">
+      <span className="h-px flex-1 bg-accent/40" aria-hidden />
+      <h2 className="font-display text-xs font-semibold tracking-[0.22em] uppercase">New since you last played</h2>
+      <span className="h-px flex-1 bg-accent/40" aria-hidden />
+    </div>
+  );
+}
+
 export function RecapCard({ entry }: { entry: RecapLogEntry }) {
   const serif = useSettings((s) => s.narrationFont === 'serif');
   return (

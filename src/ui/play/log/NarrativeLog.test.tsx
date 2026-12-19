@@ -10,6 +10,7 @@ import type { HeadTurn } from '@/storage/party/format';
 import { sampleLog, sampleParty, samplePartyCampaign, sharedHead, shareRecord } from '@/test/fixtures';
 import type { LogEntry, TranscriptMessage } from '@/types';
 import { usePlayView } from '../playView';
+import { useNewSince } from '../share/newSince';
 import { sampleHomebrew } from '../testing/fakeGame';
 import { resetDmMock } from '../testing/dmMock';
 import { seedGame, seedShared } from '../testing/seed';
@@ -474,5 +475,96 @@ describe('NarrativeLog at a shared table (C5)', () => {
     render(<NarrativeLog />);
     expect(screen.getByRole('group', { name: 'Suggested actions' })).toBeInTheDocument();
     expect(screen.queryByText(/chooses on the other device/)).not.toBeInTheDocument();
+  });
+});
+
+describe('"New since you last played" (extras E2)', () => {
+  const WORDS = 'I sit beside Tam and ask what exactly he saw that night.';
+  const HEADING = { name: 'New since you last played' };
+  /** The divider before sampleLog()'s player entry (its third). */
+  const atPlayer = () => useNewSince.setState({ campaignId: 'camp-1', entryId: sampleLog()[2].id });
+
+  /** jsdom lays nothing out: the log element is 600 px tall unless a test says otherwise. */
+  function size(log: HTMLElement, clientHeight = 600) {
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: clientHeight });
+  }
+
+  /** The log element's own scrollTo, recorded. */
+  function stubScroll(log: HTMLElement) {
+    const scrollTo = vi.fn();
+    log.scrollTo = scrollTo as unknown as typeof log.scrollTo;
+    return scrollTo;
+  }
+
+  afterEach(() => {
+    useNewSince.setState({ campaignId: null, entryId: null });
+  });
+
+  it('is a heading right before the first new entry', () => {
+    atPlayer();
+    const { log } = renderLog();
+    const heading = within(log).getByRole('heading', HEADING);
+    const words = within(log).getByText(WORDS);
+    expect(heading.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.closest('[data-new-since]')?.nextElementSibling).toContainElement(words);
+    expect(within(log).getAllByRole('heading', HEADING)).toHaveLength(1);
+  });
+
+  it('takes the view to a divider that appears, once', () => {
+    const { log } = renderLog();
+    size(log);
+    const scrollTo = stubScroll(log);
+    act(atPlayer);
+    expect(within(log).getByRole('heading', HEADING)).toBeInTheDocument();
+    // jsdom's rectangles are zeros: 16 px above the divider is -16.
+    expect(scrollTo).toHaveBeenCalledOnce();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: -16 });
+
+    // The same divider through a re-render and a change of play tab: no second scroll.
+    act(() => usePlayView.getState().setMobileTab('sheet'));
+    act(() => usePlayView.getState().setMobileTab('story'));
+    act(() => useGame.setState({ dm: { phase: 'thinking', activity: null, error: null, retryable: false } }));
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a phone's hidden story panel to have a size, then scrolls once", () => {
+    act(() => usePlayView.getState().setMobileTab('sheet'));
+    const { log } = renderLog();
+    size(log, 0);
+    const scrollTo = stubScroll(log);
+    act(atPlayer);
+    expect(within(log).getByRole('heading', HEADING)).toBeInTheDocument();
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    size(log, 600);
+    act(() => usePlayView.getState().setMobileTab('story'));
+    expect(scrollTo).toHaveBeenCalledOnce();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: -16 });
+  });
+
+  it('reaches back to the divider; "Show earlier entries" shows the rest', async () => {
+    const user = userEvent.setup();
+    const many: LogEntry[] = Array.from({ length: 400 }, (_, i) => ({ ...meta, id: `p-${i}`, seq: i + 1, kind: 'player', text: `Step ${i}.` }));
+    useNewSince.setState({ campaignId: 'camp-1', entryId: 'p-100' });
+    const { log } = renderLog(many);
+    expect(within(log).getByText('Step 100.')).toBeInTheDocument();
+    expect(within(log).queryByText('Step 99.')).not.toBeInTheDocument();
+    await user.click(within(log).getByRole('button', { name: 'Show earlier entries (100)' }));
+    expect(within(log).queryByRole('button', { name: /Show earlier entries/ })).not.toBeInTheDocument();
+    expect(within(log).getByText('Step 0.')).toBeInTheDocument();
+  });
+
+  it("draws nothing for another campaign's divider: the same log as without one", () => {
+    useNewSince.setState({ campaignId: 'camp-9', entryId: sampleLog()[2].id });
+    const { log } = renderLog();
+    const other = log.innerHTML;
+    expect(within(log).queryByRole('heading', HEADING)).not.toBeInTheDocument();
+
+    // The same mounted log, with this campaign's divider and then none (keyed entries keep their ids).
+    act(atPlayer);
+    expect(within(log).getByRole('heading', HEADING)).toBeInTheDocument();
+    act(() => useNewSince.setState({ campaignId: null, entryId: null }));
+    expect(within(log).queryByRole('heading', HEADING)).not.toBeInTheDocument();
+    expect(log.innerHTML).toBe(other);
   });
 });
