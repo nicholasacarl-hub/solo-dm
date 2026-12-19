@@ -4,15 +4,17 @@
  * device is 'device-b' (Linnet Corbie). Invented owners and fake keys only.
  */
 import '../testing/setup';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useGame } from '@/state/gameStore';
+import { initialDmStatus, useGame } from '@/state/gameStore';
 import { useSettings } from '@/state/settingsStore';
 import { closeSharedTable, TurnRefusal, useShare, type ShareView } from '@/state/shareStore';
 import type { HeadTurn } from '@/storage/party/format';
 import { sampleParty, samplePartyCampaign, sharedHead, shareRecord } from '@/test/fixtures';
+import type { DmLogEntry } from '@/types';
 import { toast } from '@/ui/components/toast';
+import { setTitlePrefix } from '@/ui/shell/Page';
 import { renderRoute } from '@/ui/shell/testUtils';
 import { Composer } from '../composer/Composer';
 import { resetDmMock } from '../testing/dmMock';
@@ -174,6 +176,46 @@ describe('TableStatus', () => {
     const { user } = renderTable({ view: { problem: { kind: 'books', books: [] } } });
     await user.click(screen.getByRole('button', { name: 'Open the Library' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/library');
+  });
+});
+
+describe("the tab's title while the tab is hidden (extras E1)", () => {
+  /** The DM's narration that gives Mira Voss (played here) the move. */
+  const miraNext: DmLogEntry = {
+    id: 'log-dm-1',
+    campaignId: 'camp-1',
+    sessionId: 'sess-1',
+    seq: 1,
+    createdAt: 1,
+    kind: 'dm',
+    text: 'The door creaks.',
+    next: 'Mira Voss',
+  };
+
+  beforeEach(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  });
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(document, 'visibilityState');
+    setTitlePrefix('');
+  });
+
+  it('starts with "(Your move) " when the move is a hero played here', () => {
+    renderTable({ game: { log: [miraNext] } });
+    expect(lead()).toHaveTextContent(/^Your move$/);
+    expect(document.title).toMatch(/^\(Your move\) /);
+  });
+
+  it('says nothing while either of you can move', () => {
+    renderTable();
+    expect(lead()).toHaveTextContent(/^Either of you$/);
+    expect(document.title).not.toMatch(/^\(Your/);
+  });
+
+  it('starts with "(Your move) " while the DM here waits for this player', () => {
+    renderTable({ game: { dm: { ...initialDmStatus, phase: 'waiting-player' } } });
+    expect(document.title).toMatch(/^\(Your move\) /);
   });
 });
 

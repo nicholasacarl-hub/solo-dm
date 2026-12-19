@@ -324,4 +324,17 @@ describe('SettingsScreen', () => {
     await user.type(screen.getByLabelText('Type DELETE to confirm'), 'delete');
     expect(confirm).toBeDisabled();
   });
+
+  it('shows Shared campaigns, before the danger zone, only once this device shares (extras E3)', () => {
+    const first = renderSettings();
+    expect(screen.queryByRole('region', { name: 'Shared campaigns' })).not.toBeInTheDocument();
+    first.unmount();
+
+    useSettings.getState().setSharedRepo({ owner: 'lantern-keepers', repo: 'drowned-lantern', token: 'github_pat_TEST_ONLY' });
+    renderSettings();
+    const section = screen.getByRole('region', { name: 'Shared campaigns' });
+    expect(within(section).getByText('Repository: lantern-keepers/drowned-lantern')).toBeInTheDocument();
+    const ids = screen.getAllByRole('region').map((region) => region.getAttribute('id'));
+    expect(ids.slice(-3)).toEqual(['settings-section-github', 'settings-section-shared', 'settings-section-danger']);
+  });
 });

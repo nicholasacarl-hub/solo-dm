@@ -5,12 +5,17 @@ import type { DmLogEntry, LogEntry } from '@/types';
 import { EmptyState } from '@/ui/components/ui';
 import { isBusyPhase } from '../dmStatus';
 import { stripMarkdown } from '../format';
+import { usePlayView } from '../playView';
+import { useNewSince } from '../share/newSince';
 import { dmContextGaps } from './dmContext';
 import { LogEntryView } from './LogEntryView';
+import { NewSinceDivider } from './SimpleEntries';
 import { useStickToBottom } from './useStickToBottom';
 
 /** Entries rendered at first; "Show earlier" adds this many more. Keeps very long campaigns fast. */
 const PAGE_SIZE = 150;
+/** "New since you last played" reaches back at most this many entries. */
+const NEW_SINCE_REACH = 1_000;
 
 /** The DM entry whose choices are still current: the latest DM entry, if the player hasn't spoken since. */
 export function activeChoicesEntryId(log: LogEntry[]): string | null {
@@ -68,14 +73,20 @@ export function NarrativeLog() {
   const transcript = useGame((s) => s.transcript);
   const sessionId = useGame((s) => s.activeSession?.id ?? null);
   const busy = useGame((s) => isBusyPhase(s.dm.phase));
+  const campaignId = useGame((s) => s.campaignId);
+  // A shared table's divider (extras E2); always null for other campaigns.
+  const dividerId = useNewSince((s) => (s.campaignId !== null && s.campaignId === campaignId ? s.entryId : null));
+  const dividerAt = dividerId === null ? -1 : log.findIndex((entry) => entry.id === dividerId);
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const hiddenCount = Math.max(0, log.length - limit);
+  // The window reaches back to the divider, at most NEW_SINCE_REACH entries.
+  const windowSize = dividerAt < 0 ? limit : Math.max(limit, Math.min(NEW_SINCE_REACH, log.length - dividerAt));
+  const hiddenCount = Math.max(0, log.length - windowSize);
   const visible = hiddenCount > 0 ? log.slice(hiddenCount) : log;
   const choicesId = useMemo(() => activeChoicesEntryId(log), [log]);
   const errorId = useMemo(() => latestErrorEntryId(log), [log]);
   // What the DM missed: cut-off narration, and the player's words it hasn't answered yet.
   const gaps = useMemo(() => dmContextGaps(log, transcript, sessionId, busy), [log, transcript, sessionId, busy]);
-  const { scrollRef, contentRef, atBottom, onScroll, scrollToBottom } = useStickToBottom(log.length);
+  const { scrollRef, contentRef, atBottom, onScroll, scrollToBottom, scrollToElement } = useStickToBottom(log.length);
   const announcement = useFinishedNarrationAnnouncement(log);
 
   // The player just spoke: always bring their words (and the reply to come) into view.
@@ -84,6 +95,22 @@ export function NarrativeLog() {
   useLayoutEffect(() => {
     if (lastPlayerId) scrollToBottom();
   }, [lastPlayerId, scrollToBottom]);
+
+  // A divider that has just appeared takes the view to it, once per divider. A phone's story panel hidden behind
+  // another play tab has no size: the scroll waits until the panel is shown again (mobileTab).
+  const scrolledTo = useRef<string | null>(null);
+  const mobileTab = usePlayView((s) => s.mobileTab);
+  useLayoutEffect(() => {
+    if (dividerId === null) {
+      scrolledTo.current = null;
+      return;
+    }
+    if (scrolledTo.current === dividerId || !scrollRef.current?.clientHeight) return;
+    const divider = contentRef.current?.querySelector<HTMLElement>('[data-new-since]');
+    if (!divider) return;
+    scrolledTo.current = dividerId;
+    scrollToElement(divider);
+  }, [dividerId, windowSize, mobileTab, scrollRef, contentRef, scrollToElement]);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -101,7 +128,7 @@ export function NarrativeLog() {
             <div className="mb-6 flex justify-center">
               <button
                 type="button"
-                onClick={() => setLimit((n) => n + PAGE_SIZE)}
+                onClick={() => setLimit(windowSize + PAGE_SIZE)}
                 className="rounded-full border border-border px-3 py-1 text-xs font-medium text-muted hover:bg-surface-2 hover:text-text"
               >
                 Show earlier entries ({hiddenCount})
@@ -113,16 +140,20 @@ export function NarrativeLog() {
               Your DM is setting the scene.
             </EmptyState>
           ) : (
-            visible.map((entry) => (
-              <LogEntryView
-                key={entry.id}
-                entry={entry}
-                showChoices={entry.id === choicesId}
-                latestError={entry.id === errorId}
-                cutOff={gaps.cutOffIds.has(entry.id)}
-                pending={entry.id === gaps.pendingPlayerId}
-              />
-            ))
+            visible.flatMap((entry) => {
+              const view = (
+                <LogEntryView
+                  key={entry.id}
+                  entry={entry}
+                  showChoices={entry.id === choicesId}
+                  latestError={entry.id === errorId}
+                  cutOff={gaps.cutOffIds.has(entry.id)}
+                  pending={entry.id === gaps.pendingPlayerId}
+                />
+              );
+              // Without a divider, the same elements with the same keys as before.
+              return entry.id === dividerId ? [<NewSinceDivider key="new-since" />, view] : [view];
+            })
           )}
         </div>
       </div>

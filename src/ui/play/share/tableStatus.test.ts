@@ -5,6 +5,7 @@ import type { BookCheck } from '@/storage/party/books';
 import type { HeadTurn } from '@/storage/party/format';
 import { samplePartyCampaign, sampleCharacter, sampleParty, sampleSecondHero, sharedHead, shareRecord } from '@/test/fixtures';
 import type { Character } from '@/types';
+import { heldLead } from './headNames';
 import { bookDetail, cutWords, tableMove, tableStatus, timeAgo, UNSENT_DETAIL, type TableStatusInput } from './tableStatus';
 
 const NOW = 1_700_000_000_000;
@@ -341,6 +342,57 @@ describe('tableStatus: ready', () => {
     expect(withProblem({ kind: 'access' }, { unsent: true })?.detail).toMatch(/^Check that the token/);
     expect(held({}, MINUTE, {}, { unsent: true })?.detail).toBe('started 1 minute ago');
     expect(ready({}, { unsent: false })?.detail).toBeNull();
+  });
+});
+
+describe("tableStatus: a hero's move played here, for the tab's title (extras E1)", () => {
+  const yours = (overrides: Partial<TableStatusInput> = {}, view: Partial<TableStatusInput['view']> = {}) =>
+    tableStatus(input(overrides, view))?.yours;
+
+  it("marks Mira Voss's move and turn, and nothing else", () => {
+    expect(yours({ move: { hero: mira, kind: 'move' } })).toBe('move');
+    expect(yours({ move: { hero: mira, kind: 'turn' } })).toBe('turn');
+    expect(yours({ move: { hero: linnet, kind: 'move' } })).toBeUndefined();
+    expect(yours({ move: { hero: linnet, kind: 'turn' } })).toBeUndefined();
+    expect(yours()).toBeUndefined();
+    const none = tableStatus(input({ hasSession: false, move: { hero: mira, kind: 'move' } }));
+    expect(none?.lead).toBe('No session in progress.');
+    expect(none?.yours).toBeUndefined();
+  });
+
+  it("marks Linnet Corbie's turn with Both here, and one hero's move", () => {
+    expect(yours({ move: { hero: linnet, kind: 'turn' } }, { bothHere: true })).toBe('turn');
+    expect(yours({ party: [mira], seats: undefined, move: tableMove([mira], null, false) })).toBe('move');
+  });
+
+  it('keeps the mark with the unsent words', () => {
+    expect(tableStatus(input({ move: { hero: mira, kind: 'move' } }, { unsent: true }))).toMatchObject({
+      lead: 'Your move',
+      detail: UNSENT_DETAIL,
+      yours: 'move',
+    });
+  });
+});
+
+describe('heldLead (extras E1)', () => {
+  const file = sharedHead();
+  const turn = (over: Partial<HeadTurn> = {}): HeadTurn => ({
+    device: 'device-b',
+    kind: 'message',
+    hero: 'char-2',
+    words: 'I pick the lock.',
+    at: 0,
+    ...over,
+  });
+
+  it('gives the four leads, and the quote only when given', () => {
+    expect(heldLead(file, turn({ kind: 'xcard', hero: null, words: '' }))).toBe('The DM is answering an X-card.');
+    expect(heldLead(file, turn({ hero: null, device: 'device-c' }))).toBe('The DM is busy on the other device.');
+    expect(heldLead(file, turn())).toBe('The DM is answering Linnet Corbie.');
+    expect(heldLead(file, turn(), 'I pick the lock.')).toBe('The DM is answering Linnet Corbie: “I pick the lock.”');
+    expect(heldLead(file, turn({ kind: 'other', hero: null, words: '' }))).toBe("The DM is busy on Linnet Corbie's device.");
+    // The quote is the message's only: an X-card never quotes.
+    expect(heldLead(file, turn({ kind: 'xcard' }), 'I pick the lock.')).toBe('The DM is answering an X-card.');
   });
 });
 

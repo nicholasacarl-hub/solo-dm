@@ -249,10 +249,11 @@ export const shareCampaign: (
 ) => Promise<ShareRecord> = share.shareCampaign;
 /** Join's first look at a join link: the head, the books and whether this device already has the campaign. */
 export const joinPreview: (repo: SharedRepoSettings, branch: string) => Promise<JoinPreview> = share.joinPreview;
-/** Join's words when this device has the campaign as one of its own. */
-export const ownCopyRefusal: (name: string) => string = share.ownCopyRefusal;
-/** Download, check and store the shared copy (no seat yet: shareStore's claimSeat takes one). Returns its id. */
-export const completeJoin: (preview: JoinPreview) => Promise<string> = share.completeJoin;
+/**
+ * Download, check and store the shared copy (no seat yet: shareStore's claimSeat takes one). Returns its id.
+ * `replaceOwn`: replace this device's own copy, which the lookup named, in the same transaction (extras E4).
+ */
+export const completeJoin: (preview: JoinPreview, opts?: { replaceOwn?: boolean }) => Promise<string> = share.completeJoin;
 /** Give up this device's seat (best effort, 8 s), then delete the campaign here and forget the record. */
 export const removeSharedCampaign: (
   campaignId: string,

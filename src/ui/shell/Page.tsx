@@ -45,9 +45,23 @@ export function PageHeader({
   );
 }
 
+/** The title the screen on view set ("<title> · Solo DM"), and what starts it (setTitlePrefix; '' for none). */
+let titleBase = 'Solo DM';
+let titlePrefix = '';
+
 /** Set document.title to "<title> · Solo DM" while the screen is mounted. */
 export function useDocumentTitle(title: string | null | undefined): void {
   useEffect(() => {
-    document.title = title ? `${title} · Solo DM` : 'Solo DM';
+    titleBase = title ? `${title} · Solo DM` : 'Solo DM';
+    document.title = titlePrefix + titleBase;
   }, [title]);
+}
+
+/**
+ * Start the tab's title with `prefix` until it is set again ('' for none): the shared table's "(Your move) " while
+ * its tab is hidden (useMoveTitle, extras E1). The screen's own title stays as useDocumentTitle set it.
+ */
+export function setTitlePrefix(prefix: string): void {
+  titlePrefix = prefix;
+  document.title = titlePrefix + titleBase;
 }

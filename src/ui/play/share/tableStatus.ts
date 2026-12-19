@@ -8,7 +8,10 @@ import { playsHere, shareProblemLead, type ShareView } from '@/state/shareStore'
 import type { BookCheck } from '@/storage/party/books';
 import type { HeadFile } from '@/storage/party/format';
 import type { Campaign, Character } from '@/types';
+import { headHero, heldLead, holderName } from './headNames';
 import { isDying, levelUpMarked } from './table';
+
+export { holderName } from './headNames';
 
 /** What a row's button does. */
 export type StatusAction =
@@ -44,6 +47,8 @@ export interface TableStatusLine {
   lead: string;
   detail: string | null;
   action: { label: string; kind: StatusAction; primary: boolean } | null;
+  /** The ready row when the move or turn is a hero's played here: the tab's title says so while hidden (extras E1). */
+  yours?: 'move' | 'turn';
 }
 
 export interface TableStatusInput {
@@ -91,18 +96,6 @@ export function timeAgo(ms: number): string {
 export function cutWords(words: string, max = QUOTE_POINTS): string {
   const points = [...words.replace(/\s+/g, ' ').trim()];
   return points.length > max ? `${points.slice(0, max).join('').trimEnd()}…` : points.join('');
-}
-
-/** A hero of the head by id, by name; null without one. */
-function headHero(file: Pick<HeadFile, 'heroes'>, id: string | null | undefined): string | null {
-  return (id && file.heroes.find((h) => h.id === id)?.name.trim()) || null;
-}
-
-/** The hero the waiting rows name: the turn's hero, else the hero seated on the holder's device; null without one. */
-export function holderName(file: Pick<HeadFile, 'heroes' | 'seats' | 'turn'>): string | null {
-  const turn = file.turn;
-  if (!turn) return null;
-  return headHero(file, turn.hero) ?? headHero(file, file.seats[turn.device]);
 }
 
 /** S6 (missing) or S7 (different) for a book this device doesn't have as the campaign uses it. */
@@ -184,11 +177,7 @@ function heldRow(input: TableStatusInput, file: HeadFile): TableStatusLine {
   const stale = age >= STALE_TURN_MS;
   // A message that opens with a book passage has no words in the head (A8 cuts them before it): no empty quote then.
   const quote = turn.kind === 'message' ? cutWords(turn.words) : '';
-  let lead: string;
-  if (turn.kind === 'xcard') lead = 'The DM is answering an X-card.';
-  else if (!name) lead = 'The DM is busy on the other device.';
-  else if (turn.kind === 'message') lead = quote ? `The DM is answering ${name}: “${quote}”` : `The DM is answering ${name}.`;
-  else lead = `The DM is busy on ${name}'s device.`;
+  const lead = heldLead(file, turn, quote);
   let detail = `started ${timeAgo(age)}`;
   if (input.typed) detail += ' · Your message is kept.';
   if (stale) detail += ` · ${name ? `${name}'s device` : 'The other device'} may have stopped.`;
@@ -247,7 +236,9 @@ function firstRow(input: TableStatusInput): TableStatusLine {
     return line('blocked', `${name} is away.`, null, button(`Bring ${name} back`, 'back'));
   }
   if (!input.hasSession) return line('ready', 'No session in progress.');
-  return line('ready', readyLead(input, here));
+  const ready = line('ready', readyLead(input, here));
+  const { move } = input;
+  return move && here.some((h) => h.id === move.hero.id) ? { ...ready, yours: move.kind } : ready;
 }
 
 /** The status line of a shared table, or null while this device runs the DM (its activity bar shows that). */

@@ -9,9 +9,11 @@ import { initialDmStatus, useGame } from '@/state/gameStore';
 import { closeSharedTable, openSharedTable, useShare, type ShareNotice } from '@/state/shareStore';
 import { acquireCampaignLock, type CampaignLock } from '@/storage';
 import { writeShare } from '@/storage/party/shareState';
-import { sampleCampaign, sharedHead, shareRecord } from '@/test/fixtures';
+import { sampleCampaign, sampleLog, sharedHead, shareRecord } from '@/test/fixtures';
 import { toast } from '@/ui/components/toast';
 import { PlayScreen } from '@/ui/screens/PlayScreen';
+import { useNewSince } from './share/newSince';
+import { readSeen, seenKey } from './share/seen';
 import { resetDmMock } from './testing/dmMock';
 import { fixtureState } from './testing/fakeGame';
 import { seedGame, type ActionSpies } from './testing/seed';
@@ -380,5 +382,35 @@ describe('PlayScreen — a shared campaign (C11)', () => {
     await screen.findByRole('heading', { name: 'The Drowned Lantern' });
     await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledExactlyOnceWith());
     expect(openSharedTable).not.toHaveBeenCalled();
+  });
+
+  it("watches what this device's player has seen from the table's opening to the way out (extras E2)", async () => {
+    useNewSince.setState({ campaignId: null, entryId: null });
+    localStorage.removeItem(seenKey('camp-1'));
+    const { view } = await arrive();
+    ready();
+    expect(useNewSince.getState()).toEqual({ campaignId: 'camp-1', entryId: null });
+    // A first visit: what is here counts as seen.
+    const last = sampleLog().at(-1)!;
+    expect(readSeen('camp-1')).toEqual({ id: last.id, at: last.createdAt });
+
+    view.unmount();
+    expect(useNewSince.getState().campaignId).toBeNull();
+  });
+
+  it('a campaign that is not shared never watches what was seen (extras E2)', async () => {
+    useNewSince.setState({ campaignId: null, entryId: null });
+    localStorage.removeItem(seenKey('camp-1'));
+    const watched: (string | null)[] = [];
+    const stop = useNewSince.subscribe((s) => watched.push(s.campaignId));
+    seedUnloaded();
+    const view = renderAt('/play/camp-1');
+    await screen.findByRole('heading', { name: 'The Drowned Lantern' });
+    await waitFor(() => expect(dm.beginOrResume).toHaveBeenCalledExactlyOnceWith());
+    view.unmount();
+    stop();
+    expect(watched).toEqual([]);
+    expect(useNewSince.getState().campaignId).toBeNull();
+    expect(localStorage.getItem(seenKey('camp-1'))).toBeNull();
   });
 });
