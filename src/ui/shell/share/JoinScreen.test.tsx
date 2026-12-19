@@ -203,6 +203,31 @@ describe('JoinScreen', () => {
     expect(mocks.claimSeat).not.toHaveBeenCalled();
   });
 
+  it('holds the consent as it is while Join runs, and frees it, still ticked, when the replace fails', async () => {
+    // Unticking can't stop a replace that has started, so the box can't change until Join ends.
+    let fail: (error: Error) => void = () => {};
+    mocks.completeJoin.mockReturnValueOnce(new Promise<string>((_, reject) => (fail = reject)));
+    const user = userEvent.setup();
+    renderJoin();
+    await lookUp(user, preview({ existing: 'solo', localName: 'The Drowned Lantern (my copy)' }));
+    await user.click(screen.getByRole('radio', { name: /Play Linnet Corbie here/ }));
+    const consent = screen.getByRole('checkbox', { name: "Replace this device's copy" });
+    await user.click(consent);
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(mocks.completeJoin).toHaveBeenCalledTimes(1);
+    expect(consent).toBeDisabled();
+    act(() => consent.focus());
+    await user.keyboard(' ');
+    expect(consent).toBeChecked();
+
+    const words = ownCopyOpen('The Drowned Lantern (my copy)');
+    await act(async () => fail(new Error(words)));
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(consent).toBeEnabled();
+    expect(consent).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Join' })).toBeEnabled();
+  });
+
   it('drops the consent once the copy is replaced, and a retry takes the seat without joining again', async () => {
     mocks.claimSeat.mockRejectedValueOnce(new Error('The DM is answering right now. Try again when that answer arrives.'));
     const user = userEvent.setup();

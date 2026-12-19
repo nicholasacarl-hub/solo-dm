@@ -319,6 +319,8 @@ function JoinPreviewView({
             <input
               type="checkbox"
               checked={replaceOwn}
+              // Join reads the consent once, when pressed: unticking couldn't stop a replace that has started.
+              disabled={joining}
               onChange={(e) => setReplaceOwn(e.target.checked)}
               aria-describedby={noteId}
               className="mt-0.5 size-4 accent-[var(--accent)]"
