@@ -937,24 +937,28 @@ export async function completeJoin(preview: JoinPreview, opts: { replaceOwn?: bo
       return { replaced: own, sharedSeq: file.live ? await transcriptEnd(file.live.sessionId) : 0 };
     });
     // The record after the rows, as batch 2 writes it: written first, a failed transaction would publish the own copy.
-    writeShare(campaignId, {
-      owner: r.owner,
-      repo: r.repo,
-      branch: preview.branch,
-      seat: null,
-      head: commit,
-      tree,
-      file,
-      sharedSeq: stored.sharedSeq,
-      trimFrom: null,
-      dirty: 0,
-      pending: null,
-      words: null,
-      reload: false,
-      turnSeenAt: file.turn ? Date.now() : null,
-    });
-    // Tabs that had the own copy loaded (the builder, Home) show the shared one.
-    if (stored.replaced) emitCampaignChange({ type: 'replaced', campaignId });
+    try {
+      writeShare(campaignId, {
+        owner: r.owner,
+        repo: r.repo,
+        branch: preview.branch,
+        seat: null,
+        head: commit,
+        tree,
+        file,
+        sharedSeq: stored.sharedSeq,
+        trimFrom: null,
+        dirty: 0,
+        pending: null,
+        words: null,
+        reload: false,
+        turnSeenAt: file.turn ? Date.now() : null,
+      });
+    } finally {
+      // Tabs that had the own copy loaded (the builder, Home) show the shared one. Also when the record can't be kept
+      // (storage full or blocked): the rows are replaced all the same, and a stale store would write over them.
+      if (stored.replaced) emitCampaignChange({ type: 'replaced', campaignId });
+    }
     return campaignId;
   } catch (error) {
     if (error instanceof MissingBooks) {

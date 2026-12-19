@@ -527,6 +527,7 @@ describe("completeJoin over this device's own copy (extras E4)", () => {
   afterEach(() => {
     stopListening();
     Reflect.deleteProperty(window.navigator, 'locks');
+    vi.restoreAllMocks();
   });
 
   it('with consent, stores the rows and the record of a fresh join, keeps the pictures and tells the other tabs', async () => {
@@ -578,6 +579,22 @@ describe("completeJoin over this device's own copy (extras E4)", () => {
     expect(await snapshot()).toBe(before);
     expect(readShare(ID)).toBeNull();
     expect(heard).toEqual([]);
+  });
+
+  it("tells the tabs the own copy was replaced also when the record can't be kept after the rows are stored", async () => {
+    await ownCopy();
+    const preview = await joinPreview(REPO, BRANCH);
+    // The browser's storage is full for the record only (writeShare runs after the transaction has committed).
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === SHARE_KEY_PREFIX + ID) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    await expect(completeJoin(preview, { replaceOwn: true })).rejects.toThrow('The quota has been exceeded.');
+    // The rows are the shared copy's, without a record; a store holding the own copy must hear of it.
+    expect((await db.campaigns.get(ID))?.name).toBe('Campaign a');
+    expect(isSharedCampaign(ID)).toBe(false);
+    expect(heard).toEqual([{ type: 'replaced', campaignId: ID }]);
   });
 
   it("refuses an own copy stored after a lookup that found none, consent or not", async () => {
