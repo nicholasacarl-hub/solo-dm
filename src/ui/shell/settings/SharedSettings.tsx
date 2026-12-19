@@ -170,7 +170,9 @@ function SharedRow({ campaignId, saved }: { campaignId: string; saved: SharedRep
   return (
     <li className="flex flex-col gap-0.5">
       <span className="[overflow-wrap:anywhere]">{`${record.file.name} · ${hero ? `you play ${hero}` : 'no hero here yet'} · ${where}`}</span>
-      {!savedToken(record, saved) && <span className="text-xs text-muted">{`Add this device's GitHub token for ${where} to play.`}</span>}
+      {!savedToken(record, saved) && (
+        <span className="text-xs text-muted [overflow-wrap:anywhere]">{`Add this device's GitHub token for ${where} to play.`}</span>
+      )}
     </li>
   );
 }

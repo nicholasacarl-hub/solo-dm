@@ -21,11 +21,14 @@ export function useStickToBottom(changeKey: unknown): StickToBottom {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
+  /** Where scrollToElement left the view, until the reader scrolls elsewhere or scrollToBottom runs. */
+  const elementTopRef = useRef<number | null>(null);
   const [atBottom, setAtBottom] = useState(true);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current;
     if (!el) return;
+    elementTopRef.current = null;
     pinnedRef.current = true;
     setAtBottom(true);
     if (typeof el.scrollTo === 'function') el.scrollTo({ top: el.scrollHeight, behavior });
@@ -35,6 +38,11 @@ export function useStickToBottom(changeKey: unknown): StickToBottom {
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    // The scroll event of scrollToElement's own scroll keeps what it decided: news that ends less than
+    // NEAR_BOTTOM_PX below the view stays unpinned, so a resize doesn't pull the divider out of view.
+    const elementTop = elementTopRef.current;
+    if (elementTop !== null && Math.abs(el.scrollTop - elementTop) <= 1) return;
+    elementTopRef.current = null;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
     pinnedRef.current = near;
     setAtBottom(near);
@@ -47,6 +55,8 @@ export function useStickToBottom(changeKey: unknown): StickToBottom {
     const top = el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
     if (typeof el.scrollTo === 'function') el.scrollTo({ top });
     else el.scrollTop = top;
+    // Where the browser stopped (it clamps at the ends): this scroll's own scroll event comes later.
+    elementTopRef.current = el.scrollTop;
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
     pinnedRef.current = bottom;
     setAtBottom(bottom);
